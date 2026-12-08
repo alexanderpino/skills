@@ -1,6 +1,6 @@
 ---
 name: openspec-roadmap
-description: Manage a plain-file backlog and dependency-ordered roadmap on top of OpenSpec, feeding shaped items into OpenSpec changes under a work-in-progress cap (default 2). Use when the user asks where the project stands or what to work on next; wants to turn a product goal ("I want to build X", "make a roadmap for Y") into a roadmap skeleton; wants to triage new ideas; or wants to init, view, check, add, shape, propose, park, or drop roadmap items in an OpenSpec repository. Do NOT use for a single OpenSpec change outside a roadmap (use the OpenSpec skills directly) or to manage tickets in Jira, Linear, or GitHub Issues: the roadmap complements a tracker (items can `link` to tickets) but does not replace or sync with one.
+description: Manage a plain-file backlog and dependency-ordered roadmap on top of OpenSpec, feeding shaped items into OpenSpec changes under a work-in-progress cap (default 2). Use when the user asks where the project stands or what to work on next; wants to turn a product goal ("I want to build X", "make a roadmap for Y") into a roadmap skeleton; wants to triage new ideas; or wants to init, view, check, add, shape, propose, park, or drop roadmap items in an OpenSpec repository. Do NOT use for a single OpenSpec change outside a roadmap (use the OpenSpec skills directly) or to manage tickets in Jira, Linear, or GitHub Issues; the roadmap complements a tracker (items can `link` to tickets) but does not replace or sync with one.
 ---
 
 # openspec-roadmap
