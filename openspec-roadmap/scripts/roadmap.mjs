@@ -622,6 +622,86 @@ const REPO_LOCAL_ONLY = 'only repo-local changes under openspec/changes are seen
 // example an unregistered store), that is surfaced as rootError instead of
 // silently showing an empty world. A CLI that rejects --all is asked for
 // active changes only (`openspec list --json`) and archives are scanned on disk.
+// ---------------------------------------------------------------------------
+// Locating the openspec CLI.
+//
+// On Windows, npm and pnpm install `openspec` as a .cmd shim. execFileSync cannot
+// run a .cmd without a shell (Node refuses since the CVE-2024-27980 fix, and a
+// bare 'openspec' fails with ENOENT), and a shell would let cmd.exe interpret
+// characters such as & | % in arguments that come from item text. So the shim
+// is skipped: its target, the package's bin/openspec.js, runs with this node.
+// ROADMAP_OPENSPEC_BIN overrides the lookup (an executable, a .cmd/.bat shim,
+// or a .js entry). On other platforms 'openspec' is found on PATH as before.
+
+const JS_ENTRY_RE = /\.[cm]?js$/i;
+// npm (cmd-shim) writes "%dp0%\node_modules\...\openspec.js"; pnpm writes "%~dp0\...".
+const SHIM_TARGET_RE = /"%~?dp0%?[\\/]([^"%]+?\.[cm]?js)"/i;
+
+function shimTarget(cmdPath, exists, readFile) {
+  const dir = path.dirname(cmdPath);
+  const candidates = [];
+  try {
+    const m = String(readFile(cmdPath)).match(SHIM_TARGET_RE);
+    if (m) candidates.push(path.join(dir, m[1].replace(/\\/g, '/')));
+  } catch {
+    // Unreadable shim: fall back to npm's conventional layout below.
+  }
+  candidates.push(path.join(dir, 'node_modules', '@fission-ai', 'openspec', 'bin', 'openspec.js'));
+  return candidates.find((c) => exists(c)) || null;
+}
+
+// Returns { file, prefix } to pass to execFileSync, or null when not found.
+export function resolveOpenspecCommand({
+  platform = process.platform,
+  env = process.env,
+  execPath = process.execPath,
+  exists = fs.existsSync,
+  readFile = (p) => fs.readFileSync(p, 'utf8'),
+} = {}) {
+  const forFile = (file) => {
+    if (JS_ENTRY_RE.test(file)) return { file: execPath, prefix: [file] };
+    if (/\.(cmd|bat)$/i.test(file)) {
+      const js = shimTarget(file, exists, readFile);
+      return js ? { file: execPath, prefix: [js] } : null;
+    }
+    return { file, prefix: [] };
+  };
+
+  const override = (env.ROADMAP_OPENSPEC_BIN || '').trim();
+  if (override) return exists(override) ? forFile(override) : null;
+  if (platform !== 'win32') return { file: 'openspec', prefix: [] };
+
+  // Windows environment keys are case-insensitive (PATH, Path).
+  const lookup = (name) => {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+    return key ? env[key] || '' : '';
+  };
+  const exts = (lookup('PATHEXT') || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .map((e) => e.trim())
+    .filter(Boolean);
+  for (const dir of lookup('PATH').split(';').map((d) => d.trim().replace(/^"|"$/g, '')).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, `openspec${ext.toLowerCase()}`);
+      if (exists(candidate)) {
+        const cmd = forFile(candidate);
+        if (cmd) return cmd;
+      }
+    }
+  }
+  return null;
+}
+
+function execOpenspec(args, options) {
+  const cmd = resolveOpenspecCommand();
+  if (!cmd) {
+    const err = new Error('openspec CLI not found');
+    err.code = 'ENOENT';
+    throw err;
+  }
+  return execFileSync(cmd.file, [...cmd.prefix, ...args], { windowsHide: true, ...options });
+}
+
 export function discoverOpenSpecState(repoRoot) {
   const fsState = () => ({
     activeMap: scanActiveChangesOnDisk(repoRoot),
@@ -633,7 +713,7 @@ export function discoverOpenSpecState(repoRoot) {
   }
   const execEnv = { ...process.env, ...OPENSPEC_EXEC_ENV };
   const runList = (args) =>
-    execFileSync('openspec', args, {
+    execOpenspec(args, {
       cwd: repoRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -658,7 +738,7 @@ export function discoverOpenSpecState(repoRoot) {
       source: 'filesystem',
       root: undefined,
       rootError: null,
-      warning: `openspec CLI not found on PATH; ${REPO_LOCAL_ONLY}.`,
+      warning: `openspec CLI not found on PATH (set ROADMAP_OPENSPEC_BIN to its executable, .cmd shim, or bin/openspec.js if it is installed elsewhere); ${REPO_LOCAL_ONLY}.`,
     };
   }
   const diag = openSpecDiagnostic(parseJsonOutput(firstError && firstError.stdout));
@@ -1940,7 +2020,7 @@ export function resolveProposalTarget(status, repoRoot, changeId, createdChangeD
 // parsed on failure too. Returns { ok, parsed, stderr, error }.
 function runOpenspecJson(repoRoot, args, timeout = 15000) {
   try {
-    const out = execFileSync('openspec', args, {
+    const out = execOpenspec(args, {
       cwd: repoRoot,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -2081,6 +2161,7 @@ const USAGE_TEXT = [
   'Environment:',
   '  ROADMAP_TODAY=YYYY-MM-DD          Override the date propose stamps as proposed_on',
   '  ROADMAP_DISABLE_OPENSPEC_CLI=1    Skip the openspec CLI and read repo-local openspec/changes only (no warning)',
+  '  ROADMAP_OPENSPEC_BIN=<path>       Use this openspec (executable, .cmd/.bat shim, or bin/openspec.js) instead of PATH lookup',
 ].join('\n');
 
 // ---------------------------------------------------------------------------

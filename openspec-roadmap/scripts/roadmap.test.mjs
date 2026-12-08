@@ -20,6 +20,7 @@ import {
   buildSeed,
   formatYamlValue,
   renderItemFile,
+  resolveOpenspecCommand,
   resolveProposalTarget,
   updateItemFrontMatter,
 } from './roadmap.mjs';
@@ -136,19 +137,27 @@ function runInFixture(dir, args) {
   }
 }
 
+// Set env vars for one test. The value before the test's FIRST change to a key is
+// what gets restored, however often the test changes that key (a per-call
+// restore leaked the middle value, because after-hooks run in registration order).
+const envOriginals = new WeakMap();
 function withEnv(t, vars) {
-  const saved = {};
+  let saved = envOriginals.get(t);
+  if (!saved) {
+    saved = new Map();
+    envOriginals.set(t, saved);
+    t.after(() => {
+      for (const [k, v] of saved) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+  }
   for (const [k, v] of Object.entries(vars)) {
-    saved[k] = process.env[k];
+    if (!saved.has(k)) saved.set(k, process.env[k]);
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
-  t.after(() => {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  });
 }
 
 // Mock `openspec` CLI. Env knobs (inherited by the child process):
@@ -1350,7 +1359,7 @@ test('an OpenSpec root error is surfaced: read-only commands warn, propose and p
   // Without the openspec CLI at all, the fallback is announced too.
   const emptyBin = makeTempDir(t, 'empty-bin-');
   withEnv(t, { PATH: emptyBin });
-  assert.match(executeCli(['status'], dir).stderr, /^Warning: openspec CLI not found on PATH; only repo-local changes/);
+  assert.match(executeCli(['status'], dir).stderr, /^Warning: openspec CLI not found on PATH \(set ROADMAP_OPENSPEC_BIN .*\); only repo-local changes/);
   // The explicit test switch stays quiet.
   assert.equal(runInFixture(dir, ['status']).stderr, '');
 });
@@ -1971,4 +1980,126 @@ test('the HTML board lists spec overlaps between active changes', (t) => {
   }
   const html = runInFixture(dir, ['status', '--format', 'html']).stdout;
   assert.match(html, /<h2>Spec overlap between active changes<\/h2><ul><li>one and two both modify spec 'auth'<\/li>/);
+});
+
+// Windows: npm/pnpm .cmd shims cannot be run by execFileSync without a shell, so
+// the resolver runs the shim's JS target with node instead.
+
+function winFixture(t) {
+  const root = makeTempDir(t, 'openspec-roadmap-win-');
+  const mk = (rel, text = '') => {
+    const p = path.join(root, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, text, 'utf8');
+    return p;
+  };
+  return { root, mk };
+}
+
+const NPM_SHIM = [
+  '@ECHO off',
+  'GOTO start',
+  ':find_dp0',
+  'SET dp0=%~dp0',
+  'EXIT /b',
+  ':start',
+  'SETLOCAL',
+  'CALL :find_dp0',
+  'IF EXIST "%dp0%\\node.exe" (',
+  '  SET "_prog=%dp0%\\node.exe"',
+  ') ELSE (',
+  '  SET "_prog=node"',
+  '  SET PATHEXT=%PATHEXT:;.JS;=;%',
+  ')',
+  'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@fission-ai\\openspec\\bin\\openspec.js" %*',
+  '',
+].join('\r\n');
+
+test('Windows: an npm .cmd shim on PATH resolves to node + bin/openspec.js (no shell)', (t) => {
+  const { root, mk } = winFixture(t);
+  const npmDir = path.join(root, 'npm');
+  mk('npm/openspec', '#!/bin/sh\n'); // the sh shim npm also writes is ignored on Windows
+  mk('npm/openspec.cmd', NPM_SHIM);
+  const js = mk('npm/node_modules/@fission-ai/openspec/bin/openspec.js');
+  const cmd = resolveOpenspecCommand({
+    platform: 'win32',
+    env: { Path: `C:\\Windows;${path.join(root, 'empty')};${npmDir}`, PATHEXT: '.COM;.EXE;.BAT;.CMD' },
+    execPath: 'C:\\node\\node.exe',
+  });
+  assert.deepEqual(cmd, { file: 'C:\\node\\node.exe', prefix: [js] });
+});
+
+test('Windows: a pnpm-style %~dp0 shim with a relative target resolves too', (t) => {
+  const { root, mk } = winFixture(t);
+  mk('pnpm/openspec.cmd', '@SETLOCAL\r\n@"%~dp0\\..\\global\\5\\node_modules\\@fission-ai\\openspec\\bin\\openspec.js" %*\r\n');
+  const js = mk('global/5/node_modules/@fission-ai/openspec/bin/openspec.js');
+  const cmd = resolveOpenspecCommand({
+    platform: 'win32',
+    env: { PATH: path.join(root, 'pnpm') },
+    execPath: 'node.exe',
+  });
+  assert.deepEqual(cmd, { file: 'node.exe', prefix: [js] });
+});
+
+test('Windows: unparseable shim falls back to the npm layout; .exe runs directly; nothing found is null', (t) => {
+  const { root, mk } = winFixture(t);
+  mk('a/openspec.cmd', '@echo something else\r\n');
+  const js = mk('a/node_modules/@fission-ai/openspec/bin/openspec.js');
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'win32', env: { PATH: path.join(root, 'a') }, execPath: 'n' }), {
+    file: 'n',
+    prefix: [js],
+  });
+
+  const exe = mk('b/openspec.exe');
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'win32', env: { PATH: path.join(root, 'b') } }), {
+    file: exe,
+    prefix: [],
+  });
+
+  mk('c/openspec.cmd', '@echo broken\r\n'); // no target, no npm layout
+  assert.equal(resolveOpenspecCommand({ platform: 'win32', env: { PATH: `${path.join(root, 'c')};${path.join(root, 'none')}` } }), null);
+  assert.equal(resolveOpenspecCommand({ platform: 'win32', env: {} }), null);
+});
+
+test('ROADMAP_OPENSPEC_BIN overrides the lookup; non-Windows keeps plain PATH lookup', (t) => {
+  const { root, mk } = winFixture(t);
+  const js = mk('x/openspec.js');
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'linux', env: { ROADMAP_OPENSPEC_BIN: js }, execPath: 'node' }), {
+    file: 'node',
+    prefix: [js],
+  });
+  const shim = mk('y/openspec.cmd', NPM_SHIM);
+  const target = mk('y/node_modules/@fission-ai/openspec/bin/openspec.js');
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'win32', env: { ROADMAP_OPENSPEC_BIN: shim }, execPath: 'node' }), {
+    file: 'node',
+    prefix: [target],
+  });
+  assert.equal(resolveOpenspecCommand({ platform: 'win32', env: { ROADMAP_OPENSPEC_BIN: path.join(root, 'missing.cmd') } }), null);
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'linux', env: {} }), { file: 'openspec', prefix: [] });
+  assert.deepEqual(resolveOpenspecCommand({ platform: 'darwin', env: { PATH: '/usr/bin' } }), { file: 'openspec', prefix: [] });
+});
+
+test('the CLI really runs openspec as "node <bin/openspec.js>" (the Windows code path) end to end', (t) => {
+  const dir = makeFixtureRepo(t);
+  const binDir = makeTempDir(t, 'openspec-roadmap-jsbin-');
+  installMockOpenspec(t, binDir);
+  // Same mock, but as a .mjs entry run through node, never through PATH.
+  const js = path.join(binDir, 'openspec-entry.mjs');
+  fs.copyFileSync(path.join(binDir, 'openspec'), js);
+  withEnv(t, { ROADMAP_OPENSPEC_BIN: js, PATH: '/nonexistent', ROADMAP_TODAY: '2026-12-08' });
+  writeItem(dir, { id: 'via-node', title: 'Runs via node & friends | 100%' });
+  const prev = process.env.ROADMAP_DISABLE_OPENSPEC_CLI;
+  delete process.env.ROADMAP_DISABLE_OPENSPEC_CLI;
+  try {
+    const status = JSON.parse(executeCli(['status', '--json'], dir).stdout);
+    assert.equal(status.openspec.source, 'cli-all');
+    assert.equal(status.openspec.warning, null);
+    const res = executeCli(['propose', 'via-node'], dir);
+    assert.equal(res.exitCode, 0, res.stderr);
+    assert.equal(fs.existsSync(path.join(dir, 'openspec', 'changes', 'via-node', 'proposal.md')), true);
+    assert.equal(statusById(dir)['via-node'].state, 'proposed');
+  } finally {
+    if (prev === undefined) delete process.env.ROADMAP_DISABLE_OPENSPEC_CLI;
+    else process.env.ROADMAP_DISABLE_OPENSPEC_CLI = prev;
+  }
 });

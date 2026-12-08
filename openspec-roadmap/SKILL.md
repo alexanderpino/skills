@@ -11,7 +11,7 @@ Teams with a tracker keep intake and visibility there and use the roadmap only t
 
 ## Requirements
 
-- Node.js and the OpenSpec CLI (2.x or later) on `PATH`, run from the repository root.
+- Node.js and the OpenSpec CLI (2.x or later) on `PATH`, run from the repository root. On Windows the script finds npm's or pnpm's `openspec.cmd` shim and runs its `bin/openspec.js` with Node directly, without a shell; if OpenSpec lives somewhere unusual, set `ROADMAP_OPENSPEC_BIN` to its executable, `.cmd` shim, or `bin/openspec.js`.
 - The OpenSpec-generated skills `openspec-explore`, `openspec-propose`, `openspec-apply-change`, and `openspec-archive-change`. If one is missing, drive the `openspec` CLI directly (`openspec status --change <id> --json`, `openspec instructions <artifact> --change <id> --json`) and tell the user which skill is absent so they can run `openspec update`. For archiving without the skill, see "Apply, archive, prune".
 
 ## References
@@ -32,7 +32,7 @@ node <skill-dir>/scripts/roadmap.mjs <subcommand> [options]
 
 A `Warning:` line on stderr means OpenSpec was not fully consulted, so the derived states may be wrong. Show it to the user. Causes:
 
-- No `openspec` CLI on `PATH`: only repo-local changes are seen.
+- No `openspec` CLI found (on `PATH`, or at `ROADMAP_OPENSPEC_BIN`): only repo-local changes are seen, and `propose` cannot create a change. If OpenSpec is installed, point `ROADMAP_OPENSPEC_BIN` at it.
 - The CLI could not resolve the OpenSpec root (for example an unregistered store): `propose` and `prune` refuse.
 - `openspec list --all --json` failed but `openspec list --json` worked (older CLI): archives are read from the repo only.
 - Both list calls failed or timed out (5 s): only repo-local changes are seen.
