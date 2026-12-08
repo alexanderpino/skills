@@ -2112,3 +2112,18 @@ test('the CLI really runs openspec as "node <bin/openspec.js>" (the Windows code
     else process.env.ROADMAP_DISABLE_OPENSPEC_CLI = prev;
   }
 });
+
+test('import accepts items for open changes while the WIP limit was already exceeded', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 1 });
+  addActiveChange(dir, 'first-open');
+  addActiveChange(dir, 'second-open');
+  assert.match(checkLines(dir).stdout, /wip-limit: work in progress \(2\) exceeds wip_limit \(1\): first-open \(orphan\), second-open \(orphan\)/);
+
+  // An item for an open change relabels it in the finding but adds no work in progress.
+  const res = runInFixture(dir, ['import', writePlan(t, { items: [{ id: 'first-open', title: 'First' }, { id: 'later', title: 'Later', needs: ['first-open'] }] })]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  const check = checkLines(dir);
+  assert.match(check.stdout, /wip-limit: work in progress \(2\) exceeds wip_limit \(1\): first-open \(proposed\), second-open \(orphan\)/);
+  assert.doesNotMatch(check.stdout, /orphan-change: open change 'first-open'/);
+});

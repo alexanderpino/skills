@@ -1295,6 +1295,8 @@ export function runCheck(model) {
       line: configLineMap.wip_limit || 1,
       rule: 'wip-limit',
       message: `work in progress (${wipCount}) exceeds wip_limit (${config.wip_limit}): ${activeLabels.join(', ')}`,
+      // The labels change when an open change gets an item; import compares by count and limit.
+      key: `wip-limit:${wipCount}>${config.wip_limit}`,
     });
   }
 
@@ -2288,14 +2290,16 @@ export function planImport(repoRoot, plan, baseModel = loadRoadmapModel(repoRoot
   if (errors.length > 0) return { errors, files, milestoneIds, inbox, newFindings: [] };
 
   // Any check finding that appears only once the plan is overlaid is the plan's fault.
+  // A finding with a key (wip-limit) is compared by that key, not by its wording.
   const fmt = (f) => `${f.file}:${f.line}: ${f.rule}: ${f.message}`;
-  const before = new Set(runCheck(baseModel).map(fmt));
+  const keyOf = (f) => f.key || fmt(f);
+  const before = new Set(runCheck(baseModel).map(keyOf));
   const after = loadRoadmapModel(repoRoot, {
     overlayFiles: files,
     extraMilestones: milestoneIds,
     openspec: baseModel.openspec,
   });
-  const newFindings = runCheck(after).map(fmt).filter((line) => !before.has(line));
+  const newFindings = runCheck(after).filter((f) => !before.has(keyOf(f))).map(fmt);
   return { errors, files, milestoneIds, inbox, newFindings };
 }
 
