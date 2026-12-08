@@ -170,6 +170,8 @@ function withEnv(t, vars) {
 //   OPENSPEC_MOCK_NESTED     name of an active entry that `list --json` marks as a nested-change wrapper
 //   OPENSPEC_MOCK_LIFECYCLE  'error' | 'before' | 'completed' -> lifecycle fields of `instructions create --json`
 //   OPENSPEC_MOCK_BREAK_ITEM path of a file that `new change` replaces with a directory (makes the stamp fail)
+// On Windows the mock sits behind an npm openspec.cmd shim, as a global npm install does; an
+// extensionless file is invisible to the PATHEXT lookup, which would reach a real openspec instead.
 function installMockOpenspec(t, binDir) {
   const mockBin = path.join(binDir, 'openspec');
   fs.writeFileSync(
@@ -280,6 +282,13 @@ function installMockOpenspec(t, binDir) {
     ].join('\n'),
     { mode: 0o755 }
   );
+  if (process.platform === 'win32') {
+    const pkgDir = path.join(binDir, 'node_modules', '@fission-ai', 'openspec');
+    fs.mkdirSync(path.join(pkgDir, 'bin'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'package.json'), '{ "type": "module" }\n', 'utf8');
+    fs.copyFileSync(mockBin, path.join(pkgDir, 'bin', 'openspec.js'));
+    fs.writeFileSync(path.join(binDir, 'openspec.cmd'), NPM_SHIM, 'utf8');
+  }
   withEnv(t, {
     PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
     ROADMAP_DISABLE_OPENSPEC_CLI: undefined,
