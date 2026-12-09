@@ -122,6 +122,7 @@ A configured milestone with empty `needs` (it could never become done) or with a
 | `missing-reason` | `parked` or `dropped` without a non-empty `reason`. |
 | `missing-ref` | `ref` does not resolve in git, or starts with `-`. |
 | `parked-with-open-change` | Typed state is `parked` or `dropped` while an active change `<id>` exists. |
+| `unstamped-open-change` | An item has an active change but no `proposed_on` (made by hand, or imported before `import` stamped it), so archiving the change would not mark it `done`. The message gives the date to add: the change's `created` date from its `.openspec.yaml`, else today. `import` stamps such items itself. |
 | `invalid-proposed-on` | `proposed_on` is not a real `YYYY-MM-DD` date; the value is ignored. |
 | `archived-id-reuse` | An item without a valid `proposed_on` has an id used by an archived change. Message: `id '<id>' is already used by archived change '<archive-name>'; rename this item (or add proposed_on: <date> if it is the same work)`. Reported on the `id` line. |
 | `orphan-change` | An active change has no matching regular item (including a change named after a milestone). Reported on the repo-local change folder, or on the config file when the change lives outside `openspec/changes`. |

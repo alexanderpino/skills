@@ -2235,3 +2235,55 @@ test('status --format mermaid --check passes on a current block and fails on a s
   assert.equal(bad.exitCode, 1);
   assert.match(bad.stderr, /--write and --check need --format mermaid/);
 });
+
+test('import stamps proposed_on on an item for an open change, so archiving it marks the item done', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 5 });
+  addActiveChange(dir, 'open-work');
+  fs.writeFileSync(path.join(dir, 'openspec', 'changes', 'open-work', '.openspec.yaml'), 'schema: spec-driven\ncreated: 2026-11-20\n', 'utf8');
+  addActiveChange(dir, 'undated-work');
+  const plan = writePlan(t, {
+    items: [
+      { id: 'open-work', title: 'Open' },
+      { id: 'undated-work', title: 'Undated' },
+      { id: 'new-idea', title: 'New' },
+    ],
+  });
+  const prevToday = process.env.ROADMAP_TODAY;
+  process.env.ROADMAP_TODAY = '2026-12-09';
+  t.after(() => {
+    if (prevToday === undefined) delete process.env.ROADMAP_TODAY;
+    else process.env.ROADMAP_TODAY = prevToday;
+  });
+
+  const res = runInFixture(dir, ['import', plan]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  const read = (id) => fs.readFileSync(path.join(dir, 'roadmap', `${id}.md`), 'utf8');
+  assert.match(read('open-work'), /^proposed_on: 2026-11-20$/m);
+  assert.match(read('undated-work'), /^proposed_on: 2026-12-09$/m);
+  assert.doesNotMatch(read('new-idea'), /proposed_on/);
+
+  fs.renameSync(path.join(dir, 'openspec', 'changes', 'open-work'), path.join(dir, 'openspec', 'changes', 'archive', '2026-12-09-open-work'));
+  assert.equal(statusById(dir)['open-work'].state, 'done');
+});
+
+test('check reports an open change whose item has no proposed_on', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 5 });
+  writeItem(dir, { id: 'hand-made' });
+  addActiveChange(dir, 'hand-made');
+  fs.writeFileSync(path.join(dir, 'openspec', 'changes', 'hand-made', '.openspec.yaml'), 'created: 2026-11-02\n', 'utf8');
+  writeItem(dir, { id: 'stamped', proposedOn: '2026-11-03' });
+  addActiveChange(dir, 'stamped');
+
+  const check = checkLines(dir);
+  assert.equal(check.exitCode, 1);
+  const idLine = fileLineOf(dir, 'hand-made', 'id:');
+  assert.ok(
+    check.lines.includes(
+      `roadmap/hand-made.md:${idLine}: unstamped-open-change: open change 'hand-made' has an item without proposed_on, so archiving it will not mark the item done; add proposed_on: 2026-11-02`
+    ),
+    check.stdout
+  );
+  assert.equal(check.lines.filter((l) => l.includes('unstamped-open-change')).length, 1, check.stdout);
+});

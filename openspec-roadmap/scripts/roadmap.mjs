@@ -45,6 +45,15 @@ function displayPath(repoRoot, absPath) {
   return toPosix(rel);
 }
 
+// The date OpenSpec recorded when a repo-local change was created (`created:` in its
+// .openspec.yaml), or null when there is none.
+export function changeCreatedOn(repoRoot, id) {
+  const meta = path.join(repoRoot, 'openspec', 'changes', id, '.openspec.yaml');
+  if (!fs.existsSync(meta)) return null;
+  const m = fs.readFileSync(meta, 'utf8').match(/^created:\s*['"]?(\d{4}-\d{2}-\d{2})['"]?\s*$/m);
+  return m && isValidProposedOn(m[1]) ? m[1] : null;
+}
+
 export function todayLocal() {
   const override = (process.env.ROADMAP_TODAY || '').trim();
   if (ISO_DATE_RE.test(override)) return override;
@@ -1138,6 +1147,17 @@ export function runCheck(model) {
         line: item.lineMap.state || 1,
         rule: 'parked-with-open-change',
         message: `state '${item.state}' but OpenSpec change '${item.id}' is still open; commit/push the work to the git ref, then remove or archive the change folder`,
+      });
+    }
+
+    if (!item.isMilestone && item.id && openspec.activeMap.has(item.id) && item.proposedOn === null) {
+      findings.push({
+        file: item.file,
+        line: idLine,
+        rule: 'unstamped-open-change',
+        message: `open change '${item.id}' has an item without proposed_on, so archiving it will not mark the item done; add proposed_on: ${
+          changeCreatedOn(repoRoot, item.id) || todayLocal()
+        }`,
       });
     }
 
@@ -2254,6 +2274,7 @@ export function renderItemFile(entry, { milestone = false } = {}) {
   fm.push(['needs', entry.needs || []]);
   if (!milestone && entry.size !== undefined && entry.size !== null && entry.size !== '') fm.push(['size', String(entry.size)]);
   fm.push(['state', milestone ? 'ready' : entry.state || 'idea']);
+  if (!milestone && entry.proposedOn) fm.push(['proposed_on', entry.proposedOn]);
   if (!milestone && entry.link !== undefined) fm.push(['link', Array.isArray(entry.link) ? entry.link : String(entry.link)]);
   const lines = ['---', ...fm.map(([k, v]) => `${k}: ${formatYamlValue(v)}`), '---', ''];
   const section = (heading, text) => {
@@ -2353,7 +2374,11 @@ export function planImport(repoRoot, plan, baseModel = loadRoadmapModel(repoRoot
     if (fs.existsSync(abs) && !baseModel.itemsById.has(id)) {
       errors.push(`${relToRepo(repoRoot, abs)} already exists; import never overwrites files`);
     }
-    files.push({ abs, content: renderItemFile({ ...entry, id }, { milestone }), id, milestone });
+    // An item for a change that is already open is stamped as propose would have stamped it,
+    // so archiving that change marks the item done.
+    const proposedOn =
+      !milestone && baseModel.openspec.activeMap.has(id) ? changeCreatedOn(repoRoot, id) || todayLocal() : undefined;
+    files.push({ abs, content: renderItemFile({ ...entry, id, proposedOn }, { milestone }), id, milestone });
   }
   // A milestone already listed in config (but missing its file) is not listed twice.
   const milestoneIds = (plan.milestones || [])
