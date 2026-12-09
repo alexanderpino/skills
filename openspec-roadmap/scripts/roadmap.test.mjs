@@ -2127,3 +2127,43 @@ test('import accepts items for open changes while the WIP limit was already exce
   assert.match(check.stdout, /wip-limit: work in progress \(2\) exceeds wip_limit \(1\): first-open \(proposed\), second-open \(orphan\)/);
   assert.doesNotMatch(check.stdout, /orphan-change: open change 'first-open'/);
 });
+
+test('check reports an open change whose item still has needs that are not done', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 5 });
+  writeItem(dir, { id: 'base-work' });
+  writeItem(dir, { id: 'finished-work', proposedOn: '2026-12-01' });
+  addArchive(dir, '2026-12-02-finished-work');
+  writeItem(dir, { id: 'early-change', needs: ['finished-work', 'base-work'] });
+  writeItem(dir, { id: 'free-change', needs: ['finished-work'] });
+  addActiveChange(dir, 'early-change');
+  addActiveChange(dir, 'free-change');
+
+  const check = checkLines(dir);
+  assert.equal(check.exitCode, 1);
+  const needsLine = fileLineOf(dir, 'early-change', 'needs:');
+  assert.ok(
+    check.lines.some((l) =>
+      l === `roadmap/early-change.md:${needsLine}: active-unmet-needs: open change 'early-change' needs 'base-work', which is not done; apply it after its needs, or remove the need if it does not hold`
+    ),
+    check.stdout
+  );
+  assert.equal(check.lines.filter((l) => l.includes('active-unmet-needs')).length, 1, check.stdout);
+});
+
+test('import writes an item for an open change ahead of its needs and reports it, without refusing', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 5 });
+  writeItem(dir, { id: 'base-work' });
+  addActiveChange(dir, 'early-change');
+  const plan = writePlan(t, { items: [{ id: 'early-change', title: 'Early', needs: ['base-work'] }] });
+
+  const dry = runInFixture(dir, ['import', plan, '--dry-run']);
+  assert.equal(dry.exitCode, 0, dry.stderr);
+  assert.match(dry.stdout, /Check will report \(open changes ahead of their needs\):\n {2}roadmap\/early-change\.md:\d+: active-unmet-needs: open change 'early-change' needs 'base-work'/);
+
+  const res = runInFixture(dir, ['import', plan]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.ok(fs.existsSync(path.join(dir, 'roadmap', 'early-change.md')));
+  assert.match(checkLines(dir).stdout, /active-unmet-needs: open change 'early-change' needs 'base-work'/);
+});

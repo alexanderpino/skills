@@ -1176,6 +1176,15 @@ export function runCheck(model) {
           rule: 'unknown-need',
           message: `needs unknown item id '${depId}'`,
         });
+      } else if (!item.isMilestone && openspec.activeMap.has(item.id) && !model.isIdDone(depId)) {
+        // needs gate only propose, so a change opened ahead of them (by hand or by
+        // import) would otherwise look free on the board.
+        findings.push({
+          file: item.file,
+          line: item.lineMap[`needs.${idx}`] || item.lineMap.needs || 1,
+          rule: 'active-unmet-needs',
+          message: `open change '${item.id}' needs '${depId}', which is not done; apply it after its needs, or remove the need if it does not hold`,
+        });
       }
     });
   }
@@ -2254,10 +2263,10 @@ function validatePlanShape(plan) {
 }
 
 // Validate a plan against the current roadmap without writing anything.
-// Returns { errors, files, milestoneIds, inbox, newFindings }.
+// Returns { errors, files, milestoneIds, inbox, newFindings, notedFindings }.
 export function planImport(repoRoot, plan, baseModel = loadRoadmapModel(repoRoot)) {
   const errors = validatePlanShape(plan);
-  if (errors.length > 0) return { errors, files: [], milestoneIds: [], inbox: [], newFindings: [] };
+  if (errors.length > 0) return { errors, files: [], milestoneIds: [], inbox: [], newFindings: [], notedFindings: [] };
 
   const itemsDirAbs = path.resolve(repoRoot, baseModel.config.items_dir);
   const entries = [
@@ -2287,7 +2296,7 @@ export function planImport(repoRoot, plan, baseModel = loadRoadmapModel(repoRoot
     .map((m) => m.id.trim())
     .filter((id) => !baseModel.config.milestones.includes(id));
   const inbox = (plan.inbox || []).map((l) => l.trim());
-  if (errors.length > 0) return { errors, files, milestoneIds, inbox, newFindings: [] };
+  if (errors.length > 0) return { errors, files, milestoneIds, inbox, newFindings: [], notedFindings: [] };
 
   // Any check finding that appears only once the plan is overlaid is the plan's fault.
   // A finding with a key (wip-limit) is compared by that key, not by its wording.
@@ -2299,8 +2308,13 @@ export function planImport(repoRoot, plan, baseModel = loadRoadmapModel(repoRoot
     extraMilestones: milestoneIds,
     openspec: baseModel.openspec,
   });
-  const newFindings = runCheck(after).filter((f) => !before.has(keyOf(f))).map(fmt);
-  return { errors, files, milestoneIds, inbox, newFindings };
+  const added = runCheck(after).filter((f) => !before.has(keyOf(f)));
+  // An unmet need of an open change states the repository's truth, not a plan error:
+  // reported, never a reason to refuse (refusing would push the plan to hide the need).
+  const isNoted = (f) => f.rule === 'active-unmet-needs';
+  const newFindings = added.filter((f) => !isNoted(f)).map(fmt);
+  const notedFindings = added.filter(isNoted).map(fmt);
+  return { errors, files, milestoneIds, inbox, newFindings, notedFindings };
 }
 
 function appendInboxLines(repoRoot, lines) {
@@ -2530,6 +2544,9 @@ export function executeCli(argv, cwd = process.cwd()) {
         ? [`  config    ${model.configRelPath}: milestones += ${result.milestoneIds.join(', ')}`]
         : []),
       ...result.inbox.map((l) => `  inbox     ${l}`),
+      ...(result.notedFindings.length > 0
+        ? ['', 'Check will report (open changes ahead of their needs):', ...result.notedFindings.map((f) => `  ${f}`)]
+        : []),
     ];
     if (result.errors.length > 0 || result.newFindings.length > 0) {
       return withWarning({

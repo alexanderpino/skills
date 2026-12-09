@@ -72,7 +72,7 @@ Before showing the skeleton, check it once:
 3. Show the user the skeleton from the plan itself (milestones, titles, needs). A dry run writes nothing, so `status` cannot show it yet.
 4. With the user's confirmation, run `roadmap.mjs import <plan.json>`, then `roadmap.mjs check` and `roadmap.mjs status` (or `status --format mermaid` for the dependency graph).
 
-`import` only adds: it refuses ids that already exist, never overwrites files, appends new milestone ids to `config.milestones`, and appends inbox lines. It refuses the whole plan (writing nothing) if any entry is invalid or if the plan would add a `check` finding (unknown need, cycle, invalid id or track, archived-id reuse, and so on).
+`import` only adds: it refuses ids that already exist, never overwrites files, appends new milestone ids to `config.milestones`, and appends inbox lines. It refuses the whole plan (writing nothing) if any entry is invalid or if the plan would add a `check` finding (unknown need, cycle, invalid id or track, archived-id reuse, and so on). The exception is `active-unmet-needs`: an item for an already open change keeps the needs its change really has, and `import` writes it and lists the finding instead of refusing, since dropping the need to pass would hide it. Give an item for an open change the prerequisites its proposal states.
 
 Done when: `import` succeeded, `check` exits 0, and the user has seen the skeleton.
 

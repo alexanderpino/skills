@@ -117,6 +117,7 @@ A configured milestone with empty `needs` (it could never become done) or with a
 | `invalid-size` | `size` is present but not `xs`/`s`/`m`/`l`/`xl` (case-insensitive) or an integer `1`-`5`. |
 | `invalid-track` | `track` is not in a non-empty `config.tracks`. |
 | `unknown-need` | A `needs` entry is neither a roadmap item nor an archived change. |
+| `active-unmet-needs` | An item has an active change while one of its `needs` is not `done` (a change proposed by hand or imported ahead of its needs). One finding per unmet need, on its `needs` line. |
 | `dependency-cycle` | `needs` edges form a cycle (path printed, e.g. `a -> b -> a`). |
 | `missing-reason` | `parked` or `dropped` without a non-empty `reason`. |
 | `missing-ref` | `ref` does not resolve in git, or starts with `-`. |
