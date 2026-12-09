@@ -2167,3 +2167,71 @@ test('import writes an item for an open change ahead of its needs and reports it
   assert.ok(fs.existsSync(path.join(dir, 'roadmap', 'early-change.md')));
   assert.match(checkLines(dir).stdout, /active-unmet-needs: open change 'early-change' needs 'base-work'/);
 });
+
+test('status --format mermaid draws a need that is only an archived change as a done node', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, {});
+  addArchive(dir, '2026-11-01-old-base');
+  writeItem(dir, { id: 'next-step', needs: ['old-base'] });
+  const out = runInFixture(dir, ['status', '--format', 'mermaid']).stdout;
+  const done = out.match(/^ {2}(d\d+)\["old-base"\]:::done$/m);
+  assert.ok(done, out);
+  const item = out.match(/^ {2}(n\d+)\["next-step: /m)[1];
+  assert.match(out, new RegExp(`^  ${done[1]} --> ${item}$`, 'm'));
+});
+
+const DIAGRAM_BEGIN = '<!-- roadmap-diagram:begin -->';
+const DIAGRAM_END = '<!-- roadmap-diagram:end -->';
+
+test('status --format mermaid --write replaces only the marked block, or appends or creates it', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, {});
+  writeItem(dir, { id: 'a' });
+  const readme = path.join(dir, 'roadmap', 'README.md');
+  const graph = runInFixture(dir, ['status', '--format', 'mermaid']).stdout;
+  const block = `${DIAGRAM_BEGIN}\n\`\`\`mermaid\n${graph}\n\`\`\`\n${DIAGRAM_END}`;
+
+  const created = runInFixture(dir, ['status', '--format', 'mermaid', '--write', 'roadmap/README.md']);
+  assert.equal(created.exitCode, 0, created.stderr);
+  assert.equal(fs.readFileSync(readme, 'utf8'), `${block}\n`);
+
+  fs.writeFileSync(readme, '# Roadmap\n\nIntro.\n', 'utf8');
+  assert.equal(runInFixture(dir, ['status', '--format', 'mermaid', '--write', 'roadmap/README.md']).exitCode, 0);
+  assert.equal(fs.readFileSync(readme, 'utf8'), `# Roadmap\n\nIntro.\n\n${block}\n`);
+
+  fs.writeFileSync(readme, `# Roadmap\r\n\r\n${DIAGRAM_BEGIN}\r\nold\r\n${DIAGRAM_END}\r\n\r\nLegend.\r\n`, 'utf8');
+  assert.equal(runInFixture(dir, ['status', '--format', 'mermaid', '--write', 'roadmap/README.md']).exitCode, 0);
+  assert.equal(fs.readFileSync(readme, 'utf8'), `# Roadmap\r\n\r\n${block.replace(/\n/g, '\r\n')}\r\n\r\nLegend.\r\n`);
+});
+
+test('status --format mermaid --check passes on a current block and fails on a stale or missing one', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, {});
+  writeItem(dir, { id: 'a' });
+  const readme = path.join(dir, 'roadmap', 'README.md');
+  const check = () => runInFixture(dir, ['status', '--format', 'mermaid', '--check', 'roadmap/README.md']);
+
+  const missingFile = check();
+  assert.equal(missingFile.exitCode, 1);
+  assert.match(missingFile.stderr, /roadmap\/README\.md: .*status --format mermaid --write roadmap\/README\.md/);
+
+  fs.writeFileSync(readme, '# Roadmap\n', 'utf8');
+  const noMarkers = check();
+  assert.equal(noMarkers.exitCode, 1);
+  assert.match(noMarkers.stderr, /roadmap\/README\.md: no roadmap diagram block/);
+
+  runInFixture(dir, ['status', '--format', 'mermaid', '--write', 'roadmap/README.md']);
+  const current = check();
+  assert.equal(current.exitCode, 0, current.stderr);
+  fs.writeFileSync(readme, fs.readFileSync(readme, 'utf8').replace(/\n/g, '\r\n'), 'utf8');
+  assert.equal(check().exitCode, 0, 'CRLF checkout of a current block is current');
+
+  writeItem(dir, { id: 'b', needs: ['a'] });
+  const stale = check();
+  assert.equal(stale.exitCode, 1);
+  assert.match(stale.stderr, /roadmap\/README\.md: the roadmap diagram is stale; run: .*status --format mermaid --write roadmap\/README\.md/);
+
+  const bad = runInFixture(dir, ['status', '--write', 'roadmap/README.md']);
+  assert.equal(bad.exitCode, 1);
+  assert.match(bad.stderr, /--write and --check need --format mermaid/);
+});

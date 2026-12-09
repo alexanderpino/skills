@@ -17,7 +17,7 @@ const VALID_SIZE_RE = /^(xs|s|m|l|xl|[1-5])$/i;
 const SKIPPED_ITEM_FILES = new Set(['inbox.md', 'readme.md']);
 const OPENSPEC_EXEC_ENV = { NO_COLOR: '1', CI: '1', OPENSPEC_TELEMETRY: '0' };
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'force', 'dry-run']);
-const VALUE_FLAGS = new Set(['repo', 'ref', 'reason', 'schema', 'format', 'add', 'remove']);
+const VALUE_FLAGS = new Set(['repo', 'ref', 'reason', 'schema', 'format', 'add', 'remove', 'write', 'check']);
 const STATUS_FORMATS = new Set(['text', 'html', 'mermaid']);
 
 // Canonical adoption snippet; references/templates.md repeats it verbatim (a test keeps them identical).
@@ -1760,12 +1760,74 @@ export function renderStatusMermaid(model, ranking) {
     const shape = it.isMilestone ? `(["${label(it)}"])` : `["${label(it)}"]`;
     out.push(`  ${nodeId.get(it.id)}${shape}:::${cls(it)}`);
   }
+  // A need that is no item but an archived change is finished work: draw it as done.
+  const archivedNeeds = [
+    ...new Set(visible.flatMap((it) => it.needs).filter((dep) => !nodeId.has(dep) && !model.itemsById.has(dep) && model.isArchived(dep))),
+  ].sort();
+  archivedNeeds.forEach((dep, i) => {
+    nodeId.set(dep, `d${i}`);
+    out.push(`  d${i}["${label({ id: dep, title: '' }).replace(/: $/, '')}"]:::done`);
+  });
   for (const it of visible) {
     for (const dep of it.needs) {
       if (nodeId.has(dep)) out.push(`  ${nodeId.get(dep)} --> ${nodeId.get(it.id)}`);
     }
   }
   return out.join('\n');
+}
+
+// The diagram block a Markdown file carries between these markers: written by
+// status --format mermaid --write, verified by --check (paths relative to the repository).
+const DIAGRAM_BEGIN = '<!-- roadmap-diagram:begin -->';
+const DIAGRAM_END = '<!-- roadmap-diagram:end -->';
+const FENCE = '`'.repeat(3);
+
+function diagramBlock(graph) {
+  return [DIAGRAM_BEGIN, `${FENCE}mermaid`, graph, FENCE, DIAGRAM_END].join('\n');
+}
+
+// LF text in, LF text out: the block replaced between the markers, or appended when
+// they are missing (found tells which).
+function spliceDiagramBlock(text, block) {
+  const begin = text.indexOf(DIAGRAM_BEGIN);
+  const end = begin === -1 ? -1 : text.indexOf(DIAGRAM_END, begin);
+  if (begin !== -1 && end !== -1) {
+    return { text: text.slice(0, begin) + block + text.slice(end + DIAGRAM_END.length), found: true };
+  }
+  if (text === '') return { text: `${block}\n`, found: false };
+  return { text: `${text.replace(/\n*$/, '\n')}\n${block}\n`, found: false };
+}
+
+function writeDiagramBlock(repoRoot, file, graph) {
+  const abs = path.resolve(repoRoot, file);
+  const raw = fs.existsSync(abs) ? fs.readFileSync(abs, 'utf8') : '';
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const next = spliceDiagramBlock(raw.replace(/\r\n/g, '\n'), diagramBlock(graph)).text.replace(/\n/g, eol);
+  if (next === raw) return { exitCode: 0, stdout: `${file}: the roadmap diagram is current`, stderr: '' };
+  try {
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, next, 'utf8');
+  } catch (err) {
+    return { exitCode: 1, stdout: '', stderr: `Error: writing ${file} failed (${err.message}).` };
+  }
+  return { exitCode: 0, stdout: `Wrote the roadmap diagram to ${file}`, stderr: '' };
+}
+
+function checkDiagramBlock(repoRoot, file, graph) {
+  const abs = path.resolve(repoRoot, file);
+  const fix = `run: roadmap.mjs status --format mermaid --write ${file}`;
+  if (!fs.existsSync(abs)) {
+    return { exitCode: 1, stdout: '', stderr: `${file}: the file does not exist; ${fix}` };
+  }
+  const text = fs.readFileSync(abs, 'utf8').replace(/\r\n/g, '\n');
+  const spliced = spliceDiagramBlock(text, diagramBlock(graph));
+  if (!spliced.found) {
+    return { exitCode: 1, stdout: '', stderr: `${file}: no roadmap diagram block (${DIAGRAM_BEGIN} ... ${DIAGRAM_END}); ${fix}` };
+  }
+  if (spliced.text !== text) {
+    return { exitCode: 1, stdout: '', stderr: `${file}: the roadmap diagram is stale; ${fix}` };
+  }
+  return { exitCode: 0, stdout: `${file}: the roadmap diagram is current`, stderr: '' };
 }
 
 function renderStatusHtml(model, ranking) {
@@ -2160,6 +2222,8 @@ const USAGE_TEXT = [
   '  --repo <path>      Repository root to operate on (default: current directory)',
   '  --json             Machine-readable output (status, next, seed)',
   '  --format <fmt>     Board format for status: text (default), html, or mermaid',
+  '  --write <file>     With --format mermaid: put the graph in the marked block of <file> (created or appended if missing)',
+  '  --check <file>     With --format mermaid: exit 1 when the marked block of <file> is missing or stale',
   '  --schema <name>    OpenSpec schema passed to openspec new change (propose)',
   '  --ref <git-ref>    Existing git ref holding parked work (park; must not start with -)',
   '  --reason "<why>"   Reason recorded for park or drop',
@@ -2403,6 +2467,18 @@ export function executeCli(argv, cwd = process.cwd()) {
   }
   if (flags.format !== undefined && !(typeof flags.format === 'string' && STATUS_FORMATS.has(flags.format))) {
     return { exitCode: 1, stdout: '', stderr: "Error: --format must be 'text', 'html', or 'mermaid'." };
+  }
+  for (const key of ['write', 'check']) {
+    if (flags[key] === undefined) continue;
+    if (flags[key] === true || !String(flags[key]).trim()) {
+      return { exitCode: 1, stdout: '', stderr: `Error: --${key} requires a file path.` };
+    }
+    if (flags.format !== 'mermaid') {
+      return { exitCode: 1, stdout: '', stderr: 'Error: --write and --check need --format mermaid.' };
+    }
+  }
+  if (flags.write !== undefined && flags.check !== undefined) {
+    return { exitCode: 1, stdout: '', stderr: 'Error: use --write or --check, not both.' };
   }
   const repoRoot = flags.repo ? path.resolve(cwd, String(flags.repo)) : path.resolve(cwd);
 
@@ -2669,7 +2745,10 @@ export function executeCli(argv, cwd = process.cwd()) {
       return withWarning({ exitCode: 0, stdout: renderStatusHtml(model, ranking), stderr: '' });
     }
     if (flags.format === 'mermaid') {
-      return withWarning({ exitCode: 0, stdout: renderStatusMermaid(model, ranking), stderr: '' });
+      const graph = renderStatusMermaid(model, ranking);
+      if (flags.write !== undefined) return withWarning(writeDiagramBlock(repoRoot, String(flags.write), graph));
+      if (flags.check !== undefined) return withWarning(checkDiagramBlock(repoRoot, String(flags.check), graph));
+      return withWarning({ exitCode: 0, stdout: graph, stderr: '' });
     }
     return withWarning({ exitCode: 0, stdout: renderStatusText(model, ranking), stderr: '' });
   }

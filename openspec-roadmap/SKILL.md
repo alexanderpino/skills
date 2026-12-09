@@ -52,7 +52,7 @@ Done when: `roadmap/config.yaml` exists and `check` exits 0, or its only finding
 ### `status`
 
 1. Run `roadmap.mjs status` and show the board (`--json` for parsing).
-2. For an HTML board, run `roadmap.mjs status --format html` and write it to stdout or a temp file outside the repository (for example under `$TMPDIR`). Do not commit it: the board is derived and goes stale on the next change. `--format mermaid` prints the dependency graph (an arrow points from a need to the item needing it) for discussing order with the user.
+2. For an HTML board, run `roadmap.mjs status --format html` and write it to stdout or a temp file outside the repository (for example under `$TMPDIR`). Do not commit it: the board is derived and goes stale on the next change. `--format mermaid` prints the dependency graph (an arrow points from a need to the item needing it; a need that is only an archived change is drawn as done) for discussing order with the user. A team that wants the graph in the repository commits it as a block of a Markdown file instead: `--write <file>` puts it between `<!-- roadmap-diagram:begin -->` and `<!-- roadmap-diagram:end -->` (paths relative to the repository root), and `--check <file>` exits 1 when that block is missing or stale, for a hook or CI. The block goes stale when a change is proposed, gets its first ticked task or is archived, or an item changes, so pair it with a check.
 3. If the board (text or HTML) or `specOverlaps` in `--json` lists a spec overlap between active changes, point it out: those changes edit the same capability and should be sequenced.
 
 Done when: the user has seen every group (applying, proposed, ready, blocked, idea, parked, done, dropped) and milestone progress.
