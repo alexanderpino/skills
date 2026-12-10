@@ -33,6 +33,7 @@ id: replace-with-kebab-id
 title: Short imperative summary of the item
 track: core
 needs: []
+touches: []             # optional: spec capabilities or modules it changes; never blocks
 size: s
 state: idea
 link: LIN-123            # optional tracker ticket key or URL; a list is also allowed

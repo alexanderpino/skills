@@ -36,6 +36,7 @@ When loading items from `items_dir`, the script skips `inbox.md` and `README.md`
 - `title` (required): Short human-readable summary; empty is a `missing-title` finding.
 - `track` (optional): Workstream name; validated against `config.tracks` when that list is non-empty.
 - `needs` (optional, default `[]`): Item ids that must be `done` before this item enters the frontier. Change it with `roadmap.mjs needs <id> --add/--remove <ids>`, which refuses unknown ids and cycles.
+- `touches` (optional, default `[]`): Names of the areas the item changes: spec capabilities (as in `openspec/specs/<capability>/`), modules or paths, without whitespace. It records "these two change the same thing", which `needs` cannot: it never blocks an item and never enters the frontier rule. An open change touches its spec deltas plus its item's `touches`, so two open changes sharing a name are listed as an overlap (`status`, `specOverlaps` in `--json`, with `capabilities` for shared spec deltas and `touches` for names shared through a declared `touches`), and `next` ranks a ready item sharing nothing with an open change ahead of one that does and names the overlap of the item it suggests (`touchOverlaps` in `next --json`). Declare it while shaping, before any spec delta exists; after `propose` the deltas add to it. A malformed entry is an `invalid-touches` finding and is left out.
 - `size` (optional): `xs`, `s`, `m`, `l`, `xl` (case-insensitive) or an integer `1`-`5`. Anything else is an `invalid-size` finding. Unsized items sort after sized ones on size tie-breaks.
 - `state` (required): One of the typed states `idea | ready | parked | dropped`.
 - `ref` (optional, used by `parked`): Git ref (branch, tag, or commit) holding parked work, verified with `git rev-parse --verify`. A ref starting with `-` is rejected by `park` and reported by `check` as `missing-ref`; it is never passed to git.
@@ -96,10 +97,11 @@ A configured milestone with empty `needs` (it could never become done) or with a
 2. **Pins first**: unfinished pins appear first in config order with their `reason` and readiness. The first pin in the frontier is the top suggestion; blocked pins are shown with their unmet `needs`.
 3. **Frontier sort order**:
    1. Serves the earliest unfinished milestone in `config.milestones` (transitive reverse-`needs` reachability over remaining non-dropped items).
-   2. Starts the longest remaining dependency chain of unfinished, non-dropped, non-milestone items.
-   3. Unblocks the most remaining unfinished, non-dropped, non-milestone items. `next` says how many of those are still `idea` items, because their `needs` are often guesses from a skeleton and may change when they are shaped.
-   4. Has the smaller `size` (`xs` < `s` < `m` < `l` < `xl` < unsized; `1`-`5` map to `xs`-`xl`).
-   5. Has the lexicographically smaller `id`.
+   2. Shares no `touches` name with an open change (its spec deltas or its item's `touches`). An item that does is still in the frontier, only ranked after.
+   3. Starts the longest remaining dependency chain of unfinished, non-dropped, non-milestone items.
+   4. Unblocks the most remaining unfinished, non-dropped, non-milestone items. `next` says how many of those are still `idea` items, because their `needs` are often guesses from a skeleton and may change when they are shaped.
+   5. Has the smaller `size` (`xs` < `s` < `m` < `l` < `xl` < unsized; `1`-`5` map to `xs`-`xl`).
+   6. Has the lexicographically smaller `id`.
 4. **Work-in-progress cap**: when the active count reaches `wip_limit`, `next` lists the active items and recommends nothing, and `propose` exits 1.
 
 ## Gate Rules (`check`)
@@ -113,6 +115,7 @@ A configured milestone with empty `needs` (it could never become done) or with a
 | `duplicate-id` | Two item files share an `id`. |
 | `missing-title` | `title` is missing or empty. |
 | `invalid-link` | `link` is empty (including an unquoted `#12`, which YAML reads as a comment), an empty list, or has an entry that is not a string or contains whitespace. |
+| `invalid-touches` | `touches` is not a list, or has an empty entry or one that contains whitespace. The entry is left out of overlaps. |
 | `invalid-state` | `state` is derived (`proposed`, `applying`, `done`) or unrecognized. |
 | `invalid-size` | `size` is present but not `xs`/`s`/`m`/`l`/`xl` (case-insensitive) or an integer `1`-`5`. |
 | `invalid-track` | `track` is not in a non-empty `config.tracks`. |

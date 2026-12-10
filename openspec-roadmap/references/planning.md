@@ -124,7 +124,8 @@ When you **triage** or **shape**, compare the idea against everything below and 
 | Open items and the inbox | **Duplicate**: the same outcome in other words | Merge into one item; keep the clearer id |
 | | **Containment**: one idea is part of another | Fold it in, or split the larger item if it is too big anyway |
 | | **Shared piece**: both need the same foundation (for example user roles) | Extract the shared part as its own item and make both `needs` it |
-| | **Same area, different goal**: both change the same flow or capability | Keep both; order them with `needs` or note the overlap in `## Open questions` |
+| | **Implementation dependency**: building or proving one calls, reads or extends what the other delivers, though the outcomes do not mention it | Add it to `needs`; a `needs` list copied from a sibling item is a guess until checked this way |
+| | **Same area, different goal**: both change the same flow or capability | Keep both and declare the shared name in both items' `touches`; use `needs` only if one cannot be built without the other |
 | Active changes (`proposed`/`applying`) | The idea belongs to work in progress | A follow-up item that `needs` the active one; do not widen the active change |
 | Dropped items | The same idea was rejected before | Show the old `reason`; ask whether something changed before reviving it |
 | Archived changes and `openspec/specs/` | **Already built** | Point to the spec or archive; usually drop or rephrase as an improvement |
@@ -133,4 +134,4 @@ When you **triage** or **shape**, compare the idea against everything below and 
 
 Never merge, drop, or rewrite on your own: these are proposals.
 
-`roadmap.mjs status` also reports, factually, when two **active** changes modify the same spec capability (`specOverlaps` in `--json`). Sequence such changes or expect conflicting requirements; this check cannot run earlier, because spec deltas exist only after `propose`.
+`roadmap.mjs status` also reports, factually, when two **active** changes modify the same spec capability or share a declared `touches` name (`specOverlaps` in `--json`). Sequence such changes or expect conflicting requirements. Spec deltas exist only after `propose`, so before that only `touches` carries the overlap: `next` ranks a ready item that shares a name with an open change after one that does not, and names the overlap.

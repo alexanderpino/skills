@@ -1863,8 +1863,8 @@ test('status reports active changes that modify the same spec capability', (t) =
   assert.match(text, /- three and two both modify spec 'billing'/);
   const json = JSON.parse(runInFixture(dir, ['status', '--json']).stdout);
   assert.deepEqual(json.specOverlaps, [
-    { changes: ['one', 'two'], capabilities: ['auth'] },
-    { changes: ['three', 'two'], capabilities: ['billing'] },
+    { changes: ['one', 'two'], capabilities: ['auth'], touches: [] },
+    { changes: ['three', 'two'], capabilities: ['billing'], touches: [] },
   ]);
   fs.rmSync(path.join(dir, 'openspec', 'changes', 'one', 'specs'), { recursive: true });
   fs.rmSync(path.join(dir, 'openspec', 'changes', 'three', 'specs'), { recursive: true });
@@ -2286,4 +2286,72 @@ test('check reports an open change whose item has no proposed_on', (t) => {
     check.stdout
   );
   assert.equal(check.lines.filter((l) => l.includes('unstamped-open-change')).length, 1, check.stdout);
+});
+
+// ---------------------------------------------------------------------------
+// touches: declared areas (spec capabilities, modules) an item changes
+
+test('touches is read from the front matter and check reports a malformed one', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeItem(dir, { id: 'good', extra: ['touches: [conformance-gates, engine/rhi]'] });
+  writeItem(dir, { id: 'spaced', extra: ['touches: [conformance gates]'] });
+  writeItem(dir, { id: 'scalar', extra: ['touches: conformance-gates'] });
+  const byId = statusById(dir);
+  assert.deepEqual(byId.good.touches, ['conformance-gates', 'engine/rhi']);
+  assert.deepEqual(byId.spaced.touches, []);
+  const { exitCode, stdout } = checkLines(dir);
+  assert.equal(exitCode, 1);
+  assert.match(stdout, new RegExp(`roadmap/spaced\\.md:${fileLineOf(dir, 'spaced', 'touches:')}: invalid-touches: touches entry 'conformance gates' contains whitespace`));
+  assert.match(stdout, /roadmap\/scalar\.md:\d+: invalid-touches: 'touches' must be a list/);
+  assert.doesNotMatch(stdout, /good\.md:\d+: invalid-touches/);
+});
+
+test('status reports open changes whose declared touches overlap, beside spec deltas', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 3 });
+  writeItem(dir, { id: 'one', proposedOn: '2026-12-01', extra: ['touches: [engine/rhi]'] });
+  writeItem(dir, { id: 'two', proposedOn: '2026-12-01', extra: ['touches: [engine/rhi, auth]'] });
+  writeItem(dir, { id: 'three', proposedOn: '2026-12-01' });
+  for (const id of ['one', 'two', 'three']) addActiveChange(dir, id);
+  fs.mkdirSync(path.join(dir, 'openspec', 'changes', 'three', 'specs', 'auth'), { recursive: true });
+  const text = runInFixture(dir, ['status']).stdout;
+  assert.match(text, /- one and two both touch 'engine\/rhi'/);
+  assert.match(text, /- three and two both touch 'auth'/);
+  const json = JSON.parse(runInFixture(dir, ['status', '--json']).stdout);
+  assert.deepEqual(json.specOverlaps, [
+    { changes: ['one', 'two'], capabilities: [], touches: ['engine/rhi'] },
+    { changes: ['three', 'two'], capabilities: [], touches: ['auth'] },
+  ]);
+});
+
+test('next prefers a ready item that shares no touch with an open change, and names the overlap', (t) => {
+  const dir = makeFixtureRepo(t);
+  writeConfig(dir, { wip_limit: 3 });
+  writeItem(dir, { id: 'held', proposedOn: '2026-12-01', extra: ['touches: [conformance-gates]'] });
+  addActiveChange(dir, 'held');
+  writeItem(dir, { id: 'aaa-gates', extra: ['touches: [conformance-gates]'] });
+  writeItem(dir, { id: 'bbb-free', extra: ['touches: [engine/rhi]'] });
+  const json = JSON.parse(runInFixture(dir, ['next', '--json']).stdout);
+  assert.equal(json.suggested.id, 'bbb-free');
+  assert.deepEqual(json.suggested.touchOverlaps, []);
+  assert.deepEqual(json.frontier.map((f) => f.id), ['bbb-free', 'aaa-gates']);
+
+  fs.rmSync(path.join(dir, 'roadmap', 'bbb-free.md'));
+  const only = runInFixture(dir, ['next']);
+  assert.match(only.stdout, /Suggested next: aaa-gates/);
+  assert.match(only.stdout, /Touches 'conformance-gates', which open change held also touches/);
+  const onlyJson = JSON.parse(runInFixture(dir, ['next', '--json']).stdout);
+  assert.deepEqual(onlyJson.suggested.touchOverlaps, [{ change: 'held', touches: ['conformance-gates'] }]);
+});
+
+test('import writes a declared touches and refuses a malformed one', (t) => {
+  const dir = makeFixtureRepo(t);
+  const ok = writePlan(t, { items: [{ id: 'gates', title: 'Gates', touches: ['conformance-gates'] }] });
+  const res = runInFixture(dir, ['import', ok]);
+  assert.equal(res.exitCode, 0, res.stderr);
+  assert.deepEqual(statusById(dir).gates.touches, ['conformance-gates']);
+  const bad = writePlan(t, { items: [{ id: 'spaced', title: 'Spaced', touches: ['two words'] }] });
+  const refused = runInFixture(dir, ['import', bad]);
+  assert.equal(refused.exitCode, 1);
+  assert.match(refused.stderr, /"touches" must be a list of names without whitespace/);
 });

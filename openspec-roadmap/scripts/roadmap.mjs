@@ -420,6 +420,7 @@ export function parseItemContent(content, relPath) {
       ref: data.ref !== undefined && data.ref !== null ? String(data.ref) : null,
       reason: data.reason !== undefined && data.reason !== null ? String(data.reason) : null,
       ...parseLinks(data, lineMap),
+      ...parseTouches(data, lineMap),
       proposedOn:
         data.proposed_on !== undefined && data.proposed_on !== null && String(data.proposed_on).trim()
           ? String(data.proposed_on).trim()
@@ -431,6 +432,33 @@ export function parseItemContent(content, relPath) {
       lineMap,
     },
   };
+}
+
+// Areas an item changes (spec capabilities, modules, paths): `touches` holds a
+// list of names without whitespace. Returns the usable names plus any problems
+// for check's invalid-touches rule; a malformed entry is left out, never guessed.
+export function parseTouches(data, lineMap = {}) {
+  if (!Object.prototype.hasOwnProperty.call(data, 'touches')) return { touches: [], touchesProblems: [] };
+  const raw = data.touches;
+  if (raw === null || raw === undefined) return { touches: [], touchesProblems: [] };
+  if (!Array.isArray(raw)) {
+    return {
+      touches: [],
+      touchesProblems: [{ line: lineMap.touches, message: "'touches' must be a list of names, e.g. [conformance-gates]" }],
+    };
+  }
+  const touches = [];
+  const touchesProblems = [];
+  raw.forEach((entry, idx) => {
+    const line = lineMap[`touches.${idx}`] || lineMap.touches;
+    const s = entry === null || entry === undefined || typeof entry === 'object' ? '' : String(entry).trim();
+    if (!s || /\s/.test(s)) {
+      touchesProblems.push({ line, message: s ? `touches entry '${s}' contains whitespace` : "'touches' has an empty entry" });
+      return;
+    }
+    if (!touches.includes(s)) touches.push(s);
+  });
+  return { touches, touchesProblems };
 }
 
 const EMPTY_LINK_MESSAGE =
@@ -1114,6 +1142,15 @@ export function runCheck(model) {
       });
     }
 
+    for (const problem of item.touchesProblems || []) {
+      findings.push({
+        file: item.file,
+        line: problem.line || idLine,
+        rule: 'invalid-touches',
+        message: problem.message,
+      });
+    }
+
     if (item.size !== null && !VALID_SIZE_RE.test(item.size.trim())) {
       findings.push({
         file: item.file,
@@ -1470,11 +1507,19 @@ export function rankFrontier(model) {
       it.needs.every((depId) => isIdDone(depId))
   );
 
+  // A declared `touches` shared with an open change only reorders; it never blocks.
+  const touchOverlapsById = new Map(frontier.map((it) => [it.id, touchOverlapsFor(model, it)]));
+
   frontier.sort((a, b) => {
     const ma = metricsById.get(a.id);
     const mb = metricsById.get(b.id);
     if (ma.milestoneIdx !== mb.milestoneIdx) {
       return ma.milestoneIdx - mb.milestoneIdx;
+    }
+    const oa = touchOverlapsById.get(a.id).length > 0 ? 1 : 0;
+    const ob = touchOverlapsById.get(b.id).length > 0 ? 1 : 0;
+    if (oa !== ob) {
+      return oa - ob;
     }
     if (ma.chainLength !== mb.chainLength) {
       return mb.chainLength - ma.chainLength;
@@ -1527,6 +1572,7 @@ export function rankFrontier(model) {
   return {
     frontier,
     metricsById,
+    touchOverlapsById,
     activePins,
     unfinishedMilestones,
     wipReached,
@@ -1706,9 +1752,54 @@ function renderStatusText(model, ranking) {
   return out.join('\n');
 }
 
-// Spec capabilities touched by each active change (its specs/<capability>/ deltas),
-// and every pair of active changes that touch the same capability.
+// What each active change touches: its specs/<capability>/ deltas (`specs`)
+// and the `touches` its item declares (`declared`). Computed once per model.
+function activeTouchSets(model) {
+  if (model.activeTouchSetsCache) return model.activeTouchSetsCache;
+  const caps = specDeltaCapabilities(model);
+  const sets = new Map();
+  for (const [id, specs] of caps) {
+    const item = model.itemsById.get(id);
+    sets.set(id, { specs, declared: item ? item.touches || [] : [] });
+  }
+  model.activeTouchSetsCache = sets;
+  return sets;
+}
+
+// Every pair of active changes that modify the same spec capability (`capabilities`)
+// or share a name through a declared `touches` on either side (`touches`).
 export function findSpecOverlaps(model) {
+  const sets = activeTouchSets(model);
+  const ids = [...sets.keys()];
+  const overlaps = [];
+  for (let i = 0; i < ids.length; i += 1) {
+    for (let j = i + 1; j < ids.length; j += 1) {
+      const a = sets.get(ids[i]);
+      const b = sets.get(ids[j]);
+      const capabilities = a.specs.filter((c) => b.specs.includes(c));
+      const aAll = new Set([...a.specs, ...a.declared]);
+      const bAll = new Set([...b.specs, ...b.declared]);
+      const touches = [...aAll].filter((c) => bAll.has(c) && !capabilities.includes(c)).sort();
+      if (capabilities.length > 0 || touches.length > 0) overlaps.push({ changes: [ids[i], ids[j]], capabilities, touches });
+    }
+  }
+  return overlaps;
+}
+
+// Active changes that touch a name the item declares in `touches`.
+export function touchOverlapsFor(model, item) {
+  const out = [];
+  if (!item || !item.touches || item.touches.length === 0) return out;
+  for (const [id, set] of activeTouchSets(model)) {
+    if (id === item.id) continue;
+    const all = new Set([...set.specs, ...set.declared]);
+    const shared = item.touches.filter((c) => all.has(c));
+    if (shared.length > 0) out.push({ change: id, touches: shared });
+  }
+  return out;
+}
+
+function specDeltaCapabilities(model) {
   const caps = new Map();
   for (const id of [...model.openspec.activeMap.keys()].sort()) {
     let dir = path.join(model.repoRoot, 'openspec', 'changes', id);
@@ -1729,21 +1820,19 @@ export function findSpecOverlaps(model) {
     }
     caps.set(id, names);
   }
-  const ids = [...caps.keys()];
-  const overlaps = [];
-  for (let i = 0; i < ids.length; i += 1) {
-    for (let j = i + 1; j < ids.length; j += 1) {
-      const shared = caps.get(ids[i]).filter((c) => caps.get(ids[j]).includes(c));
-      if (shared.length > 0) overlaps.push({ changes: [ids[i], ids[j]], capabilities: shared });
-    }
-  }
-  return overlaps;
+  return caps;
+}
+
+function overlapText(o, esc = (s) => s) {
+  const names = (list) => list.map((c) => `'${esc(c)}'`).join(', ');
+  const parts = [];
+  if (o.capabilities.length > 0) parts.push(`both modify spec ${names(o.capabilities)}`);
+  if (o.touches.length > 0) parts.push(`both touch ${names(o.touches)}`);
+  return `${esc(o.changes[0])} and ${esc(o.changes[1])} ${parts.join('; ')}`;
 }
 
 function overlapLines(overlaps) {
-  return overlaps.map(
-    (o) => `  - ${o.changes[0]} and ${o.changes[1]} both modify spec ${o.capabilities.map((c) => `'${c}'`).join(', ')}`
-  );
+  return overlaps.map((o) => `  - ${overlapText(o)}`);
 }
 
 // Dependency graph as a Mermaid flowchart: an arrow points from a need to the
@@ -1908,12 +1997,7 @@ function renderStatusHtml(model, ranking) {
   const overlapsHtml =
     overlaps.length > 0
       ? `<section class="panel"><h2>Spec overlap between active changes</h2><ul>${overlaps
-          .map(
-            (o) =>
-              `<li>${escapeHtml(o.changes[0])} and ${escapeHtml(o.changes[1])} both modify spec ${o.capabilities
-                .map((c) => `'${escapeHtml(c)}'`)
-                .join(', ')}</li>`
-          )
+          .map((o) => `<li>${overlapText(o, escapeHtml)}</li>`)
           .join('')}</ul></section>`
       : '';
 
@@ -2262,7 +2346,7 @@ const USAGE_TEXT = [
 // ---------------------------------------------------------------------------
 // import: write a validated plan (skeleton) of milestones, items, inbox lines.
 
-const PLAN_ITEM_KEYS = new Set(['id', 'title', 'state', 'track', 'size', 'needs', 'link', 'why', 'outcome', 'proof', 'openQuestions']);
+const PLAN_ITEM_KEYS = new Set(['id', 'title', 'state', 'track', 'size', 'needs', 'touches', 'link', 'why', 'outcome', 'proof', 'openQuestions']);
 const PLAN_MILESTONE_KEYS = new Set(['id', 'title', 'outcome', 'needs']);
 const IMPORT_STATES = new Set(['idea', 'ready']);
 
@@ -2275,6 +2359,7 @@ export function renderItemFile(entry, { milestone = false } = {}) {
   if (!milestone && entry.size !== undefined && entry.size !== null && entry.size !== '') fm.push(['size', String(entry.size)]);
   fm.push(['state', milestone ? 'ready' : entry.state || 'idea']);
   if (!milestone && entry.proposedOn) fm.push(['proposed_on', entry.proposedOn]);
+  if (!milestone && Array.isArray(entry.touches) && entry.touches.length > 0) fm.push(['touches', entry.touches]);
   if (!milestone && entry.link !== undefined) fm.push(['link', Array.isArray(entry.link) ? entry.link : String(entry.link)]);
   const lines = ['---', ...fm.map(([k, v]) => `${k}: ${formatYamlValue(v)}`), '---', ''];
   const section = (heading, text) => {
@@ -2326,6 +2411,9 @@ function validatePlanShape(plan) {
     if (typeof it.title !== 'string' || !it.title.trim()) errors.push(`${where}: "title" is required`);
     if (it.state !== undefined && !IMPORT_STATES.has(it.state)) errors.push(`${where}: "state" must be "idea" or "ready" (got ${JSON.stringify(it.state)})`);
     if (!isIdList(it.needs)) errors.push(`${where}: "needs" must be a list of item ids`);
+    if (it.touches !== undefined && !(Array.isArray(it.touches) && it.touches.every((x) => typeof x === 'string' && x.trim() !== '' && !/\s/.test(x)))) {
+      errors.push(`${where}: "touches" must be a list of names without whitespace`);
+    }
     for (const k of ['track', 'why', 'outcome', 'proof', 'openQuestions']) {
       if (!isText(it[k])) errors.push(`${where}: "${k}" must be text`);
       else if (k !== 'track' && typeof it[k] === 'string' && /^##\s/m.test(it[k])) {
@@ -2756,6 +2844,7 @@ export function executeCli(argv, cwd = process.cwd()) {
               reason: it.reason,
               proposedOn: it.proposedOn,
               links: it.links,
+              touches: it.touches,
               archivedIdReuse: it.archivedIdReuse || null,
               taskProgress: it.taskProgress,
             })),
@@ -2800,6 +2889,8 @@ export function executeCli(argv, cwd = process.cwd()) {
                   source: ranking.suggestedSource,
                   pinReason: ranking.suggestedPinReason,
                   links: ranking.suggested.links,
+                  touches: ranking.suggested.touches,
+                  touchOverlaps: touchOverlapsFor(model, ranking.suggested),
                   metrics: {
                     servedMilestone: m.servedMilestone,
                     chainLength: m.chainLength,
@@ -2809,6 +2900,11 @@ export function executeCli(argv, cwd = process.cwd()) {
                   },
                 }
               : null,
+            frontier: ranking.frontier.map((it) => ({
+              id: it.id,
+              title: it.title,
+              touchOverlaps: ranking.touchOverlapsById.get(it.id),
+            })),
           },
           null,
           2
@@ -2877,6 +2973,11 @@ export function executeCli(argv, cwd = process.cwd()) {
       }`
     );
     lines.push(`  - Size: ${s.size || 'unsized'}`);
+    for (const o of touchOverlapsFor(model, s)) {
+      lines.push(
+        `Touches ${o.touches.map((c) => `'${c}'`).join(', ')}, which open change ${o.change} also touches: sequence them or expect conflicting edits`
+      );
+    }
     lines.push(
       `  - Work in progress: ${model.wipCount}/${model.config.wip_limit} (mode: ${model.config.wip_count}); changes run under a work-in-progress cap (default 2), set by wip_limit`
     );

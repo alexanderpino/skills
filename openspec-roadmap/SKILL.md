@@ -53,7 +53,7 @@ Done when: `roadmap/config.yaml` exists and `check` exits 0, or its only finding
 
 1. Run `roadmap.mjs status` and show the board (`--json` for parsing).
 2. For an HTML board, run `roadmap.mjs status --format html` and write it to stdout or a temp file outside the repository (for example under `$TMPDIR`). Do not commit it: the board is derived and goes stale on the next change. `--format mermaid` prints the dependency graph (an arrow points from a need to the item needing it; a need that is only an archived change is drawn as done) for discussing order with the user. A team that wants the graph in the repository commits it as a block of a Markdown file instead: `--write <file>` puts it between `<!-- roadmap-diagram:begin -->` and `<!-- roadmap-diagram:end -->` (paths relative to the repository root), and `--check <file>` exits 1 when that block is missing or stale, for a hook or CI. The block goes stale when a change is proposed, gets its first ticked task or is archived, or an item changes, so pair it with a check.
-3. If the board (text or HTML) or `specOverlaps` in `--json` lists a spec overlap between active changes, point it out: those changes edit the same capability and should be sequenced.
+3. If the board (text or HTML) or `specOverlaps` in `--json` lists an overlap between active changes (a shared spec delta, or a name shared through a declared `touches`), point it out: those changes edit the same thing and should be sequenced.
 
 Done when: the user has seen every group (applying, proposed, ready, blocked, idea, parked, done, dropped) and milestone progress.
 
@@ -87,7 +87,7 @@ There is no `roadmap.mjs shape`; shaping is editing done by the agent, previewed
 1. Start from an inbox line or an existing `<items_dir>/<id>.md` in state `idea`. Pick a lowercase kebab-case `<id>` (at most 200 characters, not `archive`, `readme`, or `inbox`, which are skipped as non-item files, and not starting with a `YYYY-MM-DD-` date) that no archived change already uses.
 2. Run the hygiene checklist in `references/planning.md` (duplicates, overlap, contradictions, previously dropped, already built) and present what you find before writing.
 3. If problem, scope, or approach is vague, use `openspec-explore` first to investigate without writing code.
-4. Write `<items_dir>/<id>.md` from the item template with `## Why`, `## Outcome`, `## Proof`, `## Open questions`, and remove the inbox line. Set dependencies with `roadmap.mjs needs <id> --add <dep>`; attach the item to a milestone (`needs <milestone> --add <id>`) only if that milestone's outcome cannot be reached without it.
+4. Write `<items_dir>/<id>.md` from the item template with `## Why`, `## Outcome`, `## Proof`, `## Open questions`, and remove the inbox line. Set dependencies with `roadmap.mjs needs <id> --add <dep>`: an item needs another when it cannot be built or proven without what that one delivers, including what its implementation calls or reads, not only what its outcome names. Declare what it changes (spec capabilities, modules) as `touches: [...]` in the front matter, so `next` and `status` see an overlap with open work before any spec delta exists; `touches` never blocks. Attach the item to a milestone (`needs <milestone> --add <id>`) only if that milestone's outcome cannot be reached without it.
 5. Set `state: ready` only when Why, Outcome, and Proof are concrete and no blocking question remains.
 6. Run `roadmap.mjs seed <id>` to preview the description, goal, and proposal that `propose` would create.
 
