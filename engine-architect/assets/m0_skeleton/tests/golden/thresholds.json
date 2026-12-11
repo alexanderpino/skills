@@ -1,0 +1,18 @@
+{
+  "visual": {
+    "ssim_min": 0.99,
+    "golden": "tests/golden/m0_reference.ppm",
+    "note": "CPU reference renderer is integer fixed point: captures are bit-identical across compilers; SSIM headroom is for GPU backends compared against the same golden later"
+  },
+  "xr_stereo": {
+    "ssim_min": 0.99,
+    "golden_left": "tests/golden/m0_left.ppm",
+    "golden_right": "tests/golden/m0_right.ppm",
+    "min_eye_max_channel_diff": 1
+  },
+  "perf": {
+    "frame_budget_ms_default": 16.667,
+    "mann_whitney_alpha": 0.05,
+    "median_regression_pct": 5.0
+  }
+}

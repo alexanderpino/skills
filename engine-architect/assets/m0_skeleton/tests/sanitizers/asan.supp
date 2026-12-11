@@ -1,0 +1,2 @@
+# ASAN runtime suppressions (empty at M0). One entry per line, each with a comment naming the
+# third-party root cause and the issue that tracks its removal. Never suppress engine code.

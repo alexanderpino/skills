@@ -10,7 +10,8 @@ no packaging or build step.
 
 | Skill | Area | What it does |
 | --- | --- | --- |
-| [`game-engine-guru`](game-engine-guru/) | Game engine architecture | Definitive AAA game-engine-development master skill to 2026 production standards: engine architecture, rendering (Adaptive GBuffer, OpenPBR), ECS, job/fiber systems, memory allocators, physics, animation, audio, networking, asset pipelines, editor tooling, profiling, console, and modern C++23/26. Routes material/BRDF math to `physically-based-rendering`. |
+| [`engine-architect`](engine-architect/) | Game engine architecture | Discovery, genre inference and architecture for a custom C++23 engine, 2D indie to 3D/VR AAA: probes the host, discovers content providers and the repo's own agent framework (roles, path rules, config, approval policy), prunes a dated reference-architecture catalog instead of re-researching, challenges unrealistic scope, locks decisions in ADRs with fallback ladders, writes the `.engine/` contract and builds a compiled, gate-verified M0 walking skeleton. Green-field (`init`), brown-field (`adopt`), Day-2 (`extend`) and fallback escalation. Stdlib CLI with tests. |
+| [`engine-builder`](engine-builder/) | Game engine implementation | Autonomous milestone executor for engines scaffolded by `engine-architect`: one milestone per sprint, only that milestone's blueprints loaded (16 single-domain blueprints), delegation to the host repo's own agent roles when present, hard headless gates (zero warnings, ASAN/UBSAN/TSAN, replay hash, asset lint, golden images, zero Vulkan/D3D12 validation errors via lavapipe/WARP, stereo XR), evidence-backed commits, stash-and-reset rollback and escalation after three strikes. |
 | [`physically-based-rendering`](physically-based-rendering/) | Graphics / rendering | Expert knowledge of physically based rendering (PBR) and photorealistic image synthesis across offline path tracing and real-time rasterization. |
 | [`book-writer`](book-writer/) | Book Writing | Write full-length fiction and non-fiction books through a reusable author persona, with the full apparatus of a real book (figures, citations, footnotes, TOC, index) and a research/fact-check workflow. |
 | [`principal-architect`](principal-architect/) | Architecture & business analysis | Master enterprise/solution/software architecture skill: consult and maintain living architecture docs (PRD/HLD/SD/SAD/AD, ADRs, user stories) as a gate around planning and code changes. Runs each change through an OpenSpec-style consult → propose → apply → verify → archive workflow (`/arch-*` commands), with the state held by a stdlib CLI so work resumes across sessions and triage, conflicts and verification are enforced mechanically. A decided change hands over to OpenSpec or spec-kit (`/arch-handoff`): the ISO 29148 drivers, 25010 quality scenarios, Gherkin acceptance criteria, ADRs and TOGAF principles are rendered into their artifacts, every line traced back, gaps marked rather than invented. Conforms to ISO/IEC/IEEE 42010, 25010, 29148; uses TOGAF 10, ArchiMate 3.2, C4, arc42, with STRIDE/OWASP threat models, FinOps estimates, and Architecture-as-Code CI. Reaches below the container boundary too: kernel and OS structure, isolation from containers to confidential VMs, embedded/RTOS and safety-critical design, network topology and segmentation (incl. post-quantum readiness), cloud landing zones, failure domains and exit, and platform end-of-support planning. |
@@ -27,6 +28,11 @@ install only the ones you need.
 
 ### Superseded
 
+`game-engine-guru` is **superseded** by `engine-architect` + `engine-builder` (see
+[`ARCHITECTURE_PLAN.md`](ARCHITECTURE_PLAN.md)). It stays on disk unchanged as the parts bin its
+invariants were harvested from; install the two new skills instead.
+
+
 `terrain-architect` and `terrain-renderer` are **retired** and now live under
 [`obsolete/`](obsolete/). Both are superseded by [`gaia`](gaia/), which was distilled from them and
 grades every source with a provenance tier. They are kept rather than deleted because
@@ -41,7 +47,8 @@ which installs a skill straight into the agent that's running:
 
 ```bash
 # Install a skill by pointing at its directory in this repo
-npx skills add github:alexanderpino/skills/game-engine-guru
+npx skills add github:alexanderpino/skills/engine-architect
+npx skills add github:alexanderpino/skills/engine-builder
 npx skills add github:alexanderpino/skills/physically-based-rendering
 npx skills add github:alexanderpino/skills/book-writer
 npx skills add github:alexanderpino/skills/principal-architect
@@ -77,10 +84,13 @@ directly.
 
 ```
 skills/
-├── game-engine-guru/                  # unpacked, reviewable skill
-│   ├── SKILL.md                       # router + core mental model
-│   ├── references/                    # load-on-demand deep dives
-│   └── assets/                        # copy-paste scaffolds (C++, C#, Python, HLSL)
+├── engine-architect/                  # discovery, inference, ADRs, M0 skeleton, adopt/extend/escalate
+│   ├── SKILL.md  references/  scripts/ (architect_ctl.py + tests)
+│   └── assets/                        # schemas, catalog, ADR/progress templates, m0_skeleton/
+├── engine-builder/                    # milestone executor + headless verifier
+│   ├── SKILL.md  references/ (+ 16 blueprints)  scripts/ (builder_ctl.py + tests)
+│   └── assets/                        # schemas, C++/HLSL/Slang/C#/Python scaffolds
+├── game-engine-guru/                  # superseded; kept as the harvested parts bin
 ├── physically-based-rendering/        # unpacked, reviewable skill
 │   ├── SKILL.md                       # router + core mental model
 │   └── references/                    # load-on-demand deep dives

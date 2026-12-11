@@ -1,0 +1,44 @@
+{
+  "acceptance": [
+    "`python3 tools/validators/asset_lint.py assets/raw/materials/brushed_steel.openpbr.json --briefs .engine/briefs --json` exits 0 and reports 0 errors",
+    "material parses as the declared format (OpenPBR 1.1 JSON or MaterialX 1.39)",
+    "every referenced texture exists under assets/raw/ with the color space listed in color_spaces",
+    "metalness and roughness values lie in [0, 1]",
+    "image size == 2048x2048 px",
+    "texel density >= 512.0 px/m",
+    "the provider writes assets/raw/materials/brushed_steel.openpbr.json and nothing else under assets/raw/"
+  ],
+  "brief_id": "AB-0001",
+  "budgets": {
+    "resolution": [
+      2048,
+      2048
+    ],
+    "texel_density_px_per_m": 512.0
+  },
+  "color_spaces": {
+    "base_color": "srgb",
+    "height": "linear",
+    "metallic": "linear",
+    "normal": "linear",
+    "orm": "linear",
+    "roughness": "linear"
+  },
+  "conventions": {
+    "forward_axis": "-Z",
+    "handedness": "right",
+    "normal_map_y": "+Y_opengl",
+    "tangent_space": "mikktspace",
+    "unit_meters": 1.0,
+    "up_axis": "+Y"
+  },
+  "format": "openpbr_json",
+  "lint_cmd": "python3 tools/validators/asset_lint.py assets/raw/materials/brushed_steel.openpbr.json --briefs .engine/briefs --json",
+  "milestone": "M3",
+  "notes": "Brushed stainless steel for the vertical-slice props: fully metallic, anisotropic brushing along the tangent (U) direction, mid roughness. Texture files sit beside the material as brushed_steel_<slot>.png.",
+  "provider_id": "procedural:material_pbr",
+  "role": "material_pbr",
+  "schema_version": 1,
+  "source_project_dir": "art_source/materials/brushed_steel/",
+  "target_path": "assets/raw/materials/brushed_steel.openpbr.json"
+}

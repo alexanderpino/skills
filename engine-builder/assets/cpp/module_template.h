@@ -1,0 +1,155 @@
+#pragma once
+// =============================================================================
+// module_template.h — scaffold for one engine module: lifecycle + components + one system
+//
+// COPY TO: engine/foo/include/engine/foo/foo.h and engine/foo/src/foo.cpp (from
+//          module_template.cpp), then rename: folder and namespace foo -> <module>; Foo* ->
+//          <Module>*; "foo" strings. <module> must be a folder of the CMake layer target that owns
+//          it (engine_core, engine_systems, engine_world); never include a higher layer.
+// TESTS GO TO: tests/unit/<module>/<module>_test.cpp (labels: unit, degenerate).
+//
+// Builds on M0 and redefines none of it (blueprints: core-memory-and-cpp23, world-ecs-and-lwc):
+//   - C++23, no exceptions: every fallible call returns engine::core::Result<T>
+//     (= engine::expected<T, core::Error>, which IS std::expected where the library has it) and
+//     builds errors with core::make_error(core::ErrorCode::..., "literal").
+//   - HOT_PATH_SCOPE() (engine/core/hot_path_guard.h) marks the per-frame path: the M0 allocation
+//     guard counts every heap allocation inside it, and the perf gate fails on > 0.
+//     PROFILE_SCOPE("name") (engine/core/profile.h) is the M0 zone macro. Both headers are
+//     included below, unconditionally: never #define either macro yourself.
+//   - No heap: init() receives its Persistent-tier storage; the system writes no memory it did
+//     not get as a span.
+//   - Components are plain data: trivially copyable, standard layout, no pointers, no bool
+//     (use flag bits), size budgeted by static_assert. They live in ECS chunks, are memcpy'd
+//     across threads and hashed for replay.
+//   - Systems declare their access (reads / writes) so the scheduler can run non-conflicting
+//     systems in parallel and order conflicting ones deterministically.
+// =============================================================================
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <type_traits>
+
+#include <engine/core/hot_path_guard.h>
+#include <engine/core/profile.h>
+#include <engine/core/result.h>
+
+namespace engine::foo {
+
+using core::Result;
+
+// Stable id of a module-owned resource. 0 is invalid. Never an index into an unstable array.
+enum class FooResourceId : std::uint32_t { Invalid = 0 };
+
+enum FooFlagBits : std::uint32_t {
+  kFooFlagNone = 0u,
+  kFooFlagActive = 1u << 0,
+  kFooFlagDirty = 1u << 1,  // set when the system changed the component this tick
+  kFooFlagSanitized = 1u << 2,  // a non-finite value was reset (counted, reported once per frame)
+};
+
+// --- Components (plain data) -------------------------------------------------------------------
+struct FooComponent {
+  FooResourceId resource{FooResourceId::Invalid};
+  float strength = 1.0f;  // units per second
+  float phase = 0.0f;     // radians, kept in [0, 2*pi)
+  std::uint32_t flags = kFooFlagNone;
+};
+static_assert(std::is_trivially_copyable_v<FooComponent>, "components are memcpy'd across threads and chunks");
+static_assert(std::is_standard_layout_v<FooComponent>, "stable layout for the C ABI and tooling reflection");
+static_assert(sizeof(FooComponent) == 16 && alignof(FooComponent) == 4, "budget: 4 per 64 B cache line");
+
+struct FooDriver {  // read-only input written by another system
+  float time_scale = 1.0f;
+};
+static_assert(std::is_trivially_copyable_v<FooDriver> && sizeof(FooDriver) == 4);
+
+// --- Module-owned resources (Persistent tier) ---------------------------------------------------
+struct FooResourceDesc {
+  float rate_multiplier = 1.0f;  // must be finite and >= 0
+};
+struct FooResource {
+  float rate_multiplier = 1.0f;
+  std::uint32_t generation = 0;
+};
+static_assert(std::is_trivially_copyable_v<FooResource>);
+
+struct FooConfig {
+  std::uint32_t max_resources = 256;  // budget from profile.json; never grows at runtime
+};
+
+class FooModule {
+ public:
+  FooModule() noexcept = default;
+  ~FooModule() = default;
+  FooModule(const FooModule&) = delete;
+  FooModule& operator=(const FooModule&) = delete;
+  FooModule(FooModule&&) = delete;
+  FooModule& operator=(FooModule&&) = delete;
+
+  // Bytes of Persistent-tier storage init() needs for `config` (alignment: alignof(FooResource)).
+  [[nodiscard]] static constexpr std::size_t storage_bytes(const FooConfig& config) noexcept {
+    return std::size_t{config.max_resources} * sizeof(FooResource);
+  }
+
+  // Errors: InvalidState (already initialised), InvalidArgument (capacity 0 or misaligned storage),
+  // OutOfMemory (storage smaller than storage_bytes(config)).
+  [[nodiscard]] Result<void> init(const FooConfig& config, std::span<std::byte> persistent) noexcept;
+  // Idempotent: shutting down a module that is not initialised succeeds.
+  [[nodiscard]] Result<void> shutdown() noexcept;
+  [[nodiscard]] bool initialized() const noexcept { return resources_.data() != nullptr; }
+
+  [[nodiscard]] Result<FooResourceId> register_resource(const FooResourceDesc& desc) noexcept;
+  [[nodiscard]] Result<const FooResource*> find(FooResourceId id) const noexcept;
+  [[nodiscard]] std::uint32_t resource_count() const noexcept { return count_; }
+
+ private:
+  std::span<FooResource> resources_{};
+  std::uint32_t count_ = 0;
+};
+
+// --- System with declared access ----------------------------------------------------------------
+enum class ComponentId : std::uint16_t { FooComponent = 1, FooDriver = 2 };
+
+struct SystemAccess {
+  std::span<const ComponentId> reads;
+  std::span<const ComponentId> writes;
+};
+
+// Two systems conflict when either writes something the other reads or writes. Non-conflicting
+// systems may run in parallel; conflicting ones run in registration order (deterministic).
+[[nodiscard]] constexpr bool conflicts(const SystemAccess& a, const SystemAccess& b) noexcept {
+  for (const ComponentId w : a.writes) {
+    for (const ComponentId r : b.reads) {
+      if (w == r) return true;
+    }
+    for (const ComponentId x : b.writes) {
+      if (w == x) return true;
+    }
+  }
+  for (const ComponentId w : b.writes) {
+    for (const ComponentId r : a.reads) {
+      if (w == r) return true;
+    }
+  }
+  return false;
+}
+
+class FooSystem {
+ public:
+  static constexpr std::array<ComponentId, 1> kReads{ComponentId::FooDriver};
+  static constexpr std::array<ComponentId, 1> kWrites{ComponentId::FooComponent};
+  static constexpr const char* kName = "FooSystem";
+
+  [[nodiscard]] static constexpr SystemAccess access() noexcept { return SystemAccess{kReads, kWrites}; }
+
+  // Advances every component of one chunk. `drivers` and `components` are parallel columns of
+  // the same chunk (same length). Non-finite state is reset and flagged, never propagated.
+  // Returns the number of components that had to be sanitised.
+  [[nodiscard]] static Result<std::uint32_t> update(const FooModule& module, std::span<const FooDriver> drivers,
+                                                    std::span<FooComponent> components, float dt) noexcept;
+};
+
+}  // namespace engine::foo
+
