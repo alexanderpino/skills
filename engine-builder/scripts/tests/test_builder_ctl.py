@@ -1090,5 +1090,65 @@ class LogAndCliTests(EngineCase):
         self.assertEqual(json.loads(first), json.loads(json.dumps(json.loads(first), sort_keys=True)))
 
 
+class ResidencyCheckTests(unittest.TestCase):
+    """preflight re-checks the architect's content-residency assumption against cooked bytes."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="residency_"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def cook(self, rel, mb):
+        f = self.tmp / "assets" / "cooked" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"\0" * int(mb * 1024 * 1024))
+
+    def profile(self, residency, budget=8):
+        return {"performance": {"content_residency": residency, "memory_budget_mb": budget}}
+
+    def test_not_checked_without_cooked_content(self):
+        self.assertEqual(bc.residency_check(self.tmp, self.profile("resident"))["status"], "not_checked")
+
+    def test_resident_within_half_budget(self):
+        self.cook("sprites.bin", 3)
+        self.assertEqual(bc.residency_check(self.tmp, self.profile("resident"))["status"], "ok")
+
+    def test_resident_outgrown_points_to_per_level(self):
+        self.cook("levels/a/data.bin", 3)
+        self.cook("levels/b/data.bin", 3)
+        r = bc.residency_check(self.tmp, self.profile("resident"))
+        self.assertEqual(r["status"], "outgrown")
+        self.assertIn("for per_level loading", r["message"])
+
+    def test_per_level_uses_the_largest_level(self):
+        self.cook("levels/a/data.bin", 3)
+        self.cook("levels/b/data.bin", 3)
+        self.assertEqual(bc.residency_check(self.tmp, self.profile("per_level"))["status"], "ok")
+        self.cook("levels/c/data.bin", 5)
+        r = bc.residency_check(self.tmp, self.profile("per_level"))
+        self.assertEqual((r["status"], r["largest_level_mb"]), ("outgrown", 5.0))
+        self.assertIn("for streamed loading", r["message"])
+
+    def test_streamed_never_outgrows(self):
+        self.cook("levels/a/data.bin", 6)
+        self.assertEqual(bc.residency_check(self.tmp, self.profile("streamed"))["status"], "ok")
+
+
+class CatalogScopeTests(unittest.TestCase):
+    def test_scope_lists_only_this_milestones_kept_modules(self):
+        tmp = Path(tempfile.mkdtemp(prefix="scope_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.assertIsNone(bc.catalog_scope(tmp, ["rendering-2d-and-3d"]))
+        wjson(tmp / ".engine" / "pruning.json", {
+            "kept": ["renderer", "rhi", "ai"], "crossed_off": ["jobs"], "seam_only": ["xr"],
+            "defaults": {"renderer": {"choice": "sprite batcher"}, "rhi": {"choice": "SDL_GPU"},
+                         "ai": {"choice": "grid A*"}},
+            "blueprint_of": {"renderer": "rendering-2d-and-3d", "rhi": "hal-rhi-and-shaders",
+                             "ai": "navigation-ai-and-crowds"},
+            "constraints": [], "conflicts": []})
+        scope = bc.catalog_scope(tmp, ["rendering-2d-and-3d"])
+        self.assertEqual(scope["kept_modules"], {"renderer": {"choice": "sprite batcher"}})
+        self.assertEqual(scope["do_not_build"], ["jobs", "xr"])
+
+
 if __name__ == "__main__":
     unittest.main()

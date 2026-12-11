@@ -53,6 +53,7 @@
     },
     "genre": {
       "enum": [
+        "2d_arcade",
         "2d_platformer",
         "2d_bullet_hell_roguelike",
         "2d_rollback_fighter",
@@ -186,6 +187,24 @@
         "memory_budget_mb": {
           "type": "integer",
           "minimum": 64
+        },
+        "content_estimate_mb": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated total shipped content working set (all levels/areas). An assumption recorded in the pruning ADR; engine-builder re-checks it against cooked asset sizes."
+        },
+        "level_estimate_mb": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated content of the largest level, stage or area that must be resident at once."
+        },
+        "content_residency": {
+          "enum": [
+            "resident",
+            "per_level",
+            "streamed"
+          ],
+          "description": "resident: total content fits half the memory budget, load once at startup. per_level: the largest level fits, the whole game does not, load/unload per level. streamed: even one area does not fit (or the world is large_world_64bit), cell streaming with per-frame I/O budgets."
         }
       }
     },

@@ -893,9 +893,31 @@ def cmd_next(args) -> int:
         "definition_of_done": {"file": dod.get("file"), "heading": dod.get("heading")},
         "policies": effective_policies(conv),
         "host_conventions_present": conv is not None,
+        "catalog_scope": catalog_scope(root, bps),
     }
     emit(result)
     return EXIT_OK
+
+
+def catalog_scope(root: Path, bps: list) -> dict | None:
+    """Kept catalog modules this milestone builds, with their effective defaults (from .engine/pruning.json)."""
+    p = root / ".engine" / "pruning.json"
+    if not p.is_file():
+        return None
+    try:
+        pr = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"error": "pruning.json is not valid JSON; re-run engine-architect prune --write"}
+    bp_of = blueprint_of_modules(pr)
+    kept = {m: pr.get("defaults", {}).get(m) for m in pr.get("kept", []) if bp_of.get(m) in bps}
+    return {"kept_modules": kept, "do_not_build": sorted(pr.get("crossed_off", []) + pr.get("seam_only", [])),
+            "constraints": pr.get("constraints", []), "conflicts": pr.get("conflicts", [])}
+
+
+def blueprint_of_modules(pruning: dict) -> dict:
+    """Module -> the blueprint that builds it, as engine-architect recorded it in pruning.json."""
+    out = pruning.get("blueprint_of")
+    return out if isinstance(out, dict) else {}
 
 
 def cmd_validate(args) -> int:
@@ -903,6 +925,37 @@ def cmd_validate(args) -> int:
     errors, docs = validate_contract(root)
     emit({"command": "validate", "ok": not errors, "errors": errors, "files": sorted(docs)})
     return EXIT_FAIL if errors else EXIT_OK
+
+
+def residency_check(root: Path, profile) -> dict:
+    """Re-check the architect's content assumption against real cooked bytes (warning, never a gate).
+
+    resident: all cooked content must fit half the memory budget. per_level: the largest top-level directory under
+    assets/cooked/levels/ must fit it (else the whole cooked tree is compared). streamed: nothing to outgrow.
+    """
+    perf = (profile or {}).get("performance", {}) if isinstance(profile, dict) else {}
+    residency, budget = perf.get("content_residency"), perf.get("memory_budget_mb")
+    cooked = root / "assets" / "cooked"
+    if not residency or not budget or not cooked.is_dir():
+        return {"status": "not_checked", "residency": residency}
+
+    def size_mb(path: Path) -> float:
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / (1024 * 1024)
+
+    half = budget / 2
+    total = round(size_mb(cooked), 1)
+    levels = cooked / "levels"
+    largest = round(max((size_mb(d) for d in levels.iterdir() if d.is_dir()), default=total), 1) \
+        if levels.is_dir() else total
+    measured = total if residency == "resident" else largest if residency == "per_level" else 0.0
+    out = {"status": "ok", "residency": residency, "cooked_mb": total, "largest_level_mb": largest,
+           "half_budget_mb": half}
+    if residency != "streamed" and measured > half:
+        nxt = "per_level" if residency == "resident" and largest <= half else "streamed"
+        out.update(status="outgrown", message=(
+            f"content residency '{residency}' outgrown: {measured} MB cooked against half the {budget} MB budget; "
+            f"run engine-architect extend for {nxt} loading with a superseding ADR before the next milestone"))
+    return out
 
 
 def cmd_preflight(args) -> int:
@@ -936,8 +989,11 @@ def cmd_preflight(args) -> int:
             errors.append("git: working tree is dirty outside .engine/: " + ", ".join(dirty))
     except CtlError as exc:
         errors.append(f"git: {exc}")
+    residency = residency_check(root, docs.get("profile"))
     emit({"command": "preflight", "ok": not errors, "errors": errors, "dirty_files": dirty,
-          "probe_age_hours": probe_age_h, "policies": policies})
+          "probe_age_hours": probe_age_h, "policies": policies, "residency": residency})
+    if residency.get("status") == "outgrown":
+        print(f"warning: {residency['message']}", file=sys.stderr)
     for e in errors:
         print(f"error: {e}", file=sys.stderr)
     return EXIT_FAIL if errors else EXIT_OK

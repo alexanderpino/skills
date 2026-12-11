@@ -23,6 +23,7 @@ the inferred profile (`assets/catalog/engine-reference-architecture.json`, proce
 | `racing_sim` | racing, driving, kart | 3d | 2 | 120 | 60 | replay_same_binary | fp32 (64 if > 10 km) | none | optional | physics, input (FFB), audio |
 | `mmo_online_world` | mmo, mmorpg, server meshing, persistent world | 3d | 3 | 20 | 60 | none | 64-bit | none | server-auth + interest mgmt | co-architect pushback unless team ≥ 30 |
 | `puzzle_casual` | puzzle, casual, match-3, card | 2d | 1 | 60 | 60 | replay_same_binary | fp32 | none | none | rendering, ui, audio |
+| `2d_arcade` | arcade, maze, pac-man, breakout, asteroids, space invaders (snake, retro weak) | 2d | 1 | 60 | 60 | replay_same_binary | fp32 | none | none | rendering, audio, ui |
 
 `fp32` = `bounded_fp32`, `64-bit` = `large_world_64bit`. Tier n = `tier1_indie | tier2_aa | tier3_aaa`.
 
@@ -73,9 +74,13 @@ with 10,000 units, online co-op" ⇒ `3d_rts_mass_units`, tier2, `lockstep_cross
   64/144 ⇒ interpolate render state, never tick at display rate).
 - `max_input_latency_ms` per genre (targets): platformer 66, bullet hell 66, fighter 50, ARPG 100,
   RTS 150, shooter 40, open world 100, action adventure 80, VR 20 (motion-to-photon), racing 50, MMO
-  150, puzzle 100.
+  150, puzzle 100, arcade 66.
 - `memory_budget_mb` (targets): tier1 1024, tier2 4096, tier3 8192; capped at 2048 when any target is
   `standalone_xr_android`, `android_arm64`, `ios_arm64` or `switch2`.
+- Content residency: largest level × level count (genre default, overridden by "N levels/stages/maps",
+  "single screen", ×4 for "4k textures"/"photoreal") against `memory_budget_mb / 2` → `resident`,
+  `per_level` or `streamed` (always `streamed` for `large_world_64bit` or "open world"/"seamless").
+  Arcade 4 MB × 1, platformer 40 MB × 40 (per_level), open world 6000 MB × 20 (streamed).
 - fp32 spacing at distance `d` metres is `2^(floor(log2 d) − 23)` m: 4 km → 0.24 mm, 8 km → 0.49 mm,
   10 km → 0.98 mm (spacing ≤ 1 mm ends at 16 384 m). A stated extent ≥ 10 km forces `large_world_64bit`: at ~1 mm spacing
   no headroom is left for accumulated error, which is why the open-world slice tests ≤ 1 mm at 10 km.
@@ -120,6 +125,7 @@ acceptance **targets** the gates measure, never claims about existing hardware.
 | action adventure | combat encounter | ≥ 20 enemies; p99 ≤ budget; 0 hot-path allocations; 0 replay mismatches over 10000 ticks |
 | racing | time trial | physics tick = 120 Hz; 8 AI cars; p99 ≤ budget; 0 replay mismatches over 10000 ticks |
 | MMO | single-zone soak (only after scope acceptance) | ≥ 500 simulated clients; server tick ≤ 50 ms; ≤ 64 kbps per client; p99 ≤ budget |
+| arcade | maze chase loop | p99 ≤ budget; 0 hot-path allocations; 0 replay mismatches over a scripted 3-minute run |
 | puzzle / casual | match-3 board | cascade resolution ≤ 1 ms; p99 ≤ budget; 0 hot-path allocations; 0 replay mismatches |
 
 Bullet-hell acceptance as `infer` writes it:

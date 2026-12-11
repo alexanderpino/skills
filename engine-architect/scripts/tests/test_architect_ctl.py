@@ -530,8 +530,9 @@ class InferScenarioTests(unittest.TestCase):
                           p["world_scale"], p["scope_assessment"]["verdict"]),
                          ("2d_bullet_hell_roguelike", "tier1_indie", "none", [], "replay_same_binary", "bounded_fp32",
                           "proceed"))
-        self.assertEqual(self.ids(ms), ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M_FINAL"])
+        self.assertEqual(self.ids(ms), ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M_FINAL"])
         self.assertNotIn("animation-2d-and-3d", self.bps(ms))
+        self.assertNotIn("jobs-and-threading", self.bps(ms))  # catalog: single-threaded tier1 2D
         self.assertIn("audio-and-spatial-dsp", self.bps(ms))
         metrics = {c["metric"]: c for c in p["vertical_slice"]["acceptance"]}
         self.assertEqual(metrics["simultaneous_bullets"]["value"], 5000)
@@ -545,8 +546,9 @@ class InferScenarioTests(unittest.TestCase):
                           p["scope_assessment"]["verdict"]),
                          ("2d_rollback_fighter", "tier1_indie", "lockstep_cross_platform", "none", "bounded_fp32",
                           "proceed"))
-        self.assertEqual(self.ids(ms), ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M_FINAL"])
-        self.assertIn("networking-and-multiplayer", self.bps(ms))
+        self.assertEqual(len(ms), 13)
+        for bp in ("networking-and-multiplayer", "audio-and-spatial-dsp", "ui-text-and-hud"):
+            self.assertIn(bp, self.bps(ms))
         self.assertEqual(p["subsystems"]["networking"]["choice"].split(" (")[0], "rollback 8 frames")
         metrics = {c["metric"]: c["value"] for c in p["vertical_slice"]["acceptance"]}
         self.assertEqual((metrics["rollback_window_frames"], metrics["desyncs_over_100000_ticks"]), (8, 0))
@@ -557,7 +559,7 @@ class InferScenarioTests(unittest.TestCase):
         self.assertEqual((p["genre"], p["scale_tier"], p["determinism"], p["xr_mode"], p["world_scale"],
                           p["scope_assessment"]["verdict"]),
                          ("3d_rts_mass_units", "tier2_aa", "lockstep_cross_platform", "none", "bounded_fp32", "proceed"))
-        self.assertEqual(self.ids(ms)[-4:], ["M8", "M9", "M10", "M_FINAL"])
+        self.assertEqual(len(ms), 14)
         for bp in ("navigation-ai-and-crowds", "networking-and-multiplayer", "frame-graph-and-gpu-driven",
                    "jobs-and-threading", "world-ecs-and-lwc"):
             self.assertIn(bp, self.bps(ms))
@@ -587,7 +589,9 @@ class InferScenarioTests(unittest.TestCase):
         self.assertIn("xr_stereo", ms[0]["gates"])
         self.assertIn("xr_stereo", ms[-1]["gates"])
         self.assertIn("null_xr", p["verification_backends"])
-        self.assertEqual(self.ids(ms), ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M7", "M_FINAL"])
+        self.assertEqual(len(ms), 12)
+        for bp in ("animation-2d-and-3d", "audio-and-spatial-dsp", "ui-text-and-hud"):
+            self.assertIn(bp, self.bps(ms))
 
     def test_scenario_6_mmo_pushback(self):
         p, ms = self.infer("MMORPG with server meshing and a persistent world, team of 4, 36 months")
@@ -1135,6 +1139,101 @@ class TemplateAndCliTests(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertTrue(a.endswith("}\n"))
         self.assertEqual(a, ac.dumps(json.loads(a)))
+
+
+class CatalogPruningTests(unittest.TestCase):
+    """The catalog superset is pruned per profile: modules crossed off, kept ones downshifted, axes as switches."""
+
+    def infer(self, prompt, **kw):
+        profile, ms = ac.infer_all(prompt, **kw)
+        return profile, ms["milestones"], ac.prune_profile(profile)
+
+    def test_pacman_never_keeps_tier3_or_streaming(self):
+        for prompt in ("Build an engine for a Pac-Man style maze arcade game",
+                       "pacman clone, single screen, keyboard and gamepad",
+                       "retro arcade maze chase game like pac-man for PC and Switch"):
+            profile, ms, pr = self.infer(prompt)
+            with self.subTest(prompt=prompt):
+                self.assertEqual((profile["genre"], profile["scale_tier"], profile["dimensionality"]),
+                                 ("2d_arcade", "tier1_indie", "2d"))
+                self.assertEqual(profile["performance"]["content_residency"], "resident")
+                for mid in ac.TIER3_ONLY_MODULES + ("gpu_driven_culling", "streaming", "jobs", "physics", "net",
+                                                     "online", "editor", "vfx"):
+                    self.assertNotEqual(pr["status"][mid], "kept", mid)
+                self.assertEqual(pr["conflicts"], [])
+                bps = {b for m in ms for b in m["required_blueprints"]}
+                for bp in ("jobs-and-threading", "frame-graph-and-gpu-driven", "networking-and-multiplayer"):
+                    self.assertNotIn(bp, bps)
+                self.assertNotIn("Physics + math", [m["title"] for m in ms])
+                self.assertIn("Sprite batcher", pr["defaults"]["renderer"]["choice"])
+                self.assertIn("Flat SoA", pr["defaults"]["ecs"]["choice"])
+                self.assertIn("synchronous", pr["defaults"]["io"]["choice"])
+                self.assertIn("SDL_GPU", pr["defaults"]["rhi"]["choice"])
+                self.assertNotIn("archetype", pr["defaults"]["ecs"]["choice"].lower())
+
+    def test_kept_modules_downshift_to_the_tier(self):
+        _, _, pac = self.infer("Pac-Man style maze arcade game")
+        _, _, ow = self.infer("AAA open-world RPG, team of 300, 48 months")
+        for mid in ("rhi", "renderer", "ecs", "assets"):
+            self.assertNotEqual(pac["defaults"][mid], ow["defaults"][mid], mid)
+
+    def test_streaming_follows_the_memory_budget_not_the_genre(self):
+        cases = [("Pac-Man style maze arcade game", "resident", False),
+                 ("2D platformer with 40 levels", "per_level", True),
+                 ("2D platformer with 3 levels", "resident", False),
+                 ("AAA open-world RPG, team of 300", "streamed", True),
+                 ("puzzle game with 30 levels of hand-painted 4k textures", "per_level", True)]
+        for prompt, residency, kept in cases:
+            profile, ms, pr = self.infer(prompt)
+            with self.subTest(prompt=prompt):
+                self.assertEqual(profile["performance"]["content_residency"], residency)
+                self.assertEqual(pr["status"]["streaming"] == "kept", kept)
+                world = next(m for m in ms if m["title"] == "World")
+                if residency == "per_level":
+                    self.assertIn("Per-level", pr["defaults"]["streaming"]["choice"])
+                    self.assertTrue(any("level load/unload" in d for d in world["deliverables"]))
+                if residency == "streamed":
+                    self.assertTrue(any("lower LOD instead of stalling" in d for d in world["deliverables"]))
+
+    def test_xr_is_a_switch_that_tightens_streaming(self):
+        _, _, pr = self.infer("AAA open-world VR crime game for PCVR only, team of 200, 36 months")
+        self.assertEqual(pr["status"]["streaming"], "kept")
+        self.assertTrue(any("never blocks a frame" in c for c in pr["constraints"]))
+        self.assertEqual(pr["conflicts"], [])
+        _, _, flat = self.infer("AAA open-world RPG, team of 300")
+        self.assertFalse(any("never blocks a frame" in c for c in flat["constraints"]))
+
+    def test_maximal_design_conflicts_are_detected(self):
+        _, _, pr = self.infer("AAA open-world VR crime game for PCVR and Quest 3 standalone, team of 200, 36 months")
+        self.assertTrue(any("standalone_mobile_openxr requires performance.content_residency" in c
+                            for c in pr["conflicts"]), pr["conflicts"])
+
+    def test_scenario_prunes(self):
+        expect = {
+            "Build an engine for a 2D bullet-hell roguelike": {"net": False, "streaming": False, "jobs": False},
+            "2D rollback fighting game, 3 devs": {"net": True, "online": True},
+            "3D RTS with 10,000 units, lockstep multiplayer, team of 8": {"jobs": True, "gpu_driven_culling": True,
+                                                                         "net": True},
+            "standalone + PCVR physics VR shooter": {"xr": True, "gpu_driven_culling": False, "work_graphs": False},
+        }
+        for prompt, want in expect.items():
+            _, _, pr = self.infer(prompt)
+            for mid, kept in want.items():
+                with self.subTest(prompt=prompt, module=mid):
+                    self.assertEqual(pr["status"][mid] == "kept", kept)
+
+    def test_prune_cli_writes_pruning_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            profile, _ = ac.infer_all("Pac-Man style maze arcade game")
+            (root / ".engine").mkdir()
+            (root / ".engine" / "profile.json").write_text(json.dumps(profile))
+            r = subprocess.run([sys.executable, str(SCRIPT), "prune", "--root", td, "--write"],
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            written = json.loads((root / ".engine" / "pruning.json").read_text())
+            self.assertEqual(written["status"]["streaming"], "crossed_off")
+            self.assertEqual(written["status"]["xr"], "crossed_off")  # no skeleton in this root
 
 
 if __name__ == "__main__":

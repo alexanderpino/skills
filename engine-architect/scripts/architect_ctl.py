@@ -1376,6 +1376,9 @@ NET, NAV, FG, INP, ED = ("networking-and-multiplayer", "navigation-ai-and-crowds
 FP32, LWC = "bounded_fp32", "large_world_64bit"
 # keywords: (phrase, weight). Generic scale words weigh 0.5 so a genre word always wins a tie.
 GENRES = [
+    _g("2d_arcade", [("arcade", 1), ("maze", 1), ("pac-man", 1), ("pacman", 1), ("pac man", 1), ("breakout", 1),
+                     ("asteroids", 1), ("space invaders", 1), ("snake", 0.5), ("retro", 0.5)], "2d", "tier1_indie",
+       60, 60, "replay_same_binary", FP32, "none", [R, AUD, UI], 66, True),
     _g("2d_platformer", [("platformer", 1), ("metroidvania", 1), ("pixel", 0.5)], "2d", "tier1_indie", 60, 60,
        "replay_same_binary", FP32, "none", [R, PHY, ANI, AUD, UI], 66, True),
     _g("2d_bullet_hell_roguelike", [("bullet hell", 1), ("bullet-hell", 1), ("shmup", 1), ("roguelike", 1),
@@ -1685,7 +1688,7 @@ def subsystem_ladder(profile: dict, key: str) -> tuple:
         full = list(blueprint_ladder(bp, profile.get("dimensionality", "3d")))
         found = choice_rung(full, choice)
         if found is not None:
-            full[found] = choice
+            # keep the canonical rung name so ADR supersession and escalation compare like with like
             if found == len(full) - 1 and real_fallback(fb) and fb not in full:
                 full.append(fb)
             return full, found
@@ -1747,7 +1750,10 @@ def choose_subsystems(genre: dict, tier: str, dim: str, xr_mode: str, determinis
         s["ecs"] = _choice("EnTT 3.16 sparse sets with owning groups", "world-ecs-and-lwc", 1)
     else:
         s["ecs"] = _choice("EnTT 3.16 sparse sets (flat SoA for bulk entities)", "world-ecs-and-lwc", 1)
-    if gid == "puzzle_casual":
+    if gid in ("puzzle_casual", "2d_arcade"):
+        s["ecs"] = _choice("Flat SoA arrays per entity kind (no ECS library)",
+                           fallback="fixed-capacity arrays of plain structs, one array per kind")
+    if gid in ("puzzle_casual", "2d_arcade"):
         s["physics"] = _choice("kinematic-only (grid logic, no physics engine)", fallback="none needed")
     elif gid == "2d_rollback_fighter":
         s["physics"] = _choice("custom fixed-point hitbox/hurtbox collision (bit-exact across platforms)",
@@ -1818,8 +1824,13 @@ def choose_subsystems(genre: dict, tier: str, dim: str, xr_mode: str, determinis
                                  fallback="C++ gameplay only; rebuild to iterate")
     ds = " + DirectStorage 1.4 (GDeflate / Zstd) on Windows" if t == 3 else ""
     src = "PNG+JSON atlases" if dim == "2d" else "glTF 2.0 via cgltf + meshoptimizer 1.0, PNG"
-    s["asset_pipeline"] = _choice(f"{src} -> KTX2 BC7/ASTC via KTX-Software 4.4, BLAKE3-keyed DDC{ds}",
-                                  "assets-providers-and-cooker", 0)
+    if t == 1 and dim == "2d":
+        s["asset_pipeline"] = _choice("PNG sprites packed into atlases + WAV/OGG audio + JSON level data, "
+                                      "BLAKE3-keyed DDC (KTX2 only once texture memory exceeds a quarter of the "
+                                      "budget)", fallback="raw RGBA8 blobs written by the cooker")
+    else:
+        s["asset_pipeline"] = _choice(f"{src} -> KTX2 BC7/ASTC via KTX-Software 4.4, BLAKE3-keyed DDC{ds}",
+                                      "assets-providers-and-cooker", 0)
     s["package_manager"] = _choice("CMake >= 3.28 + CMakePresets.json + vcpkg manifest mode with builtin-baseline",
                                    fallback="CMake FetchContent pinned to exact commits (no binary cache)")
     s["test_framework"] = _choice("in-repo zero-dependency harness at M0; GoogleTest via vcpkg from M1 by ADR",
@@ -1931,6 +1942,12 @@ def vertical_slice(gid: str, budget: float, tick: int, fps: int) -> dict:
                              [_c("simulated_clients", ">=", 500, "count"), _c("server_tick_time", "<=", 50, "ms"),
                               _c("bandwidth_per_client", "<=", 64, "kbps"), frame],
                              ["mesh_3d", "skeletal_anim_3d", "material_pbr", "terrain_world"]),
+        "2d_arcade": ("Maze chase loop", "One tile maze with the player, four grid-pathing chasers and pellets, "
+                      "driven by a scripted 3-minute input replay.",
+                      ["load the tile maze", "replay 3 minutes of scripted input", "step chasers on the tile grid",
+                       "replay and compare state hashes"],
+                      [frame, allocs, _c("replay_hash_mismatches", "==", 0, "count")],
+                      ["sprite_2d", "audio_sfx"]),
         "puzzle_casual": ("Match-3 board loop", "One 8x8 board with swaps, cascades and a scripted 100-move session.",
                           ["load the 8x8 board", "apply 100 scripted swaps", "resolve cascades",
                            "replay and compare board hashes"],
@@ -1961,8 +1978,160 @@ def _milestone(mid, title, goal, blueprints, gates, deliverables, depends, capab
             "fallback_history": [], "evidence": None}
 
 
+# ----------------------------------------------------------------------------------------------
+# reference-architecture catalog: prune the superset instead of re-researching it
+# ----------------------------------------------------------------------------------------------
+
+CATALOG_PATH = SKILL_ROOT / "assets" / "catalog" / "engine-reference-architecture.json"
+TIER3_ONLY_MODULES = ("work_graphs", "virtual_geometry", "motion_matching", "server_meshing")
+
+
+def load_catalog(path: Path | None = None) -> dict:
+    p = path or CATALOG_PATH
+    if not p.is_file():
+        raise CtlError(f"reference-architecture catalog not found at {p}", EXIT_FAIL)
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def prune_profile(profile: dict, catalog: dict | None = None, no_skeleton: bool = False) -> dict:
+    """Evaluate the catalog for one profile (references/reference-architecture.md section 4).
+
+    Axes first (forces, exclusions, requires, gates, constraints), then module include/exclude rules, then the
+    dependency closure. Returns per-module status (kept | seam_only | crossed_off), the effective tier default of
+    every kept module, the derived net_model, gates, axis constraints and conflicts.
+    """
+    cat = catalog or load_catalog()
+    ords = {a["id"]: {v["value"]: v["ordinal"] for v in a["values"]} for a in cat["axes"]}
+    nm_axis = next(a for a in cat["axes"] if a["derived"])
+    choice = (profile.get("subsystems", {}).get("networking", {}).get("choice") or "").lower()
+    kw = next((k["value"] for k in nm_axis["choice_keywords"] if k["contains"] in choice), None)
+    net_model = choice if choice in ords["net_model"] else kw or nm_axis["genre_defaults"].get(profile["genre"], "none")
+
+    def value_of(field):
+        if field == "net_model":
+            return net_model
+        node = profile
+        for part in field.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        return node
+
+    def match(c):
+        v, op, want = value_of(c["field"]), c["op"], c["value"]
+        if isinstance(v, list):
+            return {"eq": want in v, "ne": want not in v, "in": bool(set(v) & set(want))}[op]
+        if op in ("gte", "lte"):
+            o = ords[c["field"]]
+            return o[v] >= o[want] if op == "gte" else o[v] <= o[want]
+        return {"eq": v == want, "ne": v != want, "in": v in want}[op]
+
+    def any_group(groups):
+        return any(all(match(c) for c in g) for g in groups)
+
+    axis_values, forced, axis_out, gates, conflicts, constraints = {}, set(), set(), set(), [], []
+    for a in cat["axes"]:
+        val = axis_values[a["id"]] = net_model if a["derived"] else value_of(a["profile_field"])
+        av = next((x for x in a["values"] if x["value"] == val), None)
+        if av is None:
+            conflicts.append(f"axis {a['id']}: profile value {val!r} is not in the catalog")
+            continue
+        forced |= set(av["forces_modules"])
+        axis_out |= set(av["excludes_modules"])
+        gates |= set(av["adds_gates"])
+        constraints += [f"{a['id']}={val}: {c}" for c in av.get("constraints", [])]
+        conflicts += [f"{a['id']}={val} requires {c['field']} {c['op']} {c['value']}" for c in av["requires"]
+                      if not match(c)]
+    skeleton = profile.get("origin") == "greenfield" and not no_skeleton
+    tier = profile["scale_tier"]
+    status, default = {}, {}
+    for m in cat["modules"]:
+        out = m["id"] in axis_out or any_group(m["exclude_when"])
+        keep = m["id"] in forced or m["include"]["always"] or any_group(m["include"]["when"])
+        if out and m["id"] in forced:
+            conflicts.append(f"{m['id']} is forced by an axis and excluded")
+        not_kept = "seam_only" if m["milestone_hint"]["m0_seam"] and skeleton else "crossed_off"
+        status[m["id"]] = "kept" if keep and not out else not_kept
+        default[m["id"]] = next((d for d in m["conditional_defaults"]
+                                 if tier in d["tiers"] and any_group(d["when"])), m["tier_defaults"][tier])
+    by_id = {m["id"]: m for m in cat["modules"]}
+    for m in cat["modules"]:
+        if status[m["id"]] != "kept":
+            continue
+        gates |= set(m["gates"])
+        conflicts += [f"{m['id']} needs {d} ({status[d]})" for d in m["depends_on"] if status[d] != "kept"]
+    if profile.get("origin") != "brownfield":
+        gates.discard("ratchet")
+    kept = [i for i in status if status[i] == "kept"]
+    kept_bps = sorted({(default[i] or {}).get("built_by") or by_id[i]["blueprint"] for i in kept})
+    return {
+        "schema_version": 1,
+        "catalog_version": cat.get("catalog_version"),
+        "axis_values": axis_values,
+        "status": status,
+        "kept": kept,
+        "seam_only": [i for i in status if status[i] == "seam_only"],
+        "crossed_off": [i for i in status if status[i] == "crossed_off"],
+        "kept_blueprints": kept_bps,
+        "built_by": {i: default[i]["built_by"] for i in kept if (default[i] or {}).get("built_by")},
+        "blueprint_of": {i: (default[i] or {}).get("built_by") or by_id[i]["blueprint"] for i in kept},
+        "defaults": {i: {k: default[i][k] for k in ("choice", "library", "version_pin") if k in default[i]}
+                     for i in kept if default[i]},
+        "gates": sorted(gates),
+        "constraints": constraints,
+        "conflicts": conflicts,
+        "content": {k: profile.get("performance", {}).get(k) for k in
+                    ("content_residency", "content_estimate_mb", "level_estimate_mb", "memory_budget_mb")},
+    }
+
+
+# Blueprints that earn a milestone of their own when the catalog keeps one of their modules but the genre plan
+# has none (a VR game with NPCs still needs navigation, audio and UI).
+OWN_MILESTONE = {
+    "navigation-ai-and-crowds": ("Navigation + AI", "Navigation and agent behaviour for the slice's agent counts.",
+                                 ["navigation data build", "agent steering/avoidance", "crowd benchmark"], True),
+    "animation-2d-and-3d": ("Animation", "Character animation per ADR.",
+                            ["animation runtime per ADR", "skinning/flipbook golden tests"], False),
+    "audio-and-spatial-dsp": ("Audio", "Audio graph, mixing and spatialization for the slice.",
+                              ["audio graph per ADR", "offline render test of the mix"], False),
+    "ui-text-and-hud": ("UI + HUD", "Text rendering and the slice HUD.",
+                        ["text renderer per ADR", "HUD golden images"], False),
+}
+# Blueprints whose kept modules are built inside an existing milestone instead (renderer core lives with the
+# Rendering milestone; math with the first milestone that uses it).
+HOST_MILESTONE = {"frame-graph-and-gpu-driven": "Rendering", "math-physics-and-determinism": "World"}
+
+
+def reconcile_kept_blueprints(plan: list, pruning: dict, base: list, replay: list, dim: str, assets: list) -> list:
+    """Give every kept catalog module a milestone: its own (OWN_MILESTONE) or a host milestone (HOST_MILESTONE)."""
+    cat = load_catalog()
+    bp_of = {m["id"]: pruning["built_by"].get(m["id"], m["blueprint"]) for m in cat["modules"]}
+    covered = {b for entry in plan for b in entry[2]} | {"verification-profiling-and-ci",
+                                                         "gameplay-scripting-and-editor"}
+    missing = sorted({bp_of[k] for k in pruning["kept"]} - covered)
+    plan = [list(e) for e in plan]
+    for bp in missing:
+        if bp in OWN_MILESTONE:
+            title, goal, deliv, det_gate = OWN_MILESTONE[bp]
+            caps = []
+            if bp == "animation-2d-and-3d" and dim != "2d" and "skeletal_anim_3d" in assets:
+                caps = ["skeletal_anim_3d"]
+            if bp == "audio-and-spatial-dsp" and "audio_sfx" in assets:
+                caps = ["audio_sfx"]
+            gates = base + (replay if det_gate else []) + (["visual"] if bp in ("animation-2d-and-3d",
+                                                                                 "ui-text-and-hud") else [])
+            plan.append([title, goal, [bp], gates, deliv + ["added because the catalog keeps this module"], caps,
+                         "engine-builder"])
+            continue
+        host = next((e for e in plan if e[0] == HOST_MILESTONE.get(bp)), None) or next(
+            (e for e in plan if e[6] == "engine-builder" and e[2]), None)
+        if host is not None:
+            host[2] = host[2] + [bp]
+            host[4] = host[4] + [f"{bp}: only the kept catalog modules ({', '.join(k for k in pruning['kept'] if bp_of[k] == bp)}) at the tier default"]
+    return [tuple(e) for e in plan]
+
+
 def generate_milestones(profile: dict, genre: dict, prompt: str, brownfield: bool = False,
-                        check_cmd: str = "python3 scripts/verify.py", dod: dict | None = None) -> list:
+                        check_cmd: str = "python3 scripts/verify.py", dod: dict | None = None,
+                        pruning: dict | None = None) -> list:
     xr = profile["xr_mode"] != "none"
     det = profile["determinism"] != "none"
     dim, tier = profile["dimensionality"], profile["scale_tier"]
@@ -1993,15 +2162,30 @@ def generate_milestones(profile: dict, genre: dict, prompt: str, brownfield: boo
                  ["GPU backend selected per ADR behind the engine_systems seam",
                   "shader compile step producing the backend bytecode",
                   "gpu_validation gate green on the software rasterizer"], [], "engine-builder"))
-    plan.append(("Core runtime", "Allocators, assertion tiers, job system and threading rules in engine_core.",
-                 ["core-memory-and-cpp23", "jobs-and-threading"], base + ["tsan"],
-                 ["frame/persistent/scratch allocators with tagged accounting", "job system with tests under TSAN",
+    threaded = not pruning or "jobs-and-threading" in pruning["kept_blueprints"]
+    plan.append(("Core runtime", "Allocators, assertion tiers" + (", job system and threading rules" if threaded else
+                                                                  "; single-threaded frame loop (jobs crossed off)")
+                 + " in engine_core.", ["core-memory-and-cpp23", "jobs-and-threading"], base + ["tsan"],
+                 ["frame/persistent/scratch allocators with tagged accounting",
+                  "job system with tests under TSAN" if threaded else
+                  "single-threaded frame loop; the job seam stays unimplemented until an extend adds jobs",
                   "zero hot-path allocations proven by a counting test"], [], "engine-builder"))
+    residency = profile["performance"].get("content_residency", "resident")
     world_goal = "World storage, fixed-step simulation and render extraction" + (
-        " with 64-bit large-world coordinates and streaming" if profile["world_scale"] == LWC else "")
-    plan.append(("World", world_goal + ".", ["world-ecs-and-lwc"], base + replay,
-                 ["entity storage per ADR with deterministic iteration order", "fixed-step loop + extraction",
-                  "state hash over the world for replay"], [], "engine-builder"))
+        " with 64-bit large-world coordinates" if profile["world_scale"] == LWC else "") + {
+        "resident": "; all content loaded once at startup",
+        "per_level": "; per-level load and unload",
+        "streamed": "; cell streaming within per-frame I/O budgets"}[residency]
+    world_deliv = ["entity storage per ADR with deterministic iteration order", "fixed-step loop + extraction",
+                   "state hash over the world for replay"]
+    if residency == "per_level":
+        world_deliv.append("level load/unload with a test that the resident set after unload equals the "
+                           "pre-load set")
+    elif residency == "streamed":
+        world_deliv.append("cell streaming with a per-frame I/O budget and a test that a late cell shows a lower "
+                           "LOD instead of stalling the frame")
+    plan.append(("World", world_goal + ".", ["world-ecs-and-lwc"], base + replay, world_deliv, [],
+                 "engine-builder"))
     plan.append(("Input" + (" + XR" if xr else ""), "Action-mapped input, haptics" + (
         ", OpenXR session with late-latched poses" if xr else "") + " and recorded input scripts.",
                  ["input-haptics-and-xr"], base + (["xr_stereo"] if xr else []) + replay,
@@ -2017,7 +2201,7 @@ def generate_milestones(profile: dict, genre: dict, prompt: str, brownfield: boo
                  ["assets-providers-and-cooker"], base + ["asset_lint"],
                  ["asset request briefs for every vertical-slice asset", "asset_lint clean on assets/raw",
                   "cooker writing BLAKE3-keyed cooked blobs"], assets, "engine-builder"))
-    if genre["id"] != "puzzle_casual":
+    if genre["id"] not in ("puzzle_casual", "2d_arcade"):
         plan.append(("Physics + math", "Math library, collision and simulation" + (
             " with the determinism contract" if det else "") + ".", ["math-physics-and-determinism"],
                      base + replay, ["math library with degenerate-input tests", "physics integration per ADR",
@@ -2050,6 +2234,17 @@ def generate_milestones(profile: dict, genre: dict, prompt: str, brownfield: boo
     if tier == "tier3_aaa" or re.search(r"\beditor\b", low):
         plan.append(("Gameplay + editor", "Gameplay layer and editor seam per ADR.", [ED], base,
                      ["gameplay module boundary", "editor seam per ADR"], [], "engine-builder"))
+    if pruning:
+        # The catalog decides what is built: a blueprint with no kept module is void in its milestone, and a
+        # milestone whose blueprints are all void is not generated at all (Pac-Man gets no job system milestone).
+        kept_bps, pruned = set(pruning["kept_blueprints"]), []
+        for title, goal, bp, gates, deliv, caps, owner in plan:
+            if bp and owner == "engine-builder":
+                bp = [b for b in bp if b in kept_bps]
+                if not bp:
+                    continue
+            pruned.append((title, goal, bp, gates, deliv, caps, owner))
+        plan = reconcile_kept_blueprints(pruned, pruning, base, replay, dim, assets)
     milestones, prev = [], None
     for idx, (title, goal, bp, gates, deliv, caps, owner) in enumerate(plan):
         mid = f"M{idx}"
@@ -2069,6 +2264,44 @@ def generate_milestones(profile: dict, genre: dict, prompt: str, brownfield: boo
                                  ["verification-profiling-and-ci", "gameplay-scripting-and-editor"], final_gates, deliv,
                                  [m["id"] for m in milestones], assets, "engine-builder", check_cmd, profile))
     return milestones
+
+
+# Content working set per genre: (largest level/area MB, level count). Rough shipped-content assumptions, not
+# measurements: the pruning ADR records them and engine-builder re-checks them against cooked asset sizes.
+GENRE_CONTENT = {
+    "2d_arcade": (4, 1), "puzzle_casual": (40, 1), "2d_bullet_hell_roguelike": (200, 1),
+    "2d_rollback_fighter": (150, 12), "2d_platformer": (40, 40), "2_5d_isometric_arpg": (600, 10),
+    "3d_rts_mass_units": (800, 20), "3d_competitive_shooter": (1200, 10), "3d_open_world_rpg": (6000, 20),
+    "3d_action_adventure": (1000, 15), "vr_physics_action": (500, 10), "racing_sim": (900, 20),
+    "mmo_online_world": (8000, 30),
+}
+LEVEL_WORDS = r"levels?|stages?|maps?|tracks?|chapters?|worlds?|arenas?|missions?|zones?"
+
+
+def content_residency(genre_id: str, low: str, world: str, memory_mb: int) -> tuple:
+    """(level_mb, total_mb, residency, note). Residency follows the memory budget, not the genre label:
+    resident when all content fits half the budget, per_level when the largest level does, else streamed."""
+    level_mb, levels = GENRE_CONTENT[genre_id]
+    counts = [int(n) for n in re.findall(r"(\d{1,4})\s+(?:" + LEVEL_WORDS + r")\b", low)]
+    if counts:
+        levels = max(1, max(counts))
+    elif re.search(r"single[- ]screen|one[- ]screen|single (?:level|stage|map)|one (?:level|stage|map)", low):
+        levels = 1
+    if re.search(r"\b4k textures|hand-painted 4k|photoreal", low):
+        level_mb *= 4
+    total = level_mb * levels
+    half = memory_mb // 2
+    if world == LWC or re.search(r"open world|open-world|seamless", low):
+        residency = "streamed"
+    elif total <= half:
+        residency = "resident"
+    elif level_mb <= half:
+        residency = "per_level"
+    else:
+        residency = "streamed"
+    note = (f"content assumption: {levels} level(s) x ~{level_mb} MB = ~{total} MB against half the "
+            f"{memory_mb} MB budget -> {residency}")
+    return level_mb, total, residency, note
 
 
 def infer_profile(prompt: str, genre_id=None, team_size=None, months=None, platforms=None, mode="autonomous",
@@ -2151,6 +2384,8 @@ def infer_profile(prompt: str, genre_id=None, team_size=None, months=None, platf
     for idx, key in enumerate(SUBSYSTEMS):
         subsystems[key]["adr"] = f"ADR-{adr_start + 1 + idx:04d}"
     now = utc_now()
+    level_mb, content_mb, residency, content_note = content_residency(genre_id, low, world, memory)
+    rate_notes.append(content_note)
     scope = scope_assessment(tier, genre_id, team, span, features)
     scope["rationale"].insert(0, genre_note)
     scope["rationale"].extend(rate_notes)
@@ -2160,7 +2395,9 @@ def infer_profile(prompt: str, genre_id=None, team_size=None, months=None, platf
         "xr_mode": xr_mode, "xr_targets": xr_targets, "target_platforms": plats,
         "verification_backends": ordered(backends, BACKENDS),
         "performance": {"target_fps": fps, "frame_budget_ms": budget, "sim_tick_hz": tick,
-                        "max_input_latency_ms": genre["latency_ms"], "memory_budget_mb": memory},
+                        "max_input_latency_ms": genre["latency_ms"], "memory_budget_mb": memory,
+                        "content_estimate_mb": content_mb, "level_estimate_mb": level_mb,
+                        "content_residency": residency},
         "determinism": determinism, "subsystems": subsystems,
         "vertical_slice": vertical_slice(genre_id, budget, tick, fps),
         "scope_assessment": scope, "created_utc": now, "updated_utc": now,
@@ -2170,11 +2407,12 @@ def infer_profile(prompt: str, genre_id=None, team_size=None, months=None, platf
 
 def infer_all(prompt, genre_id=None, team_size=None, months=None, platforms=None, mode="autonomous", name="Engine",
               adr_start=1, origin="greenfield", host_caps=None, check_cmd="python3 scripts/verify.py", dod=None,
-              host_config=None):
+              host_config=None, no_skeleton=False):
     profile = infer_profile(prompt, genre_id, team_size, months, platforms, mode, name, adr_start, origin, host_caps,
                             host_config)
+    pruning = prune_profile(profile, no_skeleton=no_skeleton)
     milestones = generate_milestones(profile, GENRE_BY_ID[profile["genre"]], prompt, origin == "brownfield",
-                                     check_cmd, dod)
+                                     check_cmd, dod, pruning)
     return profile, {"schema_version": 1, "engine_name": name, "milestones": milestones}
 
 
@@ -2533,7 +2771,8 @@ def cmd_init(args, host: HostEnv) -> int:
     adr_dir = root / conv["config"]["adr_dir"]
     profile, ms = infer_all(args.prompt, args.genre, args.team_size, args.months, platforms, args.mode, name,
                             next_adr_number(adr_dir, eng / "adr"), "greenfield", caps,
-                            dod=conv["definition_of_done"], host_config=conv["config"])
+                            dod=conv["definition_of_done"], host_config=conv["config"],
+                            no_skeleton=bool(getattr(args, "no_skeleton", False)))
     save_discovery(root, caps, conv, providers)
     warnings = []
     verdict = profile["scope_assessment"]["verdict"]
@@ -2571,6 +2810,12 @@ def cmd_init(args, host: HostEnv) -> int:
         adrs.append(info)
     write_json(eng / "profile.json", profile)
     write_json(eng / "milestones.json", ms)
+    pruning = prune_profile(profile, no_skeleton=args.no_skeleton)
+    write_json(eng / "pruning.json", pruning)
+    if pruning["conflicts"]:
+        warnings.append("catalog conflicts (resolve by ADR or co_architect): " + "; ".join(pruning["conflicts"]))
+    summary["pruning"] = {"kept": len(pruning["kept"]), "seam_only": pruning["seam_only"],
+                          "crossed_off": pruning["crossed_off"], "conflicts": pruning["conflicts"]}
     skeleton = {"available": skeleton_dir().is_dir(), "copied": [], "skipped_existing": [], "requested": False}
     if not args.no_skeleton:
         skeleton = copy_skeleton(root, name, args.force)
@@ -2793,6 +3038,7 @@ def cmd_adopt(args, host: HostEnv) -> int:
                             conv["definition_of_done"], conv["config"])
     save_discovery(root, caps, conv, providers)
     write_json(eng / "brownfield-scan.json", scan)
+    write_json(eng / "pruning.json", prune_profile(profile))
     src_verify = skeleton_dir() / "scripts" / "verify.py"
     copied = []
     if src_verify.is_file():
@@ -3392,8 +3638,22 @@ def cmd_infer(args, host: HostEnv) -> int:
         f"milestones: {e}" for e in schema_errors("milestones", ms)] + _milestone_semantics(ms["milestones"])
     if errs:
         raise CtlError("inferred documents failed validation", EXIT_FAIL, {"errors": errs})
-    print(dumps({"profile": profile, "milestones": ms}), end="")
+    print(dumps({"profile": profile, "milestones": ms, "pruning": prune_profile(profile)}), end="")
     return EXIT_OK
+
+
+def cmd_prune(args, host: HostEnv) -> int:
+    root = Path(args.root).resolve()
+    prof_p = root / ".engine" / "profile.json"
+    if not prof_p.is_file():
+        raise CtlError(f"{prof_p} not found; run init or adopt first", EXIT_USAGE)
+    profile = json.loads(prof_p.read_text(encoding="utf-8"))
+    no_skel = args.no_skeleton or not (root / "engine" / "core").is_dir()
+    pruning = prune_profile(profile, no_skeleton=no_skel)
+    if args.write:
+        write_json(root / ".engine" / "pruning.json", pruning)
+    print(dumps(pruning), end="")
+    return EXIT_OK if not pruning["conflicts"] else EXIT_FAIL
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3420,6 +3680,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--skills-dir", action="append", help="skills directory to scan (repeatable)")
     p.add_argument("--mcp-manifest", help="JSON list of {server, tool, description, input_schema}")
     p.add_argument("--cli-candidates", help="JSON list of executable names or paths")
+    p = add("prune", cmd_prune, "Evaluate the reference-architecture catalog for .engine/profile.json: kept, "
+            "seam_only and crossed_off modules, effective defaults, gates, constraints, conflicts (exit 1 on "
+            "conflicts).")
+    p.add_argument("--root", required=True)
+    p.add_argument("--write", action="store_true", help="also write .engine/pruning.json")
+    p.add_argument("--no-skeleton", action="store_true", help="treat the project as having no M0 skeleton")
     p = add("infer", cmd_infer, "Dry-run: print the inferred profile and milestones JSON; writes nothing.")
     p.add_argument("--prompt", required=True)
     p.add_argument("--genre")

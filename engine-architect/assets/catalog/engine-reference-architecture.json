@@ -120,7 +120,8 @@
           "constraints": [
             "Forward+ with MSAA 4x and multiview",
             "frame budget = 1000 / target_fps (11.11 ms at 90 Hz)",
-            "late-latched render poses, motion-to-photon under 20 ms"
+            "late-latched render poses, motion-to-photon under 20 ms",
+            "streaming never blocks a frame: late data shows a lower LOD, never a stall; decompress and upload run inside a fixed per-frame I/O budget; prefetch follows head pose and velocity, not only player position"
           ]
         },
         {
@@ -128,12 +129,17 @@
           "ordinal": 2,
           "forces_modules": ["xr", "input"],
           "excludes_modules": ["gpu_driven_culling", "work_graphs", "virtual_geometry"],
-          "requires": [],
+          "requires": [
+            {"field": "performance.content_residency", "op": "ne", "value": "streamed"},
+            {"field": "scale_tier", "op": "lte", "value": "tier2_aa"}
+          ],
           "adds_gates": ["xr_stereo"],
           "constraints": [
             "tile-based GPU discipline: keep work in tile memory, explicit load/store ops, no mid-pass resolves",
             "ASTC textures",
-            "fixed or eye-tracked foveation"
+            "fixed or eye-tracked foveation",
+            "streaming never blocks a frame: late data shows a lower LOD, never a stall; decompress and upload run inside a fixed per-frame I/O budget; prefetch follows head pose and velocity, not only player position",
+            "a standalone headset cannot carry tier3 open-world streaming at 72-120 Hz within ~2 GB: reduce content density to per-level, or drop standalone and target PCVR"
           ]
         },
         {
@@ -143,7 +149,10 @@
           "excludes_modules": [],
           "requires": [],
           "adds_gates": ["xr_stereo", "visual"],
-          "constraints": ["flat and stereo paths share the renderer; both captured by gates"]
+          "constraints": [
+            "flat and stereo paths share the renderer; both captured by gates",
+            "streaming never blocks a frame: late data shows a lower LOD, never a stall; decompress and upload run inside a fixed per-frame I/O budget; prefetch follows head pose and velocity, not only player position"
+          ]
         }
       ]
     },
@@ -162,6 +171,7 @@
         {"contains": "none", "value": "none"}
       ],
       "genre_defaults": {
+        "2d_arcade": "none",
         "2d_platformer": "none",
         "2d_bullet_hell_roguelike": "none",
         "2d_rollback_fighter": "rollback_p2p",
@@ -689,7 +699,40 @@
           "alternative_when": "plain async reads when the probed Windows SDK lacks DirectStorage 1.4 or the target is not Windows/Xbox"
         }
       },
-      "conditional_defaults": [],
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [
+            [
+              {
+                "field": "performance.content_residency",
+                "op": "eq",
+                "value": "resident"
+              }
+            ]
+          ],
+          "choice": "Load everything once at startup with synchronous reads through the VFS; no async I/O",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "async reads on the I/O pool once content no longer fits half the memory budget (per_level or streamed)"
+        },
+        {
+          "tiers": ["tier1_indie"],
+          "when": [
+            [
+              {
+                "field": "performance.content_residency",
+                "op": "eq",
+                "value": "per_level"
+              }
+            ]
+          ],
+          "choice": "Synchronous level loads through the VFS behind a loading screen (one loader thread at most); no background I/O while playing",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "async reads on the jobs I/O pool once loading screens exceed the design's time budget"
+        }
+      ],
       "fallback_ladder": [
         "KTX2 BC7/ASTC via KTX-Software",
         "uncompressed RGBA8 KTX2",
@@ -999,6 +1042,15 @@
       },
       "conditional_defaults": [
         {
+          "tiers": ["tier1_indie"],
+          "when": [[{"field": "dimensionality", "op": "eq", "value": "2d"}]],
+          "choice": "Sprite batcher on SDL_GPU with a fixed pass list (world, UI); no frame graph",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "frame graph over SDL_GPU once offscreen targets or more than about four passes are needed",
+          "built_by": "rendering-2d-and-3d"
+        },
+        {
           "tiers": ["tier2_aa"],
           "when": [
             [
@@ -1301,7 +1353,15 @@
       },
       "blueprint": "rendering-2d-and-3d",
       "profile_subsystem": null,
-      "include": {"always": false, "when": [[{"field": "genre", "op": "ne", "value": "puzzle_casual"}]]},
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "genre", "op": "ne", "value": "puzzle_casual"},
+            {"field": "genre", "op": "ne", "value": "2d_arcade"}
+          ]
+        ]
+      },
       "exclude_when": [],
       "tier_defaults": {
         "tier1_indie": {
@@ -1439,7 +1499,17 @@
           "fallback": "uncompressed RGBA8 KTX2 (rung 1)"
         }
       },
-      "conditional_defaults": [],
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie"],
+          "when": [[{"field": "dimensionality", "op": "eq", "value": "2d"}]],
+          "choice": "PNG sprites packed into atlases, WAV/OGG audio, JSON level data; no glTF, no PBR materials",
+          "library": "stb_image (PNG decode)",
+          "version_pin": "probe at build time",
+          "alternative_when": "KTX2 GPU-compressed atlases once texture memory exceeds a quarter of the budget",
+          "fallback": "raw RGBA8 blobs written by the cooker (rung 2)"
+        }
+      ],
       "fallback_ladder": [
         "KTX2 BC7/ASTC via KTX-Software",
         "uncompressed RGBA8 KTX2",
@@ -1534,7 +1604,15 @@
       },
       "blueprint": "math-physics-and-determinism",
       "profile_subsystem": "physics",
-      "include": {"always": false, "when": [[{"field": "genre", "op": "ne", "value": "puzzle_casual"}]]},
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "genre", "op": "ne", "value": "puzzle_casual"},
+            {"field": "genre", "op": "ne", "value": "2d_arcade"}
+          ]
+        ]
+      },
       "exclude_when": [],
       "tier_defaults": {
         "tier1_indie": {
@@ -1642,11 +1720,7 @@
             {
               "field": "genre",
               "op": "in",
-              "value": [
-                "2d_platformer",
-                "2d_rollback_fighter",
-                "2d_bullet_hell_roguelike"
-              ]
+              "value": ["2d_arcade", "2d_platformer", "2d_rollback_fighter"]
             }
           ],
           [
@@ -1912,6 +1986,23 @@
       },
       "conditional_defaults": [
         {
+          "tiers": ["tier1_indie"],
+          "when": [
+            [
+              {
+                "field": "genre",
+                "op": "in",
+                "value": ["2d_arcade", "puzzle_casual"]
+              }
+            ]
+          ],
+          "choice": "Flat SoA arrays per entity kind (no ECS library)",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "EnTT sparse sets once entity kinds or component combinations multiply",
+          "fallback": "fixed-capacity arrays of plain structs, one array per kind"
+        },
+        {
           "tiers": ["tier2_aa"],
           "when": [[{"field": "genre", "op": "eq", "value": "3d_rts_mass_units"}]],
           "choice": "Custom 16 KB-chunk archetype ECS (parallel scheduling + deterministic ECB merge)",
@@ -2007,15 +2098,14 @@
       "include": {
         "always": false,
         "when": [
-          [{"field": "world_scale", "op": "eq", "value": "large_world_64bit"}],
-          [{"field": "scale_tier", "op": "eq", "value": "tier3_aaa"}],
           [
             {
-              "field": "genre",
+              "field": "performance.content_residency",
               "op": "in",
-              "value": ["3d_open_world_rpg", "mmo_online_world"]
+              "value": ["per_level", "streamed"]
             }
-          ]
+          ],
+          [{"field": "world_scale", "op": "eq", "value": "large_world_64bit"}]
         ]
       },
       "exclude_when": [],
@@ -2024,22 +2114,39 @@
           "choice": "Cell streaming on the I/O pool with per-frame budgets",
           "library": "none (in-repo)",
           "version_pin": "in-repo",
-          "alternative_when": "load-everything for worlds that fit the memory budget"
+          "alternative_when": "per-level loading when the largest level fits half the memory budget; no streaming module at all when the whole game does"
         },
         "tier2_aa": {
           "choice": "Cell streaming on the I/O pool with per-frame budgets",
           "library": "none (in-repo)",
           "version_pin": "in-repo",
-          "alternative_when": "load-everything for worlds that fit the memory budget"
+          "alternative_when": "per-level loading when the largest level fits half the memory budget; no streaming module at all when the whole game does"
         },
         "tier3_aaa": {
           "choice": "Cell streaming + DirectStorage packs (via io), tiled navmesh streaming hooks",
           "library": "none (in-repo)",
           "version_pin": "in-repo",
-          "alternative_when": "cell streaming on plain async reads"
+          "alternative_when": "per-level loading when the largest level fits half the memory budget; no streaming module at all when the whole game does"
         }
       },
-      "conditional_defaults": [],
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [
+            [
+              {
+                "field": "performance.content_residency",
+                "op": "eq",
+                "value": "per_level"
+              }
+            ]
+          ],
+          "choice": "Per-level load and unload behind a loading screen or transition (no cells, no background I/O while playing)",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "cell streaming once a single level no longer fits half the memory budget (extend + superseding ADR)"
+        }
+      ],
       "fallback_ladder": ["16 KB-chunk archetype ECS", "EnTT sparse sets", "flat SoA arrays"],
       "gates": ["unit", "tsan", "perf"],
       "milestone_hint": {"phase": "simulation", "m0_seam": false},
@@ -2186,6 +2293,7 @@
               "field": "genre",
               "op": "in",
               "value": [
+                "2d_arcade",
                 "2d_platformer",
                 "2d_bullet_hell_roguelike",
                 "2_5d_isometric_arpg",
@@ -2196,7 +2304,8 @@
                 "mmo_online_world"
               ]
             }
-          ]
+          ],
+          [{"field": "world_scale", "op": "eq", "value": "large_world_64bit"}]
         ]
       },
       "exclude_when": [],
@@ -2468,7 +2577,16 @@
           "alternative_when": "local DDC only"
         }
       },
-      "conditional_defaults": [],
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie"],
+          "when": [[{"field": "dimensionality", "op": "eq", "value": "2d"}]],
+          "choice": "Python driver: sprite atlas packer, audio converter, level JSON validation; no mesh or texture-compression tools",
+          "library": "none (in-repo, stdlib Python)",
+          "version_pin": "in-repo",
+          "alternative_when": "KTX2 compression in the cook step once atlases exceed a quarter of the memory budget"
+        }
+      ],
       "fallback_ladder": [
         "KTX2 BC7/ASTC via KTX-Software",
         "uncompressed RGBA8 KTX2",

@@ -46,7 +46,8 @@
         "field": {
           "enum": [
             "genre", "dimensionality", "scale_tier", "world_scale", "xr_mode", "determinism", "target_platforms",
-            "net_model", "subsystems.networking.choice", "vertical_slice.assets_required", "origin"
+            "net_model", "subsystems.networking.choice", "vertical_slice.assets_required", "origin",
+            "performance.content_residency"
           ]
         },
         "op": { "enum": ["eq", "ne", "in", "gte", "lte"] },
@@ -118,7 +119,8 @@
         "library": { "type": "string", "minLength": 1 },
         "version_pin": { "type": "string", "minLength": 1 },
         "alternative_when": { "type": "string", "minLength": 1 },
-        "fallback": { "type": "string", "minLength": 1 }
+        "fallback": { "type": "string", "minLength": 1 },
+        "built_by": { "type": "string", "minLength": 1, "description": "blueprint that builds this default when it is not the module's blueprint (a 2D tier1 renderer is a sprite batcher built by rendering-2d-and-3d, not a frame graph)" }
       }
     },
     "module": {

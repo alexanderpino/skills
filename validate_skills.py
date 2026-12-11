@@ -366,9 +366,26 @@ def check_scaffold_tokens() -> None:
 
 
 # 9 ------------------------------------------------------------------------------------------------
+def parser_choices(script: Path) -> list[str]:
+    code = ("import importlib.util,sys,argparse,json;"
+            "s=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(s);"
+            "sys.modules['m']=m;s.loader.exec_module(m);b=getattr(m,'build_parser',None);"
+            "p=b() if b else None;"
+            "a=[x for x in (p._actions if p else []) if isinstance(x,argparse._SubParsersAction)];"
+            "print(json.dumps(list(a[0].choices) if a else []))")
+    r = subprocess.run([sys.executable, "-c", code, str(script)], capture_output=True, text=True, timeout=60)
+    try:
+        return json.loads(r.stdout.strip() or "[]")
+    except ValueError:
+        return []
+
+
 def subcommands(script: Path) -> list[str]:
+    """Subcommand names: argparse introspection via build_parser() when present, else AST add_parser calls."""
+    names = parser_choices(script)
+    if names:
+        return names
     tree = ast.parse(script.read_text(encoding="utf-8"))
-    names = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "add_parser" and node.args:
             a0 = node.args[0]

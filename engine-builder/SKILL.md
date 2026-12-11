@@ -22,8 +22,11 @@ Only a passing `scripts/verify.py` run counts as done.
 2. Read `.engine/profile.json`, `.engine/milestones.json`, `.engine/host-conventions.json`, the tail of
    `.engine/progress.md`, `git log --oneline -15`.
 3. `python3 scripts/builder_ctl.py preflight --root .`. A stale host probe, an invalid contract or a dirty
-   tree must be fixed before any code is written (stale probe → `engine-architect probe-host`).
-4. Host framework detected → read `references/host-cooperation.md`. Its process rules govern writes,
+   tree must be fixed before any code is written (stale probe → `engine-architect probe-host`). A
+   `residency` status `outgrown` (cooked content exceeds the architect's estimate) → `engine-architect extend`.
+4. `.engine/pruning.json` binds scope: build only `kept` modules, each at its effective default (Pac-Man's
+   renderer is a sprite batcher, not a frame graph); `seam_only` and `crossed_off` get no new code.
+5. Host framework detected → read `references/host-cooperation.md`. Its process rules govern writes,
    commits, reviews and scope changes.
 
 ## Sprint loop (exactly one milestone per loop)

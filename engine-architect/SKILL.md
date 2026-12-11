@@ -40,12 +40,12 @@ In every mode, also read `references/host-framework-cooperation.md` when `discov
 3. `discover-providers --root .` (+ `--mcp-manifest .engine/mcp-tools.json` written from your live MCP
    tool list) → capability-role bindings, always ending in `procedural_fallback`.
    See `references/capability-and-skill-discovery.md`.
-4. `infer --prompt "<request>"` → review the inferred profile against `references/genre-inference-matrix.md`.
-   Evaluate the catalog axes (determinism, world scale, XR, net model, dimensionality, tier) **before**
-   modules. Cross off the modules that don't apply. Research only the catalog entries whose `research.verified_on`
-   is stale or volatile (`references/reference-architecture.md`), never the whole stack again.
+4. `infer --prompt "<request>"` → profile, milestones and the catalog **pruning**: axes switched first, then
+   modules kept / seam_only / crossed off, each kept one downshifted to its tier default; content residency
+   follows the memory budget (Pac-Man: no streaming; open world: streamed). Any `conflicts` → co-architect or
+   an ADR, never silently. Research only stale or volatile catalog entries (`references/reference-architecture.md`).
 5. `init --root . --prompt "<request>"` → profile, milestones, ADRs (host ADR dir, next free number),
-   progress log, M0 skeleton (`assets/m0_skeleton/`). `validate --root .` must exit 0.
+   `.engine/pruning.json`, progress log, M0 skeleton (`assets/m0_skeleton/`). `validate --root .` must exit 0.
 6. Build M0: `python3 scripts/verify.py --milestone M0` until green. Fix the code, never the gate.
    Layering, seams and gates: `references/evolutionary-seams-and-m0.md`.
 7. `record-m0 --root .` (add `--commit-approved` only after the user approved when `commit_policy` is
@@ -72,11 +72,12 @@ ratchet baseline (`verify.py --bless ratchet`). Counts may only go down from the
 
 `profile.json` (architect-owned) · `milestones.json` (builder may change only status, attempts,
 base_commit, evidence) · `host-capabilities.json` · `host-conventions.json` · `content-providers.json` ·
-ADRs · `progress.md` (append-only) · `evidence/` · `briefs/` · `escalations/` · `proposals/`.
+`pruning.json` (kept modules + effective defaults) · ADRs · `progress.md` (append-only) · `evidence/` ·
+`briefs/` · `escalations/` · `proposals/`.
 
 ## CLI (`scripts/architect_ctl.py`, stdlib only; exit 0 ok, 1 check failed, 2 usage, 3 escalation)
 
-`probe-host` · `discover-host` · `discover-providers` · `infer` · `init` · `adopt` · `validate` ·
+`probe-host` · `discover-host` · `discover-providers` · `infer` · `prune` · `init` · `adopt` · `validate` ·
 `new-adr` · `extend` (`--approve <slug>`) · `escalate` · `gen-verify` · `record-m0`. Run `--help` on each.
 
 ## Never
@@ -95,6 +96,7 @@ ADRs · `progress.md` (append-only) · `evidence/` · `briefs/` · `escalations/
 | --- | --- |
 | `references/genre-inference-matrix.md` | inferring profile, tick, budgets, vertical slice |
 | `references/reference-architecture.md` | pruning the module catalog (`assets/catalog/engine-reference-architecture.json`) |
+| `references/pruning-worked-examples.md` | explaining a prune: remove, downshift, switch, conflict |
 | `references/decision-matrices-and-fallbacks.md` | choosing a subsystem, writing a fallback |
 | `references/evolutionary-seams-and-m0.md` | building or reviewing M0 |
 | `references/capability-and-skill-discovery.md` | binding content providers, writing briefs |
