@@ -104,6 +104,7 @@ Copy, then adapt to the module path the header comment names.
 ## CLI (`scripts/builder_ctl.py`, stdlib only; exit 0 ok, 1 check failed, 2 usage, 3 escalate)
 
 `scripts/` is this skill's own directory, not the target repo; `--root` names the target repo.
+
 `status` · `next` · `preflight` · `start` · `record-pass` · `record-fail` · `brief` · `log` · `validate`.
 
 ## Never

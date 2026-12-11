@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """engine-architect control CLI (stdlib only, Python >= 3.9).
 
-Commands: probe-host, discover-host, discover-providers, infer, init, adopt, validate,
+Commands: probe-host, discover-host, discover-providers, infer, prune, init, adopt, validate,
 new-adr, extend, escalate, gen-verify, record-m0.
 
 Exit codes: 0 ok, 1 check failed, 2 usage/contract error, 3 escalation required.
