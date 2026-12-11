@@ -1,7 +1,7 @@
 # Genre inference matrix
 
 Turns a one-line request into `.engine/profile.json` axes, budgets and a vertical slice with numeric
-acceptance. `python3 scripts/architect_ctl.py infer --prompt "..." [--team-size N] [--months N]` encodes
+acceptance. `python3 scripts/architect_ctl.py infer --prompt "<request>" [--team-size N] [--months N]` encodes
 these rules and prints the result without writing anything; read its output against this file before
 `init`. Inference **evaluates the catalog axes and include rules** in
 `assets/catalog/engine-reference-architecture.json` (see `references/reference-architecture.md`); it is
@@ -64,8 +64,10 @@ Example: "roguelike RTS with rollback co-op" → primary `3d_rts_mass_units`; de
   `FRAMES_IN_FLIGHT = 2`), clamped to 5–200; XR overrides with the motion-to-photon target `20`.
 - `memory_budget_mb` defaults (targets, not measurements): tier1 1024, tier2 4096, tier3 8192;
   `standalone_mobile_openxr` caps at 2048. A host `performance.*` value replaces the default.
-- fp32 spacing at distance `d` metres is `2^(floor(log2 d) − 23)` m: 4 km → 0.49 mm, 10 km → 0.98 mm. That
-  is why > 10 km forces `large_world_64bit` and the open-world slice tests < 1 mm error at 10 km.
+- fp32 spacing at distance `d` metres is `2^(floor(log2 d) − 23)` m: 4 km → 0.49 mm, 10 km → 0.98 mm
+  (the ≤ 1 mm limit itself ends at 16 384 m). A stated extent > 10 km forces `large_world_64bit`: at
+  ~1 mm spacing there is no headroom left for accumulated error, which is why the open-world slice tests
+  < 1 mm error at 10 km.
 
 ## 5. Platforms, team, timeline
 
