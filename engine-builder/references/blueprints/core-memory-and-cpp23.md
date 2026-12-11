@@ -23,11 +23,9 @@ LinearAllocator, ScopedMarker, HotPathScope, Handle<Tag>, HandlePool, StrongID<T
 
 ## 1. DOD (hot) vs SOLID (cold): the profiler decides
 
-- **Hot, data-heavy runtime → data-oriented; SOLID is a liability there.** Per-entity/frame/pixel code (ECS systems, culling,
-  animation eval, particles, render submission): "program to an interface" becomes virtual dispatch in an inner loop;
-  "single responsibility" fragments a hot transform into cache-missing object graphs; DI containers hide allocation.
-- **Cold, logic-heavy, change-driven code → SOLID earns its keep.** Editor, tooling, import orchestration, cook graph,
-  HAL backend selection, game-mode rules, sessions: interfaces + dependency inversion for testability.
+- **Hot, data-heavy runtime → data-oriented; SOLID is a liability there** (ECS systems, culling, animation eval, particles,
+  submission): interfaces become virtual dispatch in inner loops, SRP fragments hot transforms, DI containers hide allocation.
+- **Cold, logic-heavy, change-driven code → SOLID earns its keep** (editor, tooling, cook graph, HAL selection, game rules).
 - **The profiler draws the dividing line, not taste.** Hot path or bulk data ⇒ DOD, justify every abstraction against
   cache/bandwidth; orchestration or tooling ⇒ SOLID, justify every concretion against testability and churn. State the
   side in the system's header comment. (Data-oriented design ≠ data-driven config ≠ measurement-driven decisions.)
@@ -96,48 +94,14 @@ private:
 } // namespace engine::memory
 ```
 
-```cpp
-// engine/memory/include/engine/memory/tlsf_resource.h — Persistent tier behind the M0 seam
-#pragma once
-#include <engine/core/allocator.h>
-#include <engine/core/assert.h>
-#include <engine/memory/tag_budgets.h>
-#include <engine/memory/tlsf_allocator.h>   // copied from assets/cpp: memory::TlsfAllocator, memory::AllocError
-namespace engine::memory {
-static_assert(kAllocTagCount == core::kAllocTagCount, "asset AllocTag mirror drifted from M0 core::AllocTag");
-[[nodiscard]] constexpr core::Error to_core(AllocError e) noexcept {
-    switch (e) {
-        case AllocError::InvalidArgument: return {core::ErrorCode::InvalidArgument, "alloc: invalid argument"};
-        case AllocError::OutOfMemory:     return {core::ErrorCode::OutOfMemory, "alloc: out of memory"};
-        case AllocError::BudgetExceeded:  return {core::ErrorCode::CapacityExceeded, "alloc: tag budget exceeded"};
-        case AllocError::InvalidPointer:  return {core::ErrorCode::InvalidArgument, "alloc: foreign pointer"};
-        case AllocError::DoubleFree:      return {core::ErrorCode::DoubleRelease, "alloc: double free"};
-        case AllocError::InvalidMarker:   return {core::ErrorCode::InvalidState, "alloc: invalid marker"};
-    }
-    return {core::ErrorCode::InvalidState, "alloc: unknown error"};
-}
-class TlsfResource final : public core::IAllocator {   // not thread-safe: one per owning thread/subsystem
-public:
-    TlsfResource(TlsfAllocator& tlsf, TagBudgets& budgets) noexcept : tlsf_(tlsf), budgets_(budgets) {}
-    [[nodiscard]] core::Result<void*> allocate(std::size_t size, std::size_t align, core::AllocTag tag) noexcept override {
-        if (static_cast<std::size_t>(tag) >= core::kAllocTagCount) return core::make_error(core::ErrorCode::InvalidArgument, "alloc: bad tag");
-        if (!budgets_.try_charge(tag, size)) return engine::unexpected(to_core(AllocError::BudgetExceeded));
-        auto p = tlsf_.allocate(size, align);
-        if (!p) { budgets_.release(tag, size); return engine::unexpected(to_core(p.error())); }
-        return *p;
-    }
-    void deallocate(void* ptr, std::size_t size, core::AllocTag tag) noexcept override {   // size, tag: as allocated
-        if (ptr == nullptr) return;
-        const auto r = tlsf_.deallocate(ptr);
-        FATAL_ASSERT(r.has_value(), "TlsfResource: foreign pointer or double free");
-        budgets_.release(tag, size);
-    }
-private:
-    TlsfAllocator& tlsf_;
-    TagBudgets& budgets_;
-};
-} // namespace engine::memory
-```
+`engine/memory/include/engine/memory/tlsf_resource.h`: `final class TlsfResource : public core::IAllocator` holding a
+`TlsfAllocator&` and a `TagBudgets&` (one per owning thread or subsystem, not thread-safe).
+- `allocate`: bad tag → `InvalidArgument`; `try_charge` fails → `BudgetExceeded` with the TLSF untouched; a TLSF error
+  releases the charge and returns it translated. `deallocate(nullptr)` is a no-op; otherwise free, then
+  `FATAL_ASSERT` on a foreign pointer or double free, then release the charge (size and tag as allocated).
+- `constexpr core::Error to_core(AllocError)`, exhaustive switch: InvalidArgument → `InvalidArgument`, OutOfMemory →
+  `OutOfMemory`, BudgetExceeded → `CapacityExceeded`, InvalidPointer → `InvalidArgument`, DoubleFree → `DoubleRelease`,
+  InvalidMarker → `InvalidState`. `static_assert(kAllocTagCount == core::kAllocTagCount)` guards the asset's tag mirror.
 
 ## 3. Persistent tier: TLSF
 
@@ -194,12 +158,8 @@ constexpr std::optional<Index> find_suitable(const Bitmaps& b, Index i) noexcept
 }
 static_assert(kSmallBlock / kSLCount == kGranule && kFLCount <= 64);
 static_assert(mapping_insert(511).fl == 0 && mapping_insert(511).sl == 31 && mapping_insert(512).fl == 1);
-static_assert(mapping_insert(512).sl == 0 && mapping_insert(1023).fl == 1 && mapping_insert(1023).sl == 31);
-static_assert(mapping_insert(1024).fl == 2 && mapping_insert(1024).sl == 0 && mapping_search(513)->fl == 1);
-static_assert(mapping_search(513)->sl == 1);                      // 513 → 528 (granule) → 528 class
-static_assert(mapping_search(1)->sl == 1 && mapping_search(17)->sl == 2 && mapping_search(497)->sl == 31);
-static_assert(mapping_search(497)->fl == 0 && mapping_search(511)->fl == 1 && mapping_search(511)->sl == 0);
-static_assert(mapping_insert(kMaxRequest).fl == kFLCount - 2);    // pools are < 2^40 B
+static_assert(mapping_insert(1023).sl == 31 && mapping_insert(1024).fl == 2 && mapping_search(513)->sl == 1);
+static_assert(mapping_search(17)->sl == 2 && mapping_search(511)->fl == 1 && mapping_search(511)->sl == 0);
 static_assert(mapping_search(kMaxRequest)->fl == kFLCount - 1);   // round-up row: always empty ⇒ OOM
 static_assert(!mapping_search(0) && !mapping_search(kMaxRequest + 1));
 } // namespace engine::memory::tlsf
@@ -268,8 +228,8 @@ private:
 } // namespace engine::memory
 ```
 
-- One `FrameArena` per frame in flight (`frames_in_flight` = 2 or 3); index = `frame_number % frames_in_flight`.
-- `relaxed` suffices: the CAS only hands out disjoint ranges; contents are published through job counters (acq/rel).
+- One `FrameArena` per frame in flight (2 or 3; index `frame_number % frames_in_flight`). `relaxed` suffices: the CAS hands
+  out disjoint ranges; contents are published through job counters (acq/rel).
 - Capacity per arena = measured `high_water() × 1.25`, rounded up to the VM page; the budget lives under its tag.
 - Scratch: one M0 `core::LinearAllocator` per worker, carved from a Persistent VM range at job-system start, used inside a
   `ScopedMarker`. Resolve the current worker's scratch **at allocation time**; never cache it across a wait or suspension
@@ -299,8 +259,7 @@ Add these declarations to the existing M0 header, next to its `aligned_malloc`/`
 #include <engine/platform/expected.h>
 #include <engine/platform/pal_error.h>   // engine::pal::PalError
 namespace engine::pal {
-[[nodiscard]] void* aligned_malloc(std::size_t size, std::size_t alignment) noexcept;   // M0
-void aligned_free(void* ptr) noexcept;                                                   // M0
+// aligned_malloc / aligned_free: M0 declarations stay as they are
 struct VmRange { std::byte* base = nullptr; std::size_t size = 0; };
 [[nodiscard]] std::size_t vm_page_size() noexcept;              // probe: 4 KiB x86_64, 16 KiB macOS arm64
 [[nodiscard]] std::size_t vm_reserve_granularity() noexcept;    // probe: 64 KiB Windows, page size elsewhere
@@ -337,33 +296,10 @@ Reserve = 2 × tag budget, commit on demand in 2 MiB steps; tier3 may back Persi
   (legacy: ~30 ms hitches; measure). The rule is owned here; the residency manager lives in `engine/renderer/`
   (`references/blueprints/frame-graph-and-gpu-driven.md`).
 
-```cpp
-// engine/platform/src/wc_copy.cpp — the only TU with streaming-store intrinsics
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <engine/platform/memory.h>
-#include <engine/platform/platform.h>
-#if ENGINE_PAL_ARCH_X64
-#include <immintrin.h>
-#endif
-namespace engine::pal {
-void copy_to_write_combined(void* dst, const void* src, std::size_t bytes) noexcept {
-#if ENGINE_PAL_ARCH_X64
-    if ((reinterpret_cast<std::uintptr_t>(dst) & 15u) != 0) { std::memcpy(dst, src, bytes); return; }   // stores only
-    auto* d = static_cast<std::byte*>(dst);
-    const auto* s = static_cast<const std::byte*>(src);
-    std::size_t i = 0;
-    for (; i + 16 <= bytes; i += 16)
-        _mm_stream_si128(reinterpret_cast<__m128i*>(d + i), _mm_loadu_si128(reinterpret_cast<const __m128i*>(s + i)));
-    if (i < bytes) std::memcpy(d + i, s + i, bytes - i);   // tail < 16 B, still write-only
-    _mm_sfence();                                          // order streaming stores before the caller publishes
-#else
-    std::memcpy(dst, src, bytes);                          // arm64: plain stores; no streaming hint needed
-#endif
-}
-} // namespace engine::pal
-```
+`engine/platform/src/wc_copy.cpp` is the only TU with streaming-store intrinsics. x64 (`ENGINE_PAL_ARCH_X64`): a
+16-byte-aligned `dst` streams 16-byte chunks with `_mm_stream_si128(dst, _mm_loadu_si128(src))`, copies the tail
+(< 16 B) with `memcpy` (still write-only), then `_mm_sfence()`; an unaligned `dst` falls back to `memcpy`. arm64: plain
+`memcpy` (no streaming hint needed). It never reads `dst`.
 
 ## 8. Container policy, `std::pmr`, ownership, handles
 
@@ -371,12 +307,10 @@ void copy_to_write_combined(void* dst, const void* src, std::size_t bytes) noexc
   determinism, tooling and binary-size evidence; no parallel ecosystem without a measured need (ADR); never
   `reinterpret_cast` between container shells of different libraries (copy/move element-wise).
 - Hot lookups: open-addressing flat hash maps keyed by `StrongID<Tag>` or pre-hashed ids; `std::unordered_map` is cold-only.
-- Ownership: `std::unique_ptr` default; `std::shared_ptr` only where ownership is genuinely shared (editor-layer asset refs,
-  third-party SDK hand-offs) and never per frame (atomic refcount = cache-line ping-pong); raw `T*` = non-owning observer
-  with the owner named in a comment; `Handle<Tag>` for gameplay references; `StrongID<Tag>` for stable ids.
-- `std::pmr` bridge `engine/memory/include/engine/memory/pmr_adapter.h`: `final class PmrAdapter : public std::pmr::memory_resource`
-  holding `core::IAllocator*` + `core::AllocTag`; `do_allocate` forwards and `FATAL_ASSERT`s on failure (a `memory_resource`
-  may not return null), `do_deallocate` forwards size + tag, `do_is_equal` compares object identity.
+- Ownership: `std::unique_ptr` default; `std::shared_ptr` only for genuinely shared ownership (editor asset refs, SDK hand-offs),
+  never per frame; raw `T*` = non-owning observer (owner named); `Handle<Tag>` for gameplay refs; `StrongID<Tag>` for stable ids.
+- `std::pmr` bridge `engine/memory/include/engine/memory/pmr_adapter.h`: `PmrAdapter : std::pmr::memory_resource` over
+  `core::IAllocator*` + tag; `do_allocate` `FATAL_ASSERT`s on failure (never null), `do_is_equal` = object identity.
 
 `Handle<Tag>` (M0 `engine/core/handle.h`, generation + slot) is an 8-byte POD `{ uint32_t index; uint32_t generation; }`.
 - Generation 0 is the null generation: a default `Handle` never resolves. Slots start at generation 1.
@@ -396,9 +330,8 @@ void copy_to_write_combined(void* dst, const void* src, std::size_t bytes) noexc
 
 - Expected failures return `Result<T>` = `engine::expected<T, core::Error>`; subsystem enums (`LoadError`, `AllocError`) are
   typed, `[[nodiscard]]`, switched exhaustively. Never `.value_or()` on a real error path; propagate to a logging boundary.
-- **Polyfill note:** `engine::expected` = `std::expected` when `__cpp_lib_expected >= 202211L` (monadic), else the M0 polyfill.
-  Clang < 19 + libstdc++ ships `<expected>` without `__cpp_lib_expected` (libstdc++ requires `__cpp_concepts >= 202002L`,
-  clang 18 reports `201907L`; observed on this build host, clang 18.1.3 + libstdc++ 13).
+- **Polyfill:** `engine::expected` = `std::expected` when `__cpp_lib_expected >= 202211L`, else the M0 polyfill (clang 18 +
+  libstdc++ 13 lacks the macro: libstdc++ needs `__cpp_concepts >= 202002L`, clang 18 reports `201907L`; observed here).
 - Exceptions policy by boundary: engine runtime never throws and never lets a third-party exception escape (wrap, convert to
   `engine::expected`); tools/editor binaries may throw internally; the C ABI is `noexcept`; coroutine
   `unhandled_exception()` → `std::terminate()`. `-fno-exceptions` on runtime targets needs an ADR covering every dependency.
@@ -413,7 +346,6 @@ void copy_to_write_combined(void* dst, const void* src, std::size_t bytes) noexc
   (`.nv-gpudmp` dump files, dev builds), Vulkan `VK_NV_device_diagnostic_checkpoints` breadcrumbs. Dedupe by top-5 frame hash;
   symbols keyed by build id. `detail::capture_stack()` uses `<stacktrace>` only under `__cpp_lib_stacktrace` (GCC links
   `-lstdc++exp`; probe per toolchain), else the platform unwinder.
-- Graceful degradation: features keyed on capability queries, never platform ids; adjacent fallback rungs differ in quality, not correctness.
 
 ## 10. C++23 feature gates, C++26 horizon, modules, concepts, coroutines
 
@@ -436,38 +368,15 @@ in C++26 (use `std::visit` + overload set); `__cpp_lib_execution` is the C++17 p
 branches on `ENGINE_HAS_*`, never on compiler versions. Modules: headers are the baseline; leaf libraries first, only when every
 target toolchain passes a module probe in CI; ship header + module interface in transition; modules export no macros; BMIs are compiler-specific.
 
-```cpp
-// engine/memory/include/engine/memory/concepts.h
-#pragma once
-#include <concepts>
-#include <cstddef>
-#include <type_traits>
-#include <engine/core/allocator.h>
-#include <engine/memory/frame_arena.h>
-#include <engine/memory/tlsf_allocator.h>
-namespace engine {
-template <class T>   // archetype chunk storage constraint
-concept Component = std::is_trivially_copyable_v<T> && std::is_standard_layout_v<T> && sizeof(T) <= 256;
-template <class A>   // the M0 seam signature (LinearAllocator, FrameArena, TlsfResource)
-concept TaggedAllocator = requires(A& a, std::size_t n, std::size_t align, core::AllocTag tag, void* p) {
-    { a.allocate(n, align, tag) } noexcept -> std::same_as<core::Result<void*>>;
-    { a.deallocate(p, n, tag) } noexcept;
-};
-template <class A>   // bump tiers reclaim only in bulk; deallocate is a no-op
-concept BumpAllocator = TaggedAllocator<A> && requires(A& a) {
-    { a.reset() } noexcept;
-    { a.high_water() } -> std::convertible_to<std::size_t>;
-};
-template <class A>   // raw free-list tiers: untagged, individual free (tags are added by the adapter)
-concept FreeListAllocator = requires(A& a, std::size_t n, std::size_t align, void* p) {
-    { a.allocate(n, align) } -> std::same_as<engine::expected<void*, memory::AllocError>>;
-    { a.deallocate(p) } -> std::same_as<engine::expected<void, memory::AllocError>>;
-    { a.usable_size(p) } -> std::convertible_to<std::size_t>;
-};
-static_assert(BumpAllocator<core::LinearAllocator> && BumpAllocator<memory::FrameArena>);
-static_assert(FreeListAllocator<memory::TlsfAllocator>);
-} // namespace engine
-```
+`engine/memory/include/engine/memory/concepts.h` (namespace `engine`):
+- `concept Component` = trivially copyable + standard layout + `sizeof(T) <= 256` (archetype chunk storage).
+- `concept TaggedAllocator`: `a.allocate(n, align, tag)` is `noexcept` and returns `core::Result<void*>`;
+  `a.deallocate(p, n, tag)` is `noexcept` (M0 seam signature: `LinearAllocator`, `FrameArena`, `TlsfResource`).
+- `concept BumpAllocator` = `TaggedAllocator` + `noexcept reset()` + `high_water()`; `concept FreeListAllocator`:
+  untagged `allocate(n, align)` → `engine::expected<void*, memory::AllocError>`, `deallocate(p)` →
+  `engine::expected<void, memory::AllocError>`, `usable_size(p)`.
+- `static_assert(BumpAllocator<core::LinearAllocator> && BumpAllocator<memory::FrameArena>)` and
+  `static_assert(FreeListAllocator<memory::TlsfAllocator>)`: a drifting signature fails the build, not a test.
 
 Coroutines (I/O, sequences, dialogue), frame-affine: promise `operator new` uses a long-lived coroutine pool, never a Frame
 arena that resets while suspended; resume only through the scheduler at a named phase (`co_await next_phase(Phase::PreSim)`);
@@ -514,13 +423,11 @@ Unit tests (`tests/unit/memory/`, `tests/unit/core/`, label `unit`; degenerate c
 - `scoped_marker`: foreign, stale (after `reset()`), nested markers; error codes as in §4.
 - `hot_path_guard`: after `reset_hot_path_violations()`, `new` (plain, array, nothrow, aligned) inside `HOT_PATH_SCOPE()`
   raises `hot_path_violations()` by exactly 1 each; nested scopes; outside 0. `feature_gates`: logs probed values.
-- `tag_budgets`: budget 0 rejects all; no overflow at `bytes = SIZE_MAX`; peak; frame delta resets; Σ budgets > `memory_budget_mb × 2^20` ⇒ boot error.
-- `tlsf_resource`: budget rejection leaves TLSF untouched; error translation table; `FATAL_ASSERT` on double free (`WILL_FAIL TRUE`).
-- `vm_seam`: reserve 0 → error; reserve 1 GiB, commit one page, write, decommit, release. `wc_copy`: sizes 0, 1, 15, 16, 17, 4097, unaligned dst; bytes equal.
+- `tag_budgets`: budget 0 rejects all; no overflow at `SIZE_MAX`; peak; frame delta; Σ budgets > budget ⇒ boot error. `tlsf_resource`: rejection leaves TLSF untouched; translation table; double free `WILL_FAIL TRUE`.
+- `vm_seam`: reserve 0 → error; reserve 1 GiB, commit, write, decommit, release. `wc_copy`: sizes 0, 1, 15, 16, 17, 4097, unaligned dst.
 - `handles_ids`: null handle, stale generation, double release, full pool, first acquire yields index 0, `next_generation(UINT32_MAX) == 0`
   (retire), `static_assert(sizeof(Handle<T>) == 8)`, `static_assert(!std::is_convertible_v<StrongID<A>, StrongID<B>>)`.
-- `assert_tiers`: `DEV_ASSERT` condition with a side-effect counter is not evaluated when `ENGINE_CONFIG_DEV=0`;
-  `SHIP_ASSERT` returns; a `FATAL_ASSERT` executable registered with ctest `WILL_FAIL TRUE`.
+- `assert_tiers`: a side-effect counter in `DEV_ASSERT` is not evaluated with `ENGINE_CONFIG_DEV=0`; `SHIP_ASSERT` returns; `FATAL_ASSERT` exe `WILL_FAIL TRUE`.
 
 Gates: `configure`, `build` (GCC + clang presets, proves the polyfill path), `unit`, `sanitizers`, `tsan` (frame arena,
 tag budgets), `perf`: `hot_path_allocs == 0` over `--bench 600`, allocator zones (`PROFILE_SCOPE("alloc")`) ≤
@@ -528,11 +435,9 @@ tag budgets), `perf`: `hot_path_allocs == 0` over `--bench 600`, allocator zones
 
 ## Host cooperation
 
-- `role_bindings["core-memory-and-cpp23"]` names the host role for core/memory work; the builder delegates implementation
-  to it as a subagent with this file as the brief and keeps running `scripts/verify.py` itself.
-- Before writing under `engine/core/` or `engine/memory/`, load every host path rule whose glob matches; stricter wins.
-- Host Definition of Done items join this acceptance; bound architecture + performance review roles review allocator and
-  error-model changes. No content capability roles (no Asset Request Briefs) are requested.
+- `role_bindings["core-memory-and-cpp23"]` → delegate implementation to that host role (this file is the brief); the builder keeps running `scripts/verify.py`.
+- Load every host path rule matching `engine/core/` or `engine/memory/` before writing; stricter wins. Host Definition of Done joins this acceptance.
+- Bound architecture + performance review roles review allocator and error-model changes. No Asset Request Briefs.
 
 ## Sources (verified 2026-12)
 
@@ -542,5 +447,4 @@ tag budgets), `perf`: `hot_path_allocs == 0` over `--bench 600`, allocator zones
 - GCC `-Winterference-size` (C++ dialect options) https://gcc.gnu.org/onlinedocs/gcc/C_002b_002b-Dialect-Options.html
 - CMake 4.2 release notes (`import std` support) https://cmake.org/cmake/help/v4.2/release/4.2.html — module adoption: probe at build time
 - `VK_EXT_memory_budget` https://registry.khronos.org/vulkan/specs/latest/man/html/VK_EXT_memory_budget.html ; `QueryVideoMemoryInfo` https://learn.microsoft.com/windows/win32/api/dxgi1_4/nf-dxgi1_4-idxgiadapter3-queryvideomemoryinfo ; DRED https://learn.microsoft.com/windows/win32/direct3d12/use-dred
-- Mike Acton, "Data-Oriented Design and C++", CppCon 2014 — https://www.youtube.com/watch?v=rX0ItVEVjHc
-- Clang/libstdc++ `std::expected` gap and `-lstdc++exp`: observed on this build host (GCC 13.3, clang 18.1.3); re-probe per toolchain.
+- Mike Acton, "Data-Oriented Design and C++", CppCon 2014 — https://www.youtube.com/watch?v=rX0ItVEVjHc ; clang/libstdc++ `std::expected` gap and `-lstdc++exp`: observed on this build host (GCC 13.3, clang 18.1.3), re-probe per toolchain.

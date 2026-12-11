@@ -244,12 +244,13 @@ private:
 worker loop (Parallel):
   job = own_deque.pop() ?? inject.try_pop() ?? steal(random victim, up to W tries)
   if job:  job.fn(job); if job.signal: for w in signal(*job.signal): push to own deque (full ⇒ run inline)
-  else:    observed = work_epoch.load(acquire); re-check all sources; back off; work_epoch.wait(observed)
-producer: push/try_push, then work_epoch.fetch_add(1, release); if sleepers > 0: work_epoch.notify_one()
+  else:    sleepers.fetch_add(1, seq_cst); observed = work_epoch.load(seq_cst); re-check all sources;
+           if none: work_epoch.wait(observed);  always: sleepers.fetch_sub(1, seq_cst)
+producer: push/try_push, then work_epoch.fetch_add(1, seq_cst); if sleepers.load(seq_cst) > 0: work_epoch.notify_one()
 ```
 
-- The epoch is read **before** the final re-check, so a push in between changes it and `wait` returns (no lost wake-up).
-  Resumed continuations get priority over fresh work (they free resources sooner).
+- Sleeper (`sleepers++`, read epoch) and producer (`epoch++`, read `sleepers`) form a Dekker pair: all four are `seq_cst`, else
+  both may read stale values and the wake-up is lost. Resumed continuations run before fresh work (they free resources).
 - `SchedMode::SingleThread` (`--threads 1`, the single-thread deterministic debug mode): no workers; jobs run in
   registration order from a FIFO on the caller, continuations in signal order. Mandatory for physics/netcode repro:
   reproduces ⇒ logic bug; vanishes ⇒ race, diff the edges. `SchedMode::Stress`: seeded perturbation (random victims,
@@ -339,9 +340,10 @@ struct RenderHotPathScope {   // opened by the render-dispatch thread around pas
 - Per-thread allocators: each worker owns a Scratch `LinearAllocator` and a block of 256 `Job`s + 64 `Counter`s carved
   from the Frame arena at `begin_frame` (one CAS per block). Resolve "current worker" at allocation time (migration).
 - Pad per-worker mutable state (deque `top`/`bottom`, contended counters, stats) to a full line: **64 B** on x86-64 and
-  most arm64, **128 B** on Apple M-series, via `engine::pal::kCacheLineBytes` (M0 `platform.h`, per target arch). Never name `std::hardware_destructive_interference_size` in headers (GCC
-  `-Winterference-size` fires under `-Werror`; value varies with `-mtune`). One `.cpp` cross-checks it at compile time; a
-  unit test checks `pal::cpu_topology().cache_line_bytes ≤ kCacheLineBytes` (cf. `.engine/host-capabilities.json`):
+  most arm64, **128 B** on Apple M-series, via `engine::pal::kCacheLineBytes` (M0 `platform.h`, per target arch). Never name
+  `std::hardware_destructive_interference_size` in headers (GCC `-Winterference-size` under `-Werror`; GCC reports 256 on
+  AArch64). The compile-time check below is x86-64-only; elsewhere a unit test **logs** `cpu_topology().cache_line_bytes`
+  against `kCacheLineBytes` and fails only on x86-64 (arm64 values vary by core; record them in `.engine/host-capabilities.json`):
 
 ```cpp
 // engine/jobs/src/cache_line_check.cpp
@@ -352,7 +354,7 @@ struct RenderHotPathScope {   // opened by the render-dispatch thread around pas
 template <class T>
 struct alignas(engine::pal::kCacheLineBytes) Padded { T value; };
 static_assert(sizeof(Padded<std::atomic<std::uint64_t>>) == engine::pal::kCacheLineBytes);
-#if defined(__cpp_lib_hardware_interference_size)
+#if defined(__cpp_lib_hardware_interference_size) && (defined(__x86_64__) || defined(_M_X64))
 static_assert(engine::pal::kCacheLineBytes >= std::hardware_destructive_interference_size,
               "kCacheLineBytes must cover this target's destructive interference size");
 #endif

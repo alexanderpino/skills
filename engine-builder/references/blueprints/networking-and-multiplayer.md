@@ -27,8 +27,7 @@ cost 1×RTT. P2P needs NAT traversal (STUN/TURN or a platform relay) and host mi
 
 ## 1. Shared rules for every model
 
-- Fixed tick = `profile.performance.sim_tick_hz`; frame ids `uint32` (2³² / 60 Hz ≈ 2.27 years: no wrap in a session).
-  Inputs: small, trivially copyable, `==`-comparable; the sim consumes exactly one per player per tick.
+- Fixed tick = `sim_tick_hz`; frame ids `uint32` (≈ 2.27 years at 60 Hz). Inputs: small, trivially copyable, `==`-comparable, one per player per tick.
 - Rollback/lockstep require `determinism != none`; mixed OS/arch/compiler peers require `lockstep_cross_platform`.
   State hash = canonical xxhash3 (`-0.0 → +0.0`, NaN → `0x7FC00000`); mismatch = desync = bug, hunt every one.
 
@@ -38,16 +37,16 @@ Each peer simulates with predicted remote inputs (repeat last known). When a rea
 restore the snapshot of that frame and re-simulate to the present. Rule of thumb: mispredictions under 4 frames are invisible.
 
 - **History:** D frames retained. 8 frames @ 60 Hz = 8 × 16.667 ms = **133.33 ms** of history, NOT eight free steps.
-- **Worst-case frame:** `T_render + (D + 1)·(T_tick + T_save) ≤ B` where `B = frame_budget_ms`. Equivalently each
-  re-simulated tick must cost ≤ `(B − T_render − T_tick − T_save) / D` (legacy: frame budget minus render/present/current-tick
-  work, divided by rollback depth). Example: B = 16.67 ms, T_render = 10 ms, D = 8 ⇒ T_tick + T_save ≤ 0.74 ms.
+- **Worst-case frame:** `T_render + (D + 1)·(T_tick + T_save) ≤ B` (`B = frame_budget_ms`): each re-simulated tick costs ≤
+  `(B − T_render − T_tick − T_save) / D`. Example: B = 16.67 ms, T_render = 10 ms, D = 8 ⇒ T_tick + T_save ≤ 0.74 ms.
   Full-depth rollbacks must be rare; amortise recovery over frames only if delayed convergence is acceptable.
-- **Snapshots:** every frame into a ring of D + 1 (memory = (D + 1) × S_state); serialise only sim state (ECS sim
+- **Snapshots:** every frame into a ring of D + 1 (memory = (D + 1) × S_state, inline in `RollbackSession`: heap or arena, never
+  the stack); serialise only sim state (ECS sim
   components + physics `save_state`). Legacy alternative "full snapshot every N = 30 frames, resim from nearest" only
   when T_save ≫ T_tick, and then the resim bound uses the snapshot distance, not D.
 - **Time sync:** a peer ahead by > 1 frame (local − remote estimate − RTT/2) skips one tick per 60 frames; hard stop at
   `frame ≥ min_confirmed + D` (`StalledTooFarAhead`).
-- **Desync:** piggyback `(frame, hash_at(frame))` of the newest confirmed frame on every packet and compare. Recovery: log
+- **Desync:** piggyback `(f, *hash_at(f))` with `f = min(min_confirmed(), frame()) − 1` on every packet and compare. Recovery: log
   the frame, dump both states, user-facing reconnect; resync from a host snapshot only if its format is portable across peers.
 
 ```cpp
@@ -58,6 +57,7 @@ restore the snapshot of that frame and re-simulate to the present. Rule of thumb
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <type_traits>
 namespace engine::net {
@@ -82,8 +82,9 @@ class RollbackSession {
 public:
     explicit RollbackSession(Sim& sim) noexcept : sim_(sim) { for (auto& row : known_) row.fill(kNone); newest_.fill(kNone); }
     // Local input: frame() + input_delay, before advance(). Remote: any order; duplicates/ancient/far-future ignored.
+    // Far-future bound: slot frame % kRing must not alias a frame still inside the rollback window (≥ frame_ − kMaxRollback).
     void add_input(std::size_t player, std::uint32_t frame, const In& in) noexcept {
-        if (player >= kPlayers || frame + kRing <= frame_ || frame >= frame_ + kRing) return;
+        if (player >= kPlayers || frame + kRing <= frame_ || frame >= frame_ + (kRing - kMaxRollback)) return;
         const std::size_t i = frame % kRing;
         if (known_[i][player] == frame) return;
         if (frame < frame_ && !(inputs_[i][player] == in) && frame < rollback_to_) rollback_to_ = frame;  // mispredicted
@@ -106,8 +107,11 @@ public:
     }
     [[nodiscard]] std::uint32_t frame() const noexcept { return frame_; }
     [[nodiscard]] std::uint32_t min_confirmed() const noexcept { return *std::ranges::min_element(confirmed_); }
-    // Hash of the state at the START of `frame`; final once frame < min_confirmed(). Exchange for desync detection.
-    [[nodiscard]] std::uint64_t hash_at(std::uint32_t frame) const noexcept { return hashes_[frame % kRing]; }
+    // Hash of the state at the START of `frame` (written when `frame` is ticked); nullopt outside the live ring.
+    [[nodiscard]] std::optional<std::uint64_t> hash_at(std::uint32_t frame) const noexcept {
+        if (frame >= frame_ || frame + kRing <= frame_) return std::nullopt;
+        return hashes_[frame % kRing];
+    }
 private:
     bool tick(std::uint32_t f) noexcept {
         Snapshot& s = snaps_[f % kSnaps];
@@ -131,16 +135,14 @@ ECS restore), Box2D v3.2 snapshot API is experimental (pin + probe), or own fixe
 
 ## 3. Deterministic lockstep (RTS)
 
-Peers exchange commands, never state. Command for turn `t` executes at turn `t + k`, `k = ⌈(RTT/2 + jitter) / T_turn⌉ + 1`;
-a turn simulates only when every peer's commands (or an explicit empty command) for it arrived, else the sim stalls.
-Hash every turn, exchange, compare; late join / reconnect = snapshot + command log replay. Bandwidth is O(commands),
-independent of unit count: this is why 10k-unit RTS uses it. Cross-arch peers ⇒ `lockstep_cross_platform`.
+Peers exchange commands, never state. Turn `t`'s command executes at `t + k`, `k = ⌈(RTT/2 + jitter) / T_turn⌉ + 1`; a turn
+runs only when every peer's command (or explicit empty one) arrived. Hash every turn; late join = snapshot + command replay.
+Bandwidth is O(commands), independent of unit count (why 10k-unit RTS uses it). Cross-arch peers ⇒ `lockstep_cross_platform`.
 
 ## 4. Server-authoritative: prediction, reconciliation, interpolation
 
-Clients send inputs (each packet repeats the last 3–5), the server returns state tagged with the last processed input.
-Remote entities render at `server_time − interp_delay`, `interp_delay = 2 × snapshot interval (+ measured jitter)` (20 Hz ⇒
-100 ms; legacy 100–150 ms), lerping the bracketing snapshots. Never extrapolate game state (VFX/debris only).
+Clients send inputs (each packet repeats the last 3–5); the server returns state tagged with the last processed input. Remote
+entities render at `server_time − 2 × snapshot interval (+ jitter)` (20 Hz ⇒ 100 ms), lerping bracketing snapshots; never extrapolate.
 
 ```cpp
 // engine/net/include/engine/net/prediction.h
@@ -207,15 +209,14 @@ public:
     void record(std::uint32_t tick, std::span<const Hitbox> boxes) {
         frames_[tick % window_].assign(boxes.begin(), boxes.end()); ticks_[tick % window_] = tick; newest_ = tick;
     }
-    // client_tick: fractional server tick the shooter saw. Clamped into the window; NaN -> oldest tick.
-    std::optional<ShotHit> raycast(float client_tick, const float o[3], const float d[3], float max_t) const {
-        const float lo = static_cast<float>(newest_ >= window_ - 1 ? newest_ - (window_ - 1) : 0), hi = static_cast<float>(newest_);
-        const float t = client_tick >= lo ? std::min(client_tick, hi) : lo;
-        const auto a = static_cast<std::uint32_t>(t);
-        const std::uint32_t b = std::min(a + 1, newest_);
+    // The shooter saw server tick `tick` + `frac` (integer tick: float loses whole ticks past 2^24 ≈ 78 h at 60 Hz).
+    // Clamped into the window; NaN or out-of-range frac -> 0 / 1.
+    std::optional<ShotHit> raycast(std::uint32_t tick, float frac, const float o[3], const float d[3], float max_t) const {
+        const std::uint32_t lo = newest_ >= window_ - 1 ? newest_ - (window_ - 1) : 0;
+        const std::uint32_t a = tick < lo ? lo : std::min(tick, newest_), b = std::min(a + 1, newest_);
         const auto& fa = frames_[a % window_]; const auto& fb = frames_[b % window_];
         if (ticks_[a % window_] != a || ticks_[b % window_] != b || fa.size() != fb.size()) return std::nullopt;
-        const float w = t - static_cast<float>(a);
+        const float w = (tick < lo || a == b) ? 0.0f : (frac >= 0.0f ? std::min(frac, 1.0f) : 0.0f);
         std::optional<ShotHit> best;
         for (std::size_t i = 0; i < fa.size(); ++i) {                 // lerp between bracketing ticks; |d| = 1
             const float ox = o[0] - (fa[i].x + (fb[i].x - fa[i].x) * w), oy = o[1] - (fa[i].y + (fb[i].y - fa[i].y) * w),
@@ -239,13 +240,12 @@ private:
 - Replicate component deltas, never whole entities. Server keeps a per-client ring of the last 32 sent snapshots; deltas
   (changed-field bitmask + values) are against the newest snapshot the client ACKED, so loss never corrupts state ("dirty
   since last tick" is valid only on reliable channels). Receivers drop updates older than the last applied sequence.
-- **Quantization:** `bits = ⌈log2((hi − lo)/precision + 1)⌉`. Position 0.1 mm: 20 bits per axis covers 104.86 m (±52.43 m),
-  24 bits ±838.86 m (large worlds: quantise the offset inside the client's interest cell). Rotation smallest-three = 50 bits.
+- **Quantization:** `bits = ⌈log2((hi − lo)/precision + 1)⌉`. Position 0.1 mm step: 20 bits per axis covers 104.86 m (±52.43 m),
+  24 bits ±838.86 m (float32 decode adds up to 0.06 mm there) (large worlds: quantise the offset inside the client's interest cell). Rotation smallest-three = 50 bits.
   Velocity 0.01 m/s → 16 bits (±327.67 m/s). Full transform 3×20 + 50 + 3×16 = 158 bits vs 320 raw float32 (2.0×); the
   legacy-cited 4–6× needs delta + field masks on top: measure.
-- **Priority:** per client per tick `score = base_importance + visibility_bonus − distance_penalty + staleness_weight ×
-  ticks_since_sent` (legacy subtracted staleness, which starves far entities); send the top N that fit the byte budget.
-  Guarantee freshness ≤ 33 ms nearby, ≤ 500 ms distant.
+- **Priority:** `score = base_importance + visibility_bonus − distance_penalty + staleness_weight × ticks_since_sent` (legacy
+  subtracted staleness, starving far entities); send the top N that fit the byte budget; freshness ≤ 33 ms near, ≤ 500 ms far.
 
 ```cpp
 // engine/net/include/engine/net/bit_stream.h — LSB-first bit packing, bounds-checked, allocation-free.
@@ -281,21 +281,27 @@ public:
 private:
     std::span<const std::uint8_t> buf_; std::size_t pos_ = 0; bool ok_ = true;
 };
-constexpr std::uint32_t quantize(float v, float lo, float hi, unsigned bits) noexcept {   // NaN -> 0, clamps range
-    const float maxq = static_cast<float>((1ull << bits) - 1), t = (v - lo) / (hi - lo) * maxq + 0.5f;
-    return static_cast<std::uint32_t>(t >= 0.0f ? (t <= maxq ? t : maxq) : 0.0f);
+// Double arithmetic (float misses the half-step bound at 20+ bits); max_code ≤ 2^32 − 1, so the cast is never UB.
+constexpr std::uint32_t quantize_code(float v, float lo, float hi, std::uint32_t max_code) noexcept {  // NaN -> 0, clamps
+    const double m = static_cast<double>(max_code), t = (double{v} - lo) / (double{hi} - lo) * m;
+    return static_cast<std::uint32_t>((t >= 0.0 ? (t <= m ? t : m) : 0.0) + 0.5);
 }
-constexpr float dequantize(std::uint32_t q, float lo, float hi, unsigned bits) noexcept {
-    return lo + static_cast<float>(q) * (hi - lo) / static_cast<float>((1ull << bits) - 1);
+constexpr float dequantize_code(std::uint32_t q, float lo, float hi, std::uint32_t max_code) noexcept {
+    return static_cast<float>(lo + static_cast<double>(q) * (double{hi} - lo) / static_cast<double>(max_code));
 }
+constexpr std::uint32_t max_code(unsigned bits) noexcept { return static_cast<std::uint32_t>((1ull << bits) - 1); }  // 1..32
+constexpr std::uint32_t quantize(float v, float lo, float hi, unsigned bits) noexcept { return quantize_code(v, lo, hi, max_code(bits)); }
+constexpr float dequantize(std::uint32_t q, float lo, float hi, unsigned bits) noexcept { return dequantize_code(q, lo, hi, max_code(bits)); }
 // Smallest-three: 2-bit index of the largest |component| + 3 x 16 bits = 50 bits. q == -q as a rotation, so the dropped
 // component is sent positive and rebuilt as sqrt(1 - sum of squares); the other three lie within +-1/sqrt(2).
+// An odd level count (max code 65534, centre 32767) gives 0 an exact code: the identity round-trips exactly.
+constexpr std::uint32_t kQuatMaxCode = 65534;
 inline void write_quat_smallest3(BitWriter& w, const float q[4]) noexcept {
     unsigned big = 0;
     for (unsigned i = 1; i < 4; ++i) if (std::fabs(q[i]) > std::fabs(q[big])) big = i;
     const float sign = q[big] < 0.0f ? -1.0f : 1.0f;
     w.write_bits(big, 2);
-    for (unsigned i = 0; i < 4; ++i) if (i != big) w.write_bits(quantize(q[i] * sign, -0.70710678f, 0.70710678f, 16), 16);
+    for (unsigned i = 0; i < 4; ++i) if (i != big) w.write_bits(quantize_code(q[i] * sign, -0.70710678f, 0.70710678f, kQuatMaxCode), 16);
 }
 inline void read_quat_smallest3(BitReader& r, float q[4]) noexcept {
     std::uint32_t big = 0, v = 0;
@@ -304,7 +310,7 @@ inline void read_quat_smallest3(BitReader& r, float q[4]) noexcept {
     for (unsigned i = 0; i < 4; ++i) {
         if (i == big) continue;
         r.read_bits(v, 16);
-        q[i] = dequantize(v, -0.70710678f, 0.70710678f, 16);
+        q[i] = dequantize_code(v, -0.70710678f, 0.70710678f, kQuatMaxCode);
         sum += q[i] * q[i];
     }
     q[big] = std::sqrt(sum < 1.0f ? 1.0f - sum : 0.0f);
@@ -365,18 +371,16 @@ inline void update_interest(Pos2 c, float r_enter, float r_leave, std::span<cons
 - **Congestion** (policy default): fixed 30–60 Hz send rate; loss > 5% over 1 s or RTT > 2× baseline ⇒ halve snapshot rate
   and byte budget, recover after 10 s good. **Budgets:** 64 KB/s down per client (tier3), 32 KB/s mobile/handheld; at 30 Hz
   ≈ 2 133 B/tick down (64 000 ÷ 30), ~200 B/tick up; player-facing bandwidth cap.
-- **Encryption/auth:** DTLS 1.3 (RFC 9147) or QUIC (RFC 9000) + DATAGRAM frames (RFC 9221). DTLS 1.3 support is uneven:
-  wolfSSL since 5.4.0; OpenSSL only from 4.1 (Oct 2026, reported known DTLS issues, no Connection IDs): probe at build time.
+- **Encryption/auth:** DTLS 1.3 (RFC 9147) or QUIC (RFC 9000) + DATAGRAM frames (RFC 9221). DTLS 1.3 library support is uneven
+  and moving: probe the chosen TLS stack at build time (handshake + Connection ID test) before the ADR names it.
   Without a TLS stack: netcode-style connect tokens — 2 048 B token from the HTTPS backend, 1 024 B private part
   AEAD-encrypted (XChaCha20-Poly1305) with a backend/server shared key, expiry, per-connection keys; a ChaCha20-Poly1305
   challenge token defeats spoofed addresses; requests larger than responses (no amplification). Consoles: platform
   secure transport (NDA, declared only). Replay protection: sequence inside the AEAD payload + sliding window.
-- **Server validation:** never trust client position, velocity, damage, pickups, inventory. `|pos_new − pos_prev| ≤
-  max_speed·dt·1.15`, else snap back + log + flag; 3 flags in 60 s ⇒ kick; 10 in 5 min ⇒ ban review. Token bucket per
-  connection: 200 messages capacity, 60/s refill (integer milli-tokens; clock going backwards adds nothing). Statistical
-  flags (headshot ratio > 80% over 100 encounters) feed review, never auto-ban; kernel anti-cheat is a tier3 PC ADR.
-- Debug RPCs (teleport, give-all, god mode) compile out of release (`ENGINE_DEV` build option, not a platform `#if`);
-  the release check greps the shipped symbol table for them.
+- **Server validation:** never trust client position, velocity, damage, pickups, inventory. `|pos_new − pos_prev| ≤ max_speed·dt·1.15`,
+  else snap back + flag; 3 flags/60 s ⇒ kick; 10/5 min ⇒ ban review. Token bucket: 200 capacity, 60/s refill (integer milli-tokens;
+  time going backwards adds nothing). Statistical flags (headshots > 80% over 100) feed review, never auto-ban.
+- Debug RPCs (teleport, give-all, god mode) compile out of release (`ENGINE_DEV`, not a platform `#if`); the release check greps symbols.
 
 ## 9. Server meshing (tier3-only)
 
@@ -404,7 +408,7 @@ on-call); the architect's scope rule pushes back unless team ≥ 30. Everyone el
 | Rung | Peer model / server model | Trigger to step down (3 consecutive failures) | Lost |
 | --- | --- | --- | --- |
 | 0 | rollback 8 frames / prediction + lag compensation | — | — |
-| 1 | rollback 4 frames + 2 frames input delay / prediction only | `perf` p99 > `frame_budget_ms` under forced full-depth rollback, or `replay` desync traced to resim cost / rewind cost | 33.33 ms added input latency; no hit rewind (shooters lead targets by RTT) |
+| 1 | rollback 4 frames + 2 frames input delay / prediction only | `perf` p99 > `frame_budget_ms` under forced full-depth rollback or rewind (a desync is a determinism bug, never a step-down reason) | 33.33 ms added input latency; no hit rewind (shooters lead targets by RTT) |
 | 2 | delay-based lockstep / authoritative without prediction | rung 1 still fails `perf` or `replay` | input delay = RTT/2 + jitter; local actions feel RTT |
 
 ## Milestone acceptance
@@ -412,12 +416,14 @@ on-call); the architect's scope rule pushes back unless team ≥ 30. Everyone el
 Unit tests (`tests/unit/net_*`, ctest label `unit`; degenerate cases also `degenerate`):
 - `net_bitstream_roundtrip` (every width 1–32), `net_bitstream_overflow` (writing past 1 200 B ⇒ `ok() == false`, nothing
   written past the end), `net_bitstream_zero_bits` rejected, read past end ⇒ sticky failure.
-- `net_quantize_bounds`: NaN ⇒ 0, ±inf clamp, |error| ≤ (hi − lo)/(2·(2^bits − 1)); `net_smallest3_roundtrip`: 200 000 random
+- `net_quantize_bounds`: NaN ⇒ 0, ±inf clamp, bits 1…32 (no UB under UBSAN), |error| ≤ (hi − lo)/(2·(2^bits − 1)) + 1 float ulp of
+  the decoded value; `net_smallest3_roundtrip`: 200 000 random
   unit quaternions, angle error ≤ 0.1° (authoring run: 0.0685° worst, float32 limited); q and −q decode equal; identity exact.
 - `net_sequence_wrap` (0 > 65535; 32 768 boundary); `net_token_bucket` (300 at t = 0 ⇒ 200 pass; +1 000 ms ⇒ 60; time backwards ⇒ 0).
 - `net_rollback_equivalence`: 2 players, 600 frames, remote input for frame f arriving before `advance()` of f + 0…8 ⇒
-  no stall and `hash_at(600)` equals a no-network reference sim; f + 9 ⇒ `StalledTooFarAhead` yet the same final hash;
-  duplicate, out-of-order, ancient (frame + 64 ≤ current), far-future and `UINT32_MAX` frames ignored; `save` returning 0 ⇒ `SnapshotFailed`.
+  no stall and `*hash_at(599)` equals the no-network reference sim's hash at the start of frame 599 (`hash_at(600)` is nullopt); f + 9 ⇒ `StalledTooFarAhead` yet the same final hash;
+  duplicate, out-of-order, ancient (frame + 64 ≤ current), far-future (≥ current + 64 − kMaxRollback, incl. a +63 frame that
+  would alias frame − 1) and `UINT32_MAX` frames ignored; `save` returning 0 ⇒ `SnapshotFailed`.
 - `net_desync_detected`: flip one bit of one peer's state ⇒ mismatch on the first confirmed frame after the flip.
 - `net_prediction_reconcile`: misprediction at frame 10 ⇒ `sim()` equals server reference after reconcile; `acked ≥ next`
   or older than 128 ⇒ snap; 0.06 m error reconciles, 0.04 m does not.
@@ -430,21 +436,15 @@ Unit tests (`tests/unit/net_*`, ctest label `unit`; degenerate cases also `degen
 Gates (`python3 scripts/verify.py --milestone <ID>`): `configure, build, unit, sanitizers, tsan` (socket thread ↔ sim queue),
 `replay` (the smoke input script drives a loopback peer; both runs and `--threads 1` give equal hashes), `perf`: the
 `--bench 600` scenario forces a full-depth rollback (or max rewind) every 60th frame; p99 frame ≤ `frame_budget_ms`
-(= 1000 / `target_fps`); per-client bytes/s in loopback ≤ the profile bandwidth budget.
+(= 1000 / `target_fps`); per-client bytes/s in loopback ≤ the §8 budget (64 KB/s; 32 KB/s mobile/handheld) or the ADR value.
 
 ## Host cooperation
 
-- `role_bindings["networking-and-multiplayer"]` names the host role (network/online/multiplayer domain); the builder delegates
-  implementation to it as a subagent with this blueprint as the brief and keeps all gates itself.
-- Load host path rules matching `engine/net/**` (and `game/src/**` when wiring sessions) before writing; stricter wins. Review:
-  bound `security` role (validation, crypto, tokens) and `performance` role (rollback/rewind budgets). No content roles.
+- `role_bindings["networking-and-multiplayer"]` → delegate to that host role (this blueprint is the brief); the builder keeps all gates.
+- Load host path rules for `engine/net/**` (`game/src/**` for sessions); stricter wins. Review: `security` + `performance` roles.
 
 ## Sources (verified 2026-12)
 
-- GGPO (MIT): https://github.com/pond3r/ggpo ; Gaffer On Games: https://gafferongames.com/categories/game-networking/ ;
-  Valve lag compensation: https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking
-- netcode connect/challenge tokens: https://github.com/mas-bandwidth/netcode/blob/main/STANDARD.md
-- RFC 9147 (DTLS 1.3), RFC 9000 (QUIC), RFC 9221 (DATAGRAM): https://www.rfc-editor.org/rfc/rfc9147 , /rfc9000 , /rfc9221
-- OpenSSL 4.1 DTLS 1.3: https://openssl-library.org/post/2026-09-09-dtls-1.3/ ; wolfSSL: https://www.wolfssl.com/wolfssl-dtls-v1-3-support/
-- Jolt rollback: https://raw.githubusercontent.com/jrouwe/JoltPhysics/master/Docs/Architecture.md ; Box2D v3.2 snapshot: https://github.com/erincatto/box2d/blob/v3.2.0/include/box2d/box2d.h
-- Transport libraries (ADR; versions probe at build time): https://github.com/ValveSoftware/GameNetworkingSockets , https://github.com/lsalzman/enet
+- GGPO (MIT): https://github.com/pond3r/ggpo ; Gaffer On Games: https://gafferongames.com/categories/game-networking/ ; Valve lag compensation: https://developer.valvesoftware.com/wiki/Source_Multiplayer_Networking
+- netcode tokens: https://github.com/mas-bandwidth/netcode/blob/main/STANDARD.md ; RFC 9147 (DTLS 1.3), 9000 (QUIC), 9221 (DATAGRAM): https://www.rfc-editor.org/rfc/rfc9147 , /rfc9000 , /rfc9221
+- Jolt rollback: https://raw.githubusercontent.com/jrouwe/JoltPhysics/master/Docs/Architecture.md ; Box2D v3.2 snapshot: https://github.com/erincatto/box2d/blob/v3.2.0/include/box2d/box2d.h ; transport libraries (ADR; versions probe at build time): https://github.com/ValveSoftware/GameNetworkingSockets , https://github.com/lsalzman/enet

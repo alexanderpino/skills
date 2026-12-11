@@ -77,17 +77,21 @@ differ between glibc, the Windows CRT, Bionic and console SDKs: sim calls only `
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <numbers>
 namespace engine::math::det {
 struct SinCos { float s, c; };
-// Cody-Waite reduction to r in [-pi/4, pi/4] (exact for |k| < 2^20), Taylor to r^9 / r^10.
+// Cody-Waite reduction to r in [-pi/4, pi/4] (exact for |k| < 2^20, |x| < 1.6e6), Taylor to r^9 / r^10. NaN/inf → NaN;
+// larger |x| is first folded by exact IEEE fmod (deterministic, less accurate). No float→int cast of k (UB for huge k).
 [[nodiscard]] inline SinCos sincos(float xf) noexcept {
+    if (!std::isfinite(xf)) return {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN()};
     constexpr double kTwoOverPi = 0.63661977236758134308, kPio2Hi = 1.5707963267341256e+00, kPio2Lo = 6.0771005065061922e-11;
-    const double x = xf, k = std::floor(x * kTwoOverPi + 0.5), r = (x - k * kPio2Hi) - k * kPio2Lo, r2 = r * r;
+    const double x = std::fabs(double{xf}) > 1.6e6 ? std::fmod(double{xf}, 6.283185307179586) : double{xf};
+    const double k = std::floor(x * kTwoOverPi + 0.5), r = (x - k * kPio2Hi) - k * kPio2Lo, r2 = r * r;
     const double s = r * (1.0 + r2 * (-1.0 / 6 + r2 * (1.0 / 120 + r2 * (-1.0 / 5040 + r2 * (1.0 / 362880)))));
     const double c = 1.0 + r2 * (-0.5 + r2 * (1.0 / 24 + r2 * (-1.0 / 720 + r2 * (1.0 / 40320 + r2 * (-1.0 / 3628800)))));
     const auto S = static_cast<float>(s), C = static_cast<float>(c);
-    switch (static_cast<std::int64_t>(k) & 3) { case 0: return {S, C}; case 1: return {C, -S}; case 2: return {-S, -C}; default: return {-C, S}; }
+    switch (static_cast<int>(std::fmod(k, 4.0)) & 3) { case 0: return {S, C}; case 1: return {C, -S}; case 2: return {-S, -C}; default: return {-C, S}; }
 }
 // |t| <= 1: two half-angle steps atan t = 2 atan(t / (1 + sqrt(1 + t^2))) give |t| <= tan(pi/16), then Taylor to t^15.
 [[nodiscard]] inline double atan_unit(double t) noexcept {
@@ -150,7 +154,8 @@ static_assert(Fixed16_16::from_int(7).div_sat(Fixed16_16::from_int(2)).raw == 22
   leaf target 4 primitives; refit per frame for small motion (O(n)); rebuild every ~60 frames or when SAH cost degrades 1.8×.
 - **Loose octree:** node bounds 2× natural extent; depth cap 8 for a 16 km world ⇒ leaves 16 000 / 2⁸ = 62.5 m.
 - **Frustum:** Gribb-Hartmann planes from `VP` rows (depth [0,1]): `r3+r0, r3−r0, r3+r1, r3−r1, r2, r3−r2`, normalised
-  once per frame. AABB (centre c, half-extent e) is outside iff `dot(n,c)+d < −(|n.x|e.x + |n.y|e.y + |n.z|e.z)` for any
+  once per frame. Under reverse-Z `r2` is the **far** plane and `r3−r2` the near plane; with the infinite-far reverse-Z
+  projection `r2`'s normal is zero, so skip any plane with `|n| < 1e-6` (no far plane) instead of dividing by 0. AABB (centre c, half-extent e) is outside iff `dot(n,c)+d < −(|n.x|e.x + |n.y|e.y + |n.z|e.z)` for any
   plane; SIMD 4 AABBs/iteration; BVH traversal skips tests under fully-inside nodes; per-thread output in frame-scratch.
   Legacy target 2 million AABBs/ms on one Zen2 core: aspirational, measured by `perf`, never a pass threshold.
 - **Narrow phase:** sphere-X analytic (never GJK); SAT for box-box (5–10× faster than GJK/EPA on OBBs); GJK (distance) + EPA (penetration) DELEGATED to the SDK —
@@ -167,14 +172,16 @@ static_assert(Fixed16_16::from_int(7).div_sat(Fixed16_16::from_int(2)).raw == 22
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <engine/core/assert.h>
 #include <span>
 #include <vector>
 namespace engine::physics {
 struct Circle { float x, y, r; };  struct Pair { std::uint32_t a, b; };
 class UniformGrid2D {                      // cell_size >= 2 * r_max, so neighbours are the 3x3 block
 public:
-    UniformGrid2D(float min_x, float min_y, float cell_size, std::uint32_t cols, std::uint32_t rows)
-        : min_x_(min_x), min_y_(min_y), inv_cell_(1.0f / cell_size), cols_(cols), rows_(rows), start_(std::size_t{cols} * rows + 1) {}
+    UniformGrid2D(float min_x, float min_y, float cell_size, std::uint32_t cols, std::uint32_t rows)   // FATAL on 0 / bad cell
+        : min_x_(min_x), min_y_(min_y), inv_cell_(1.0f / cell_size), cols_(cols), rows_(rows), start_(std::size_t{cols} * rows + 1) {
+        FATAL_ASSERT(cols > 0 && rows > 0 && cell_size > 0.0f && std::isfinite(cell_size), "UniformGrid2D: empty grid or bad cell"); }
     void build(std::span<const Circle> items) {        // O(n); allocation-free once vectors reached capacity
         cell_of_.resize(items.size()); sorted_.resize(items.size());
         std::fill(start_.begin(), start_.end(), 0u);
@@ -270,30 +277,11 @@ public:
 
 ## 5. Fixed timestep, interpolation, late input, state hashing, PRNG
 
-```cpp
-// engine/sim/include/engine/sim/fixed_timestep.h — conform the M0 FixedTimestep to this contract (keep the name).
-#pragma once
-#include <algorithm>
-#include <cstdint>
-namespace engine::sim {
-class FixedTimestep {
-public:
-    explicit constexpr FixedTimestep(std::uint32_t tick_hz) noexcept : tick_hz_(tick_hz), dt_(1.0f / static_cast<float>(tick_hz)) {}
-    // Gaffer accumulator in ns*tick_hz units (1 tick == 1e9, exact); 250 ms cap => <= ceil(0.25*tick_hz) ticks/frame.
-    template <class StepFn> std::uint32_t advance(std::int64_t frame_ns, StepFn&& step) noexcept {
-        constexpr std::int64_t kSecond = 1'000'000'000;
-        accumulator_ += std::clamp<std::int64_t>(frame_ns, 0, kSecond / 4) * tick_hz_;
-        std::uint32_t n = 0;
-        for (; accumulator_ >= kSecond; accumulator_ -= kSecond, ++n) step(tick_++, dt_);  // same dt bits every tick
-        return n;
-    }
-    [[nodiscard]] float alpha() const noexcept { return static_cast<float>(accumulator_) * 1e-9f; } // [0,1)
-    [[nodiscard]] std::uint64_t tick() const noexcept { return tick_; }
-private:
-    std::int64_t tick_hz_; float dt_; std::int64_t accumulator_ = 0; std::uint64_t tick_ = 0;
-};
-} // namespace engine::sim
-```
+The M0 `engine::sim::FixedTimestep` is the contract; extend it, never replace it. It already has `create()`
+validation returning `Result`, an integer-nanosecond accumulator, the `max_frame_dt` clamp (0.25 s), the
+`max_steps_per_frame` cap (8) with `dropped_ns()`/`clamped_dt_count()` (no spiral of death) and a double `alpha()`.
+The sim loop runs `for (auto n = ts.advance(frame_dt); n > 0; --n) step(tick++, dt)` with `dt` a `float` computed
+once from `step_ns()` (same bits every tick); `tick` is a `uint64_t` owned by the sim, hashed with the state.
 
 - **Interpolation + late input:** `extract()` copies prev+curr tick state; render `lerp(prev, curr, alpha())` (quats: nlerp),
   never extrapolate. Build each tick's `InputSnapshot` just before the tick from timestamped events ≤ tick time; camera
@@ -374,18 +362,12 @@ namespace pal { void set_sim_fp_env() noexcept { std::fesetround(FE_TONEAREST); 
 #endif
 ```
 
-```cmake
-function(engine_deterministic_fp target)   # cmake/EngineDeterminism.cmake: sim targets when determinism != none
-  if(MSVC)
-    target_compile_options(${target} PRIVATE /fp:strict)
-  else()
-    target_compile_options(${target} PRIVATE -ffp-contract=off -fno-fast-math)
-    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|i[3-6]86")
-      target_compile_options(${target} PRIVATE -mno-fma -msse2 -mfpmath=sse)
-    endif()
-  endif()
-endfunction()
-```
+Flags: M0 `engine_set_determinism` (`cmake/EngineWarnings.cmake`) already applies `/fp:strict` or
+`-ffp-contract=off -fno-fast-math` to **every** owned target (layers, app, tests, tools). Never narrow it to sim targets:
+header-inline `det::` code compiled elsewhere with contraction would emit an FMA'd COMDAT copy and the linker may keep it.
+Extend it on x86 with `-msse2 -mfpmath=sse` (32-bit only). Third-party sim libraries: a vcpkg overlay triplet sets
+`VCPKG_C_FLAGS`/`VCPKG_CXX_FLAGS` to the same flags; Jolt gets `CROSS_PLATFORM_DETERMINISTIC` through an overlay port
+(`-DCROSS_PLATFORM_DETERMINISTIC=ON`) when `determinism = lockstep_cross_platform`; the replay gate proves it.
 
 ## Forbidden in this domain
 
@@ -413,9 +395,12 @@ endfunction()
 
 Unit tests (`tests/unit/`, ctest label `unit`; degenerate cases also `degenerate`):
 - `det_sincos_accuracy`: max |err| vs double `std::sin/cos`, x ∈ [−1000, 1000] step 5e-4, ≤ 4e-8 (authoring run: 3.15e-8);
-  `det_atan2_accuracy` ≤ 2.4e-7 (≈ 1 float ulp at π = 2⁻²²; authoring run 1.19e-7); `det_atan2_degenerate`: (0,0) → 0, (±0,−1) → π, NaN → NaN, (1,+inf) → 0.
+  `det_atan2_accuracy` ≤ 2.4e-7 (≈ 1 float ulp at π = 2⁻²²; authoring run 1.19e-7); `det_atan2_degenerate`: (0,0) → 0, (±0,−1) → π, NaN → NaN, (1,+inf) → 0; `det_sincos_degenerate`: NaN, ±inf → NaN;
+  ±1e30, ±FLT_MAX finite and in [−1, 1] under UBSAN; `grid_degenerate`: cols or rows 0 → construction rejected.
 - `fixed_mul_sat_bounds` (INT32_MAX², INT32_MIN × −1 ⇒ INT32_MAX), `fixed_div_by_zero`, `fixed_negative_shift`.
-- `fixed_timestep_exact`: 600 frames of 16 666 667 ns at 60 Hz ⇒ 600 ticks; 5e9 ns ⇒ 15 ticks; ≤ 0 ns ⇒ 0; `alpha()` ∈ [0,1).
+- `fixed_timestep_exact` (M0 API): 600 frames of 1/60 s ⇒ 600 steps; one 5 s frame ⇒ 8 steps, `clamped_dt_count() == 1`,
+  `dropped_ns() > 0`; NaN or negative dt ⇒ 0 steps, counted; `alpha()` ∈ [0,1); `create()` rejects step 0.
+- `frustum_reverse_z_infinite`: planes from the infinite reverse-Z VP are finite (no NaN); a box behind the camera is out.
 - `state_hash_canonical`: `-0.0`/`+0.0` and distinct NaN payloads hash equal; empty span hashes the seed state.
 - `pcg32_reference_vector`: seed 42, seq 54 ⇒ `0xa15c02b7 0x7b47f409 0xba1d3330 0x83d2f293 0xbfa4784b 0xcbed606e`;
   `uniform_below` with n = 0, 1, UINT32_MAX.
