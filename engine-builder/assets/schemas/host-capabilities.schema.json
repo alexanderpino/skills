@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/host-capabilities.schema.json",
+  "title": ".engine/host-capabilities.json",
+  "description": "What THIS machine can build and verify. Re-probed every session; never hand-edited.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "probed_utc",
+    "os",
+    "cpu",
+    "compilers",
+    "build_tools",
+    "shader_tools",
+    "package_managers",
+    "gpu",
+    "xr",
+    "sanitizers",
+    "tools",
+    "verification_backends"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "probed_utc": {
+      "type": "string",
+      "minLength": 1
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "arch"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "linux",
+            "windows",
+            "macos",
+            "other"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "arch": {
+          "enum": [
+            "x86_64",
+            "arm64",
+            "other"
+          ]
+        }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "logical_cores",
+        "cache_line_bytes",
+        "cache_line_source",
+        "simd"
+      ],
+      "properties": {
+        "logical_cores": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cache_line_bytes": {
+          "enum": [
+            32,
+            64,
+            128,
+            256
+          ]
+        },
+        "cache_line_source": {
+          "enum": [
+            "sysfs",
+            "sysctl",
+            "windows_api",
+            "arch_default"
+          ]
+        },
+        "simd": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0
+        }
+      }
+    },
+    "compilers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "version",
+          "cxx23",
+          "cxx23_probe"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "gcc",
+              "clang",
+              "apple_clang",
+              "msvc",
+              "clang_cl"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string"
+          },
+          "cxx23": {
+            "type": "boolean"
+          },
+          "cxx23_probe": {
+            "enum": [
+              "compiled",
+              "version_heuristic",
+              "not_checked"
+            ]
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "build_tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cmake",
+        "ninja"
+      ],
+      "properties": {
+        "cmake": {
+          "$ref": "#/$defs/tool"
+        },
+        "ninja": {
+          "$ref": "#/$defs/tool"
+        }
+      }
+    },
+    "shader_tools": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "slangc",
+              "dxc",
+              "glslangValidator",
+              "spirv-cross",
+              "spirv-val"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "package_managers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "path",
+          "version"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "vcpkg",
+              "conan"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "gpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "devices",
+        "software_rasterizers",
+        "vulkan_validation_layer",
+        "moltenvk"
+      ],
+      "properties": {
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "api",
+              "kind"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "api": {
+                "enum": [
+                  "vulkan",
+                  "d3d12",
+                  "metal"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "discrete",
+                  "integrated",
+                  "software",
+                  "unknown"
+                ]
+              }
+            }
+          },
+          "minItems": 0
+        },
+        "software_rasterizers": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "lavapipe",
+              "warp",
+              "swiftshader"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "vulkan_validation_layer": {
+          "type": "boolean"
+        },
+        "moltenvk": {
+          "type": "boolean"
+        }
+      }
+    },
+    "xr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "openxr_runtime",
+        "headless_capable"
+      ],
+      "properties": {
+        "openxr_runtime": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headless_capable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sanitizers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asan",
+        "ubsan",
+        "tsan",
+        "msan"
+      ],
+      "properties": {
+        "asan": {
+          "type": "boolean"
+        },
+        "ubsan": {
+          "type": "boolean"
+        },
+        "tsan": {
+          "type": "boolean"
+        },
+        "msan": {
+          "type": "boolean"
+        }
+      }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git",
+        "python",
+        "flip_cli"
+      ],
+      "properties": {
+        "git": {
+          "type": "boolean"
+        },
+        "python": {
+          "type": "string",
+          "minLength": 1
+        },
+        "flip_cli": {
+          "type": "boolean"
+        }
+      }
+    },
+    "verification_backends": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "null",
+          "cpu_reference",
+          "lavapipe",
+          "warp",
+          "metal",
+          "native_vulkan",
+          "native_d3d12",
+          "null_xr",
+          "monado_headless"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  },
+  "$defs": {
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "version",
+        "meets_min"
+      ],
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": "string"
+        },
+        "meets_min": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

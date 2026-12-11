@@ -1,0 +1,472 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/profile.schema.json",
+  "title": ".engine/profile.json",
+  "description": "What engine is being built, for whom, under which budgets. Written by engine-architect, read by engine-builder at every session start.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "engine_name",
+    "origin",
+    "mode",
+    "prompt",
+    "genre",
+    "scale_tier",
+    "dimensionality",
+    "world_scale",
+    "xr_mode",
+    "xr_targets",
+    "target_platforms",
+    "verification_backends",
+    "performance",
+    "determinism",
+    "subsystems",
+    "vertical_slice",
+    "scope_assessment",
+    "created_utc",
+    "updated_utc"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{1,40}$"
+    },
+    "origin": {
+      "enum": [
+        "greenfield",
+        "brownfield"
+      ]
+    },
+    "mode": {
+      "enum": [
+        "autonomous",
+        "co_architect"
+      ]
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "genre": {
+      "enum": [
+        "2d_platformer",
+        "2d_bullet_hell_roguelike",
+        "2d_rollback_fighter",
+        "2_5d_isometric_arpg",
+        "3d_rts_mass_units",
+        "3d_competitive_shooter",
+        "3d_open_world_rpg",
+        "3d_action_adventure",
+        "vr_physics_action",
+        "racing_sim",
+        "mmo_online_world",
+        "puzzle_casual"
+      ]
+    },
+    "reference_titles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0
+    },
+    "scale_tier": {
+      "enum": [
+        "tier1_indie",
+        "tier2_aa",
+        "tier3_aaa"
+      ]
+    },
+    "dimensionality": {
+      "enum": [
+        "2d",
+        "2_5d",
+        "3d"
+      ]
+    },
+    "world_scale": {
+      "enum": [
+        "bounded_fp32",
+        "large_world_64bit"
+      ]
+    },
+    "xr_mode": {
+      "enum": [
+        "none",
+        "pcvr_openxr",
+        "standalone_mobile_openxr",
+        "hybrid_flat_and_vr"
+      ]
+    },
+    "xr_targets": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "pcvr_openxr",
+          "standalone_mobile_openxr",
+          "hybrid_flat_and_vr"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "target_platforms": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "windows_x64",
+          "linux_x64",
+          "linux_arm64",
+          "macos_arm64",
+          "ios_arm64",
+          "android_arm64",
+          "standalone_xr_android",
+          "ps5",
+          "xbox_series",
+          "switch2",
+          "web_wasm"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "verification_backends": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "null",
+          "cpu_reference",
+          "lavapipe",
+          "warp",
+          "metal",
+          "native_vulkan",
+          "native_d3d12",
+          "null_xr",
+          "monado_headless"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "performance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_fps",
+        "frame_budget_ms",
+        "sim_tick_hz",
+        "max_input_latency_ms",
+        "memory_budget_mb"
+      ],
+      "properties": {
+        "target_fps": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 240
+        },
+        "frame_budget_ms": {
+          "type": "number",
+          "minimum": 4,
+          "maximum": 34
+        },
+        "sim_tick_hz": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 240
+        },
+        "max_input_latency_ms": {
+          "type": "number",
+          "minimum": 5,
+          "maximum": 200
+        },
+        "memory_budget_mb": {
+          "type": "integer",
+          "minimum": 64
+        }
+      }
+    },
+    "determinism": {
+      "enum": [
+        "none",
+        "replay_same_binary",
+        "lockstep_cross_platform"
+      ]
+    },
+    "subsystems": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform_layer",
+        "gpu_api",
+        "shader_pipeline",
+        "ecs",
+        "physics",
+        "navigation",
+        "animation",
+        "audio",
+        "ui",
+        "networking",
+        "scripting",
+        "asset_pipeline",
+        "package_manager",
+        "test_framework"
+      ],
+      "properties": {
+        "platform_layer": {
+          "$ref": "#/$defs/choice"
+        },
+        "gpu_api": {
+          "$ref": "#/$defs/choice"
+        },
+        "shader_pipeline": {
+          "$ref": "#/$defs/choice"
+        },
+        "ecs": {
+          "$ref": "#/$defs/choice"
+        },
+        "physics": {
+          "$ref": "#/$defs/choice"
+        },
+        "navigation": {
+          "$ref": "#/$defs/choice"
+        },
+        "animation": {
+          "$ref": "#/$defs/choice"
+        },
+        "audio": {
+          "$ref": "#/$defs/choice"
+        },
+        "ui": {
+          "$ref": "#/$defs/choice"
+        },
+        "networking": {
+          "$ref": "#/$defs/choice"
+        },
+        "scripting": {
+          "$ref": "#/$defs/choice"
+        },
+        "asset_pipeline": {
+          "$ref": "#/$defs/choice"
+        },
+        "package_manager": {
+          "$ref": "#/$defs/choice"
+        },
+        "test_framework": {
+          "$ref": "#/$defs/choice"
+        }
+      }
+    },
+    "vertical_slice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "description",
+        "scenario_steps",
+        "acceptance",
+        "assets_required"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenario_steps": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "acceptance": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/criterion"
+          },
+          "minItems": 1
+        },
+        "assets_required": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mesh_3d",
+              "skeletal_anim_3d",
+              "texture_paint_3d",
+              "material_pbr",
+              "sprite_2d",
+              "audio_sfx",
+              "terrain_world",
+              "pbr_math"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "scope_assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "rationale"
+      ],
+      "properties": {
+        "verdict": {
+          "enum": [
+            "proceed",
+            "reduce_scope",
+            "use_existing_engine"
+          ]
+        },
+        "team_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeline_months": {
+          "type": "number",
+          "minimum": 0
+        },
+        "rationale": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "brownfield": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scan_file",
+        "baseline",
+        "ratchet",
+        "protected_paths"
+      ],
+      "properties": {
+        "scan_file": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "warnings",
+            "platform_ifdef_leaks",
+            "layering_violations",
+            "failing_tests",
+            "sanitizer_suppressions"
+          ],
+          "properties": {
+            "warnings": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "platform_ifdef_leaks": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "layering_violations": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failing_tests": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sanitizer_suppressions": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "ratchet": {
+          "type": "boolean"
+        },
+        "protected_paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0
+        }
+      }
+    },
+    "created_utc": {
+      "type": "string",
+      "minLength": 1
+    },
+    "updated_utc": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "$defs": {
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "choice",
+        "adr",
+        "fallback"
+      ],
+      "properties": {
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adr": {
+          "type": "string",
+          "pattern": "^ADR-[0-9]{4}$"
+        },
+        "fallback": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "metric",
+        "comparator",
+        "value",
+        "unit"
+      ],
+      "properties": {
+        "metric": {
+          "type": "string",
+          "minLength": 1
+        },
+        "comparator": {
+          "enum": [
+            "<=",
+            ">=",
+            "=="
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

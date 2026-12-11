@@ -1,0 +1,496 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/host-conventions.schema.json",
+  "title": ".engine/host-conventions.json",
+  "description": "What the HOST repository's own agent framework (roles, path rules, config, process, definition of done) requires. Discovered, never hardcoded; host rules win over skill defaults on process, stricter-wins on engineering.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "discovered_utc",
+    "framework_detected",
+    "instruction_files",
+    "config",
+    "policies",
+    "roles",
+    "role_bindings",
+    "review_roles",
+    "rules",
+    "process_skills",
+    "definition_of_done"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "discovered_utc": {
+      "type": "string",
+      "minLength": 1
+    },
+    "framework_detected": {
+      "type": "boolean"
+    },
+    "instruction_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 0
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "engine_name",
+        "code_root",
+        "test_root",
+        "build_cmd",
+        "test_cmd",
+        "adr_dir",
+        "adr_glob",
+        "automation_mode",
+        "performance",
+        "platforms"
+      ],
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "code_root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "test_root": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "build_cmd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "test_cmd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "adr_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "adr_glob": {
+          "type": "string",
+          "minLength": 1
+        },
+        "automation_mode": {
+          "enum": [
+            "collaborative",
+            "guided",
+            "autonomous",
+            "unknown"
+          ]
+        },
+        "performance": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "number",
+              "string"
+            ]
+          }
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0
+        }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "write_policy",
+        "commit_policy",
+        "rollback_strategy",
+        "change_process",
+        "session_checkpoint",
+        "never_bypass_hooks"
+      ],
+      "properties": {
+        "write_policy": {
+          "enum": [
+            "auto",
+            "ask_major",
+            "ask_all"
+          ]
+        },
+        "commit_policy": {
+          "enum": [
+            "auto",
+            "ask"
+          ]
+        },
+        "rollback_strategy": {
+          "enum": [
+            "stash_then_reset",
+            "reset_hard"
+          ]
+        },
+        "change_process": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "none",
+                "proposal_dir"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "session_checkpoint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "never_bypass_hooks": {
+          "const": true
+        }
+      }
+    },
+    "roles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "file",
+          "description",
+          "domains"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,80}$"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string"
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          },
+          "model": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "core-memory-and-cpp23",
+                "jobs-and-threading",
+                "world-ecs-and-lwc",
+                "hal-rhi-and-shaders",
+                "frame-graph-and-gpu-driven",
+                "rendering-2d-and-3d",
+                "math-physics-and-determinism",
+                "input-haptics-and-xr",
+                "networking-and-multiplayer",
+                "navigation-ai-and-crowds",
+                "animation-2d-and-3d",
+                "audio-and-spatial-dsp",
+                "ui-text-and-hud",
+                "assets-providers-and-cooker",
+                "gameplay-scripting-and-editor",
+                "verification-profiling-and-ci",
+                "architecture",
+                "qa",
+                "security",
+                "performance",
+                "content"
+              ]
+            },
+            "uniqueItems": true
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "role_bindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "core-memory-and-cpp23",
+        "jobs-and-threading",
+        "world-ecs-and-lwc",
+        "hal-rhi-and-shaders",
+        "frame-graph-and-gpu-driven",
+        "rendering-2d-and-3d",
+        "math-physics-and-determinism",
+        "input-haptics-and-xr",
+        "networking-and-multiplayer",
+        "navigation-ai-and-crowds",
+        "animation-2d-and-3d",
+        "audio-and-spatial-dsp",
+        "ui-text-and-hud",
+        "assets-providers-and-cooker",
+        "gameplay-scripting-and-editor",
+        "verification-profiling-and-ci"
+      ],
+      "properties": {
+        "core-memory-and-cpp23": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jobs-and-threading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "world-ecs-and-lwc": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hal-rhi-and-shaders": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frame-graph-and-gpu-driven": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rendering-2d-and-3d": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "math-physics-and-determinism": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "input-haptics-and-xr": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "networking-and-multiplayer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "navigation-ai-and-crowds": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "animation-2d-and-3d": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "audio-and-spatial-dsp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ui-text-and-hud": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "assets-providers-and-cooker": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gameplay-scripting-and-editor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verification-profiling-and-ci": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "review_roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "architecture",
+        "qa",
+        "security",
+        "performance"
+      ],
+      "properties": {
+        "architecture": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qa": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "security": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "performance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "file",
+          "paths"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "minLength": 1
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 0
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "process_skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "dir",
+          "purpose"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dir": {
+            "type": "string",
+            "minLength": 1
+          },
+          "purpose": {
+            "enum": [
+              "adr",
+              "code_review",
+              "gate_check",
+              "story",
+              "test_setup",
+              "release",
+              "change_proposal",
+              "other"
+            ]
+          }
+        }
+      },
+      "minItems": 0
+    },
+    "definition_of_done": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "file",
+        "heading"
+      ],
+      "properties": {
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "heading": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

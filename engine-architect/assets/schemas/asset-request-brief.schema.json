@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/asset-request-brief.schema.json",
+  "title": "Asset Request Brief",
+  "description": "Tool-agnostic content request handed to whichever provider is bound to the role. The provider must write target_path and nothing else under assets/raw/.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "brief_id",
+    "milestone",
+    "role",
+    "provider_id",
+    "target_path",
+    "format",
+    "conventions",
+    "color_spaces",
+    "budgets",
+    "acceptance",
+    "lint_cmd"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "brief_id": {
+      "type": "string",
+      "pattern": "^AB-[0-9]{4}$"
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M([0-9]+|_FINAL)$"
+    },
+    "role": {
+      "enum": [
+        "mesh_3d",
+        "skeletal_anim_3d",
+        "texture_paint_3d",
+        "material_pbr",
+        "sprite_2d",
+        "audio_sfx",
+        "terrain_world",
+        "pbr_math"
+      ]
+    },
+    "provider_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_path": {
+      "type": "string",
+      "pattern": "^assets/raw/[A-Za-z0-9_./-]+$"
+    },
+    "format": {
+      "enum": [
+        "glb",
+        "gltf",
+        "mtlx",
+        "openpbr_json",
+        "png",
+        "exr",
+        "wav",
+        "ttf",
+        "otf",
+        "atlas_json",
+        "heightfield_exr",
+        "reference_formula"
+      ]
+    },
+    "source_project_dir": {
+      "type": "string",
+      "pattern": "^art_source/"
+    },
+    "conventions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "up_axis",
+        "forward_axis",
+        "handedness",
+        "unit_meters",
+        "normal_map_y",
+        "tangent_space"
+      ],
+      "properties": {
+        "up_axis": {
+          "const": "+Y"
+        },
+        "forward_axis": {
+          "enum": [
+            "-Z",
+            "+Z"
+          ]
+        },
+        "handedness": {
+          "const": "right"
+        },
+        "unit_meters": {
+          "const": 1.0
+        },
+        "normal_map_y": {
+          "enum": [
+            "+Y_opengl",
+            "-Y_directx"
+          ]
+        },
+        "tangent_space": {
+          "const": "mikktspace"
+        }
+      }
+    },
+    "color_spaces": {
+      "type": "object",
+      "additionalProperties": {
+        "enum": [
+          "srgb",
+          "linear"
+        ]
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_triangles": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_bones": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "max_influences": {
+          "enum": [
+            4,
+            8
+          ]
+        },
+        "texel_density_px_per_m": {
+          "type": "number",
+          "minimum": 1
+        },
+        "resolution": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "sample_rate_hz": {
+          "enum": [
+            44100,
+            48000
+          ]
+        },
+        "channels": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "duration_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "acceptance": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "lint_cmd": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

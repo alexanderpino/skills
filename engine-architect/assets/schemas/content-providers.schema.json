@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/content-providers.schema.json",
+  "title": ".engine/content-providers.json",
+  "description": "Capability-role -> provider bindings. Providers are discovered, never hardcoded. Every role ends in procedural_fallback.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "discovered_utc",
+    "sources_scanned",
+    "roles"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "discovered_utc": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sources_scanned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "skills_dirs",
+        "mcp_manifest",
+        "cli_candidates"
+      ],
+      "properties": {
+        "skills_dirs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 0
+        },
+        "mcp_manifest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cli_candidates": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mesh_3d",
+        "skeletal_anim_3d",
+        "texture_paint_3d",
+        "material_pbr",
+        "sprite_2d",
+        "audio_sfx",
+        "terrain_world",
+        "pbr_math"
+      ],
+      "properties": {
+        "mesh_3d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "skeletal_anim_3d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "texture_paint_3d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "material_pbr": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "sprite_2d": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "audio_sfx": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "terrain_world": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        "pbr_math": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bindings"
+          ],
+          "properties": {
+            "bindings": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/binding"
+              },
+              "minItems": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider_id",
+        "kind",
+        "locator",
+        "priority",
+        "formats_out",
+        "verified",
+        "evidence"
+      ],
+      "properties": {
+        "provider_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_.:-]{0,80}$"
+        },
+        "kind": {
+          "enum": [
+            "sibling_skill",
+            "mcp_tool",
+            "cli",
+            "agent_role",
+            "procedural_fallback"
+          ]
+        },
+        "locator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "formats_out": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "glb",
+              "gltf",
+              "mtlx",
+              "openpbr_json",
+              "png",
+              "exr",
+              "wav",
+              "ttf",
+              "otf",
+              "atlas_json",
+              "heightfield_exr",
+              "reference_formula"
+            ]
+          },
+          "minItems": 1
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-contract/milestones.schema.json",
+  "title": ".engine/milestones.json",
+  "description": "Ordered milestone DAG M0..M_FINAL. engine-builder may only change status, attempts, base_commit, evidence, fallback_history via builder_ctl.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "engine_name",
+    "milestones"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "engine_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_]{1,40}$"
+    },
+    "milestones": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/milestone"
+      },
+      "minItems": 2
+    }
+  },
+  "$defs": {
+    "milestone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "goal",
+        "status",
+        "depends_on",
+        "required_blueprints",
+        "required_capabilities",
+        "deliverables",
+        "gates",
+        "headless_check_cmd",
+        "attempts",
+        "max_attempts",
+        "base_commit",
+        "fallback_option",
+        "fallback_history",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^M([0-9]+|_FINAL)$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "done",
+            "failed",
+            "escalated",
+            "blocked",
+            "superseded"
+          ]
+        },
+        "owner_skill": {
+          "enum": [
+            "engine-architect",
+            "engine-builder"
+          ]
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^M([0-9]+|_FINAL)$"
+          },
+          "uniqueItems": true
+        },
+        "required_blueprints": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "core-memory-and-cpp23",
+              "jobs-and-threading",
+              "world-ecs-and-lwc",
+              "hal-rhi-and-shaders",
+              "frame-graph-and-gpu-driven",
+              "rendering-2d-and-3d",
+              "math-physics-and-determinism",
+              "input-haptics-and-xr",
+              "networking-and-multiplayer",
+              "navigation-ai-and-crowds",
+              "animation-2d-and-3d",
+              "audio-and-spatial-dsp",
+              "ui-text-and-hud",
+              "assets-providers-and-cooker",
+              "gameplay-scripting-and-editor",
+              "verification-profiling-and-ci"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "required_capabilities": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "mesh_3d",
+              "skeletal_anim_3d",
+              "texture_paint_3d",
+              "material_pbr",
+              "sprite_2d",
+              "audio_sfx",
+              "terrain_world",
+              "pbr_math"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "deliverables": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1
+        },
+        "gates": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "configure",
+              "build",
+              "unit",
+              "sanitizers",
+              "tsan",
+              "replay",
+              "asset_lint",
+              "visual",
+              "gpu_validation",
+              "xr_stereo",
+              "perf",
+              "ratchet"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "headless_check_cmd": {
+          "type": "string",
+          "minLength": 1
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "max_attempts": {
+          "const": 3
+        },
+        "base_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fallback_option": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fallback_history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "adr",
+              "from",
+              "to",
+              "utc"
+            ],
+            "properties": {
+              "adr": {
+                "type": "string",
+                "pattern": "^ADR-[0-9]{4}$"
+              },
+              "from": {
+                "type": "string",
+                "minLength": 1
+              },
+              "to": {
+                "type": "string",
+                "minLength": 1
+              },
+              "utc": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "minItems": 0
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "evidence": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "utc",
+        "tests_passed",
+        "tests_failed",
+        "gpu_validation_errors",
+        "sanitizer_errors",
+        "gates_passed"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "utc": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tests_passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tests_failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gpu_validation_errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sanitizer_errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "gates_passed": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "configure",
+              "build",
+              "unit",
+              "sanitizers",
+              "tsan",
+              "replay",
+              "asset_lint",
+              "visual",
+              "gpu_validation",
+              "xr_stereo",
+              "perf",
+              "ratchet"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "replay_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ssim_min": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "flip_mean": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "timings_ms": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          }
+        },
+        "notes": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
