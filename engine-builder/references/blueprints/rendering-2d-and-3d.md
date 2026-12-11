@@ -139,7 +139,8 @@ inline bool build_shadow1d(float lx, float ly, float radius, std::span<const Seg
 
 [[nodiscard]] inline bool in_shadow1d(float lx, float ly, float px, float py, std::span<const float> bins, float bias) noexcept {
   const float dx = px - lx, dy = py - ly;
-  const float a = std::atan2(dy, dx);                         // [-pi, pi]
+  if (bins.empty() || !std::isfinite(dx) || !std::isfinite(dy)) return false;  // degenerate: lit, never UB
+  const float a = std::atan2(dy, dx);                         // [-pi, pi]; atan2(0, 0) = 0 at the light itself
   const float f = (a + std::numbers::pi_v<float>) / (2.0f * std::numbers::pi_v<float>) * static_cast<float>(bins.size());
   const auto idx = std::min(static_cast<std::size_t>(std::max(f, 0.0f)), bins.size() - 1);
   return std::hypot(dx, dy) > bins[idx] + bias;
@@ -318,11 +319,12 @@ template <std::size_t N> requires(N > 0)
 
 ## 10. Post chain, tone mapping, HDR output
 
-Order (render resolution until the upscaler, display resolution after): 1 motion vectors/reactive mask → 2 TAA
-(YCoCg neighbourhood **clip**, variance bounds; blend 0.05–0.1 static, ≥ 0.2 on disocclusion) → 3 GTAO (half res,
-bilateral upsample) → 4 SSR (HiZ march ≤ 32 steps, fallback probe) → 5 upscaler at the vendor-required point → 6 DoF →
-7 motion blur (16×16 tile max) → 8 bloom (6–8 mips, tent upsample) → 9 exposure + grade LUT (33³ RGBA16F = 287,496 B)
-in log space + tone map → 10 grain/CA/vignette (user-toggleable) → UI (`ui-text-and-hud`) → encode.
+Order (render resolution until the temporal resolve, display resolution after): 1 motion vectors/reactive mask →
+2 GTAO (half res, bilateral upsample) and SSR (HiZ march ≤ 32 steps, fallback probe), both feeding the lighting composite →
+3 **one** temporal resolve: TAA (YCoCg neighbourhood **clip**, variance bounds; blend 0.05–0.1 static, ≥ 0.2 on
+disocclusion) **or** a temporal upscaler at its vendor-required point, which replaces TAA, never follows it → 4 DoF →
+5 motion blur (16×16 tile max) → 6 bloom (6–8 mips, tent upsample) → 7 exposure + grade LUT (33³ RGBA16F = 287,496 B)
+in log space + tone map → 8 grain/CA/vignette (user-toggleable) → UI (`ui-text-and-hud`) → encode.
 Upscalers (DLSS / FSR / XeSS / MetalFX) sit behind one `IUpscaler` contract (colour, depth, motion, exposure in)
 with TAA/TSR as the mandatory vendor-neutral path; vendor versions and features: probe at build time. tier1: TAA or none.
 Neural denoise/upscale **[tier3]**: vendor paths behind capability bits with classical denoisers (SVGF/ReLAX) kept as
@@ -412,7 +414,7 @@ Unit (`ctest -L unit`): `sprite_key_layer_dominates`, `sprite_key_nan_and_negati
 `sprite_key_one_maps_to_2pow24_minus_1`, `sprite_sort_stable_equal_keys`, `sprite_pool_grows_at_frame_boundary_only`,
 `sprite_zero_sprites_issues_no_draw`, `tilemap_empty_map_no_instances`, `tilemap_chunk_choice_threshold_64`,
 `tilemap_view_larger_than_map_clamps`, `shadow1d_zero_bins_rejected`, `shadow1d_no_casters_equals_radius`,
-`shadow1d_parallel_segment_ignored`, `shadow1d_occluded_point_in_shadow`, `pixel_perfect_window_smaller_than_virtual_scale_1`,
+`shadow1d_parallel_segment_ignored`, `shadow1d_occluded_point_in_shadow`, `in_shadow1d_empty_nan_inf_and_light_pos_lit`, `pixel_perfect_window_smaller_than_virtual_scale_1`,
 `pixel_perfect_zero_virtual_size_rejected`, `reverse_z_near_maps_1_far_maps_0`, `reverse_z_infinite_far_maps_0`,
 `reverse_z_invalid_near_zero_negative_nan_rejected`, `reverse_z_linearize_roundtrip`, `froxel_dims_1080p_120x68x32`,
 `froxel_slice_below_near_and_nan_is_0`, `froxel_slice_beyond_far_clamped`, `froxel_sphere_aabb_touching_counts`,

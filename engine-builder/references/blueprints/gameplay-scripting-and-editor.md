@@ -24,7 +24,7 @@ Thresholds are ADR policy defaults; tiers enter the one ladder at the rung shown
 | Option | Strengths | Costs / hard limits | Boundary |
 | --- | --- | --- | --- |
 | C++ gameplay module | One toolchain, full ECS access, same FP model as sim | Rebuild latency; reload discipline (§2) | `GameplayModuleApi` C ABI |
-| Lua (PUC 5.5.0, 2025-12-22; 5.4.x still supported) | Tiny, embeddable, interpreter runs on every platform | GC pauses, double-only numbers, longjmp errors, randomized string-hash seed | Handle-based bindings, commands applied at barriers |
+| Lua (PUC 5.4/5.5; current release: probe at build time) | Tiny, embeddable, interpreter runs on every platform | GC pauses, integer/float subtypes (integer overflow wraps, `//` vs `/`: pin both in lockstep), longjmp errors, randomized string-hash seed | Handle-based bindings, commands applied at barriers |
 | C# hosted (CoreCLR via `hostfxr`) | Rich tooling; editor + gameplay one language | JIT forbidden on iOS/consoles → NativeAOT there; GC | Same `GameplayModuleApi`, exported via `[UnmanagedCallersOnly]` |
 
 - Scripts hold `Entity` handles (validated every call) and `StrongID<Tag>` ids, never raw pointers; structural mutations enqueue ECB commands. Lua
@@ -82,6 +82,7 @@ ENGINE_API EngineStatus ENGINE_CALL engine_destroy(EngineHandle* engine) ENGINE_
 /* name: UTF-8 bytes; name_length excludes any trailing NUL. */
 ENGINE_API EngineStatus ENGINE_CALL engine_world_create(EngineHandle* engine, const char* name, size_t name_length, WorldHandle** out_world) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_world_destroy(WorldHandle* world) ENGINE_NOEXCEPT;        /* NULL accepted */
+/* dt_seconds ≥ 0 (0 = paused step), > 0.25 clamped like FixedTimestep; NaN, ±inf or negative ⇒ InvalidArgument, world untouched. */
 ENGINE_API EngineStatus ENGINE_CALL engine_world_tick(WorldHandle* world, double dt_seconds) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_entity_spawn(WorldHandle* world, EngineEntityId* out_entity) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_component_get_abi(uint32_t type_id, EngineComponentAbi* out_abi) ENGINE_NOEXCEPT;
@@ -163,6 +164,7 @@ template<class M> inline constexpr FieldKind kind_of =
 template<class Owner, class M> struct Field {
     std::string_view name;  M Owner::*member;
     std::uint32_t stable_id;          // never reused; prefab overrides and saves key on it, never on name
+    std::size_t offset;               // generator emits offsetof(Owner, member): a member reorder changes the hash
     Range range{};
     std::string_view tooltip{}, category{}, edit_condition{};
     bool hide_in_inspector = false;
@@ -178,11 +180,11 @@ constexpr std::uint64_t fnv1a(std::uint64_t h, std::uint64_t v) {   // FNV-1a 64
     for (int i = 0; i < 8; ++i) { h ^= (v >> (8 * i)) & 0xFFu; h *= 1099511628211ull; }
     return h;
 }
-// Hash of sizeof/alignof(T) and per field (stable_id, kind, size, name): changes on any layout edit.
+// Hash of sizeof/alignof(T) and per field (stable_id, offset, kind, size, name): changes on any layout edit, reorders included.
 template<class T> constexpr std::uint64_t layout_hash() {
     std::uint64_t h = fnv1a(fnv1a(14695981039346656037ull, sizeof(T)), alignof(T));
     for_each_field(ComponentTraits<T>::fields, [&h](const auto& f) {
-        h = fnv1a(fnv1a(fnv1a(h, f.stable_id), static_cast<std::uint64_t>(f.kind)), f.size);
+        h = fnv1a(fnv1a(fnv1a(fnv1a(h, f.stable_id), f.offset), static_cast<std::uint64_t>(f.kind)), f.size);
         for (char c : f.name) h = fnv1a(h, static_cast<unsigned char>(c));
     });
     return h;
@@ -193,9 +195,10 @@ template<> struct ComponentTraits<Transform> {
     static constexpr std::uint32_t type_id = 1, abi_version = 1;   // stable ids, never reused
     static constexpr auto fields = std::tuple{
         Field<Transform, Vec3>{.name = "position", .member = &Transform::position, .stable_id = 1,
-                               .range = {-10000.f, 10000.f, true}},
-        Field<Transform, Quat>{.name = "rotation", .member = &Transform::rotation, .stable_id = 2},
-        Field<Transform, Vec3>{.name = "scale", .member = &Transform::scale, .stable_id = 3,
+                               .offset = offsetof(Transform, position), .range = {-10000.f, 10000.f, true}},
+        Field<Transform, Quat>{.name = "rotation", .member = &Transform::rotation, .stable_id = 2,
+                               .offset = offsetof(Transform, rotation)},
+        Field<Transform, Vec3>{.name = "scale", .member = &Transform::scale, .stable_id = 3, .offset = offsetof(Transform, scale),
                                .range = {0.001f, 1000.f, true}, .tooltip = "Non-uniform allowed"}};
 };
 static_assert(std::is_trivially_copyable_v<Transform> && std::is_standard_layout_v<Transform> && layout_hash<Transform>() != 0);
@@ -208,8 +211,8 @@ static_assert(std::is_trivially_copyable_v<Transform> && std::is_standard_layout
   `HideInInspector`. Curves, gradients, clips register an `IPropertyDrawer`; all else uses the auto drawer. NaN/Inf input is rejected before a command
   exists; `Range` clamps.
 - C++23 today: specializations are generated (§9) into `build/generated/*.generated.h` (hand-written allowed). C++26 static reflection (P2996)
-  replaces the generator only when every toolchain in `.engine/host-capabilities.json` defines `__cpp_impl_reflection` (GCC 16: experimental behind
-  `-std=c++26 -freflection`; others: probe at build time), exposing the identical `name`/`type_id`/`fields` shape.
+  replaces the generator only when every toolchain in `.engine/host-capabilities.json` defines `__cpp_impl_reflection` (support is experimental where it
+  exists; flags and versions: probe at build time), exposing the identical `name`/`type_id`/`fields` shape.
 
 ## 5. Transactional undo/redo
 
@@ -406,7 +409,8 @@ replace. Python orchestrates; C++ does the work.
 Unit tests (`tests/unit/`, label `unit`; degenerate cases also `degenerate`):
 - C ABI: `capi_null_out_handle_invalid_argument`, `capi_out_handle_nulled_on_failure`, `capi_struct_size_zero_and_small_abi_mismatch`,
   `capi_struct_size_larger_accepted`, `capi_api_version_mismatch`, `capi_destroy_null_ok`, `capi_name_length_zero`, `capi_name_invalid_utf8_rejected`,
-  `capi_component_set_size_mismatch`, `capi_last_error_truncates_and_reports_length`, `capi_header_compiles_as_c11`.
+  `capi_component_set_size_mismatch`, `capi_last_error_truncates_and_reports_length`, `capi_header_compiles_as_c11`,
+  `capi_tick_dt_negative_nan_inf_rejected_large_clamped`, `capi_null_world_and_null_data_invalid_argument` (tick, spawn, component_set).
 - Module: `module_get_api_null_rejected`, `module_version_mismatch_keeps_old`, `module_schema_hash_change_refused`,
   `module_reload_failure_restores_old_schedule`, `module_transient_state_roundtrip` (state hash equal).
 - Reflection: `layout_hash_changes_on_reorder_rename_or_type_change`, `inspector_rejects_nan_and_inf`, `range_clamps`.
@@ -435,11 +439,11 @@ in the ADR).
 
 ## Sources (verified 2026-12)
 
-- Lua 5.5.0 (2025-12-22): https://www.lua.org/download.html ; manual: https://www.lua.org/manual/5.5/
+- Lua (release list; versions: probe at build time): https://www.lua.org/download.html ; manual: https://www.lua.org/manual/5.5/
 - .NET hosting: https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting ; NativeAOT:
   https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/
 - `LibraryImport`: https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation
 - Dear ImGui 1.92.x: https://github.com/ocornut/imgui/releases ; ImGuizmo (pin a commit): https://github.com/CedricGuillemet/ImGuizmo
-- P2996 reflection: https://open-std.org/JTC1/SC22/WG21/docs/papers/2025/p2996r11.html ; GCC 16: https://gcc.gnu.org/gcc-16/changes.html
-  (`-freflection`, experimental); other compilers: probe at build time
+- P2996 reflection: https://open-std.org/JTC1/SC22/WG21/docs/papers/2025/p2996r11.html ; compiler status (probe at build time):
+  https://gcc.gnu.org/projects/cxx-status.html
 - libclang Python bindings: https://libclang.readthedocs.io/ ; xxHash (XXH3): https://github.com/Cyan4973/xxHash

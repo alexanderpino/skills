@@ -63,13 +63,11 @@ requested `co_architect` counts as `guided`.
 - Any instruction-file phrase forbidding unrequested commits forces `commit_policy: ask`, whatever the mode.
 - Host mode `unknown` (or no framework) imposes nothing: `discover-host` writes `auto`/`auto`.
   `validate` checks the recorded policies against the host mode.
-- **The CLIs enforce only the host side.** `.engine/host-conventions.json` stores the host-derived
-  policies; the requested mode is not persisted into them, and `record-m0` / `record-pass` check only
-  `policies.commit_policy`. When requested < host (a `co_architect` session on a repo with no framework,
-  or an `autonomous` host), the recorded policy reads `auto` while the effective one is `ask`. The agent
-  enforces the requested side itself: present the changeset, wait for the human's approval, and only
-  then run `record-m0` (or let engine-builder run `record-pass`). Never commit early because the CLI
-  would let it.
+- **Where the CLIs enforce it.** `.engine/host-conventions.json` stores the host-derived policies only.
+  `record-m0` also reads `profile.mode`: a `co_architect` profile requires `--commit-approved` even when
+  the host policy reads `auto`. `record-pass` (engine-builder) checks only the host policy, so in any
+  session the human asked to approve commits, present the changeset and wait before `record-pass`.
+  Never commit early because the CLI would let it.
 - "Major" under `ask_major`: profile, milestones, ADRs, build-system files, public headers under
   `engine/*/include/`, deletions, anything outside the current milestone's module paths.
 

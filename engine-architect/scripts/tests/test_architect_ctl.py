@@ -1127,6 +1127,17 @@ class RecordM0Tests(EnvCase):
         self.assertEqual(code, 0, err)
         self.assertIn("M0: walking skeleton (engine-architect)", self.git("log", "--format=%s"))
 
+    def test_co_architect_profile_requires_approval_without_framework(self):
+        self.prepare()
+        prof = self.load("profile.json")
+        prof["mode"] = "co_architect"
+        write(self.root / ".engine" / "profile.json", json.dumps(prof))
+        code, _, err = run_cli(["record-m0", "--root", str(self.root)], linux_host())
+        self.assertEqual(code, 1)
+        self.assertIn("co_architect session", err)
+        code, _, err = run_cli(["record-m0", "--root", str(self.root), "--commit-approved"], linux_host())
+        self.assertEqual(code, 0, err)
+
     def test_hook_failure_is_not_bypassed(self):
         self.prepare()
         hook = self.root / ".git" / "hooks" / "pre-commit"

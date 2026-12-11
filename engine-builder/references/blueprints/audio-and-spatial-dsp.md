@@ -202,13 +202,13 @@ follow the same contract: state in the node, buffers from the graph, no allocati
 - Score `score = importance − attenuation_dB − age_seconds × 0.5`; importance authored per asset (dialogue 10,
   weapon fire 8, footstep 3, ambient leaf 1). **Voice stealing**: pool full ⇒ if `score(new) > score(worst)`,
   fade the worst out and reuse its slot; else drop the request. Ties → lowest slot index (deterministic).
-- **Virtualisation**: gain < −60 dB (`10^(−60/20) = 0.001`) ⇒ Virtual: decode/DSP suspended, playback position keeps
-  advancing; back above −60 dB with a free or stealable slot ⇒ Active at the advanced position (long ambient loops,
-  looping emitters).
+- **Virtualisation**: gain < −60 dB (`10^(−60/20) = 0.001`) ⇒ Virtual: decode/DSP suspended, playback position keeps advancing;
+  back above −60 dB with a free or stealable slot ⇒ Active at the advanced position (long ambient loops, looping emitters).
 - **De-click** fade on every steal and every stop: linear ramp to zero over `N = ceil(t_fade · f_s)` samples,
   `g[n] = 1 − (n + 1)/N`, n = 0..N−1. Default `t_fade` = 20 ms ⇒ N = 960 @ 48 kHz, 882 @ 44.1 kHz; configurable,
   never 0. The stolen tail plays in one of K reserved fade lanes (default K = 8) so the new voice starts in the same
-  block; all lanes busy ⇒ the steal waits one block. Non-negotiable: zero clicks, zero pops.
+  block (all lanes busy ⇒ the steal waits one block) with a fade-in `g[n] = (n + 1)/M`, M = `ceil(2 ms · f_s)`, unless its
+  clip is cooked to start at a zero crossing. Non-negotiable: zero clicks, zero pops.
 - Impacts: `{surfaceA, surfaceB} → SoundRef`, 20 surfaces ⇒ 20·21/2 = 210 entries (upper triangle + diagonal), 3–5
   variants each, pitch ±5 % and gain ±2 dB per trigger from a presentation-only `Pcg32` (never the sim stream).
 
@@ -424,8 +424,9 @@ Unit (`ctest -L unit`): `spsc_push_pop_fifo`, `spsc_full_returns_false_at_N`, `s
 `time_coeff_zero_time_instant`, `impact_pair_table_210_entries`, `stream_ring_underrun_reported`.
 
 Integration/gates (`python3 scripts/verify.py --milestone <ID>`): `unit` — offline render of
-`tests/replays/smoke.input` twice ⇒ identical output hash; 1,000 random play/stop/steal sequences (seed 1234) ⇒ max
-sample-to-sample step at any steal ≤ `peak / N_fade` (no click). `tsan` — game thread pushing 10,000 commands while
+`tests/replays/smoke.input` twice ⇒ identical output hash; 1,000 random play/stop/steal sequences (seed 1234) ⇒ the applied gain
+envelopes (not the audio) satisfy `|g[n] − g[n−1]| ≤ 1/N` on fade-outs and `≤ 1/M` on fade-ins, every fade-out ends at
+exactly 0 (no click); a DC-input variant checks the rendered output step ≤ `peak / min(N, M)`. `tsan` — game thread pushing 10,000 commands while
 the offline renderer runs: 0 reports. `replay` — sim hash identical with `NullAudio` and with the real mixer (audio
 cannot affect sim). `perf` — `--bench` offline render: `render_p99_us ≤ 0.5 × B / f_s × 10^6` at the slice's peak
 voice count; game-thread audio update ≤ `audio_share × frame_budget_ms`. `asset_lint` — raw `.wav` is PCM,
@@ -433,12 +434,11 @@ voice count; game-thread audio update ≤ `audio_share × frame_budget_ms`. `ass
 
 ## Host cooperation
 
-- `role_bindings["audio-and-spatial-dsp"]` names the host role (audio); the builder delegates the implementation to
-  it as a subagent with this blueprint as the brief and keeps every gate itself. Load host path rules matching
-  `engine/audio/**` before writing; reviews go to bound `performance` (RT rules) and `architecture` roles.
-- Content via Asset Request Briefs (`scripts/builder_ctl.py brief --root . --milestone <ID> --role audio_sfx
-  --target-path assets/raw/audio/<name>.wav --format wav`, budgets `sample_rate_hz`, `channels`, `duration_s`); the
-  `procedural_fallback` synthesises enveloped sine/noise bursts so gates never wait on content.
+- The builder delegates to `role_bindings["audio-and-spatial-dsp"]` (this blueprint as brief), keeps every gate, loads host path
+  rules matching `engine/audio/**` first; reviews go to bound `performance` (RT rules) and `architecture` roles.
+- Content via Asset Request Briefs (`scripts/builder_ctl.py brief --root . --milestone <ID> --role audio_sfx --target-path
+  assets/raw/audio/<name>.wav --format wav`, budgets `sample_rate_hz`, `channels`, `duration_s`); `procedural_fallback`
+  synthesises enveloped sine/noise bursts so gates never wait on content.
 
 ## Sources (verified 2026-12)
 

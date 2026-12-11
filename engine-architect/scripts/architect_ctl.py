@@ -3592,9 +3592,15 @@ def cmd_record_m0(args, host: HostEnv) -> int:
         raise CtlError("M0 evidence incomplete: " + "; ".join(problems), EXIT_FAIL, {"problems": problems})
     conv = load_conventions(root)
     policy = conv["policies"]["commit_policy"]
+    try:   # the requested mode is the other half of min(requested, host): co_architect always asks
+        requested = json.loads((root / ".engine" / "profile.json").read_text(encoding="utf-8")).get("mode")
+    except (OSError, ValueError):
+        requested = None
+    if requested == "co_architect":
+        policy = "ask"
     if policy != "auto" and not args.commit_approved:
-        raise CtlError("commit approval required (host commit_policy is ask); re-run with --commit-approved "
-                       "after the human approves", EXIT_FAIL)
+        raise CtlError(f"commit approval required ({'co_architect session' if requested == 'co_architect' else 'host commit_policy is ask'}); "
+                       "re-run with --commit-approved after the human approves", EXIT_FAIL)
     rc, out, err = host.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(root))
     if rc != 0 or out.strip() != "true":
         raise CtlError(f"{root} is not a git work tree")

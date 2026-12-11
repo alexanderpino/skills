@@ -207,7 +207,7 @@ class InputHistory {
         const std::uint8_t press = at(ago).pressed & c.button_mask;
         if (press == 0) continue;
         const unsigned button = static_cast<unsigned>(std::countr_zero(press));
-        if (consumed_at_[button] == now_ - ago || !motion_ok(c, ago)) continue;
+        if (now_ - ago <= consumed_at_[button] || !motion_ok(c, ago)) continue;   // watermark: older presses stay consumed
         consumed_at_[button] = now_ - ago;
         return c.id;
       }
@@ -338,9 +338,13 @@ backend `poll` + `xrSyncActions` → `FixedTimestep::advance` → per due step: 
 - Render poses: **late-latch** — `locate_views(predicted_display_time)` after command recording, written into the
   frame slot's persistently mapped view-constant block right before queue submit. Late-latched poses drive
   camera, hand visuals and UI only; they never feed back into sim state.
-- Physics hands: the hand body is driven toward the tick's tracked `Pose6DoF` by a velocity/PD drive with clamped
-  max force/torque (physics seam), so hands stop at walls; the visual hand follows the physics hand and the
-  tracked hand is ghosted when separation exceeds a threshold.
+- Physics hands (tick `dt`, mass `m`, inertia `I`, `e = p_track − p_body`): `v* = ê·min(|e|/dt, v_max, √(2·a_max·|e|))` (the
+  root term caps overshoot: simulated 1-D at 90 Hz, ≤ 6 mm overshoot, settles < 1 mm within 15 ticks for e ≤ 0.5 m);
+  `dq = q_track · conj(q_body)`, negated when `dq.w < 0` (shortest arc), `ω* = clamp_len(axis(dq)·angle(dq)/dt, ω_max)`;
+  `F = clamp_len(m·(v* − v)/dt, m·(9.81 + a_max))`, `τ = clamp_len(I·(ω* − ω)/dt, τ_max)`, applied via the physics seam,
+  so hands stop at walls. Start values (tune by ADR): `v_max` 6 m/s, `ω_max` 4π rad/s, `a_max` 50 m/s². Visual hand
+  follows the body; the tracked hand is ghosted at > 0.10 m or > 45° separation for 3 ticks; at > 0.5 m the body
+  snaps to the tracked pose when that pose is free of overlap. A NaN/invalid tracked pose holds the last valid target.
 - Two-handed weapons: primary hand fixes the grip, secondary steers. `f = normalize(p_secondary − p_primary)`;
   `up = normalize(u − f·(u·f))` (Gram-Schmidt with `u` = primary-hand up; if `|u − f·(u·f)| ≤ 1e-4` retry with world
   +Y, then +Z); `right = cross(f, up)` (right-handed, −Z forward). Release the secondary hand when
@@ -408,7 +412,9 @@ Unit (`ctest -L unit`, all on `MockClock`; M0 input/XR tests stay green): `event
 `latch_action_id_ge_kMaxActions_ignored`, `edges_pressed_released_masks`, `edges_action_15_boundary`,
 `rebind_reserved_action_rejected`, `rebind_between_ticks_only`, `history_236_within_window_fires`,
 `history_236_one_tick_outside_window_fails`, `history_mirrored_facing_left`, `history_socd_left_right_neutral_up_down_up`,
-`history_priority_236236_beats_236`, `history_press_fires_once`, `history_empty_resolves_none`,
+`history_priority_236236_beats_236`, `history_press_fires_once`, `history_two_presses_fire_twice`,
+`phys_hand_0_5m_step_settles_1mm_in_15_ticks`, `phys_hand_wall_force_clamped`, `phys_hand_double_cover_shortest_arc`,
+`phys_hand_snap_after_0_5m`, `phys_hand_nan_pose_holds_last`, `history_empty_resolves_none`,
 `history_window_255_clamped_to_ring`, `haptic_gate_zero_duration_rejected`, `haptic_gate_resim_duplicate_dropped`,
 `haptic_gate_ring_wraparound`, `two_hand_coincident_hands_release`, `two_hand_up_parallel_to_aim_uses_fallback`,
 `two_hand_nan_position_release`, `xr_begin_frame_before_wait_frame_invalid_state`,
@@ -423,14 +429,12 @@ Gates (`python3 scripts/verify.py --milestone <ID>`):
   `input_to_submit_p99_ms` ≤ `max_input_latency_ms − (1 + max_queued_frames) × 1000 / target_fps`
   (a negative bound means the profile is infeasible: escalate, do not tune); `dropped_events() == 0` and `EventQueue::dropped() == 0`; XR p99 frame
   ≤ 1000 / display_hz.
-- `sanitizers` + `tsan`: SPSC queue stress, producer thread at 8 kHz synthetic events. Hardware nightly (evidence
-  only): p99 of `predictedDisplayTime − late-latch locate time` < 20 ms.
+- `sanitizers` + `tsan`: SPSC queue stress, producer at 8 kHz synthetic events. Hardware nightly (evidence only): p99 of `predictedDisplayTime − late-latch locate time` < 20 ms.
 
 ## Host cooperation
 
-- `role_bindings["input-haptics-and-xr"]` names the host role; the builder delegates implementation to it as a
-  subagent with this blueprint as the brief and runs every gate itself.
-- Load host path rules matching `engine/input/**` and `engine/xr/**` before writing; the stricter rule wins.
+- The builder delegates to `role_bindings["input-haptics-and-xr"]` (this blueprint as brief), runs every gate itself, and
+  loads host path rules matching `engine/input/**` and `engine/xr/**` before writing; the stricter rule wins.
 - Reviews: bound `performance` (latency) and `qa` (replay, XR gates) roles. Content: controller glyphs, if
   needed, via an Asset Request Brief for `sprite_2d` (`scripts/builder_ctl.py brief`).
 

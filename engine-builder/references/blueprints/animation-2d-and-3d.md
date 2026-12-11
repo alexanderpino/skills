@@ -1,17 +1,15 @@
 # Animation (2D and 3D) — Blueprint
 
-> **Load when** a milestone lists `animation-2d-and-3d`: sprite flipbooks, 2D or 3D skeletal characters, blend
-> trees/state machines, IK, GPU skinning, clip compression, root motion, crowds, cloth/hair, faces. Gates: `unit`,
-> `visual` (skinned golden), `replay` (when root motion or anim events drive the sim), `perf`, `tsan` (parallel
-> pose jobs), `asset_lint` (skeleton/weight rules). **Module paths** `engine/animation/` · **Tiers** all (tier1
-> flipbook or clip state machine; tier2 blend trees + IK + GPU LBS; tier3 motion matching, full-body IK, DQS hero,
-> XPBD cloth, facial rigs) · **Prerequisite blueprints** `core-memory-and-cpp23`, `jobs-and-threading`,
-> `world-ecs-and-lwc`, `math-physics-and-determinism` (quaternions, dual quaternions, FP rules).
+> **Load when** a milestone lists `animation-2d-and-3d`: flipbooks, 2D/3D skeletal characters, blend trees/state machines,
+> IK, GPU skinning, clip compression, root motion, crowds, cloth/hair, faces. Gates: `unit`, `visual` (skinned golden),
+> `replay` (when root motion or anim events drive the sim), `perf`, `tsan` (pose jobs), `asset_lint` (skeleton/weights).
+> **Module paths** `engine/animation/` · **Tiers** all (tier1 flipbook or clip state machine; tier2 blend trees + IK + GPU
+> LBS; tier3 motion matching, full-body IK, DQS hero, XPBD cloth, facial rigs) · **Prerequisite blueprints**
+> `core-memory-and-cpp23`, `jobs-and-threading`, `world-ecs-and-lwc`, `math-physics-and-determinism`.
 
-Animation state is ECS data. What gameplay reads (root motion, anim events, hit volumes) is evaluated in
-`FixedTimestep` ticks on sim time and hashed into `StateHasher`; visual refinement (IK polish, cloth, face, crowd LOD)
-runs after `extract()` and never feeds back. Pose scratch: Frame tier (`LinearAllocator` + `ScopedMarker`) under
-`HOT_PATH_SCOPE()` per character — zero heap traffic.
+Animation state is ECS data. What gameplay reads (root motion, anim events, hit volumes) is evaluated in `FixedTimestep`
+ticks and hashed into `StateHasher`; visual refinement (IK polish, cloth, face, crowd LOD) runs after `extract()` and
+never feeds back. Pose scratch: Frame tier (`LinearAllocator` + `ScopedMarker`) under `HOT_PATH_SCOPE()`: zero heap.
 
 ## Decision summary
 
@@ -37,7 +35,8 @@ runs after `extract()` and never feeds back. Pose scratch: Frame tier (`LinearAl
   (`rot[]`, `pos[]`, `scale[]` separate) so IK/skinning SIMD-load 4 joints at a time.
 - Asset rules (enforced by `asset_lint`): ≤ 4 influences, weights sum to 1 within 1e-3 (cook renormalises), +Y up,
   1 unit = 1 m, glTF 2.0 skins, joint matrix = `inverse(mesh_node_global) · joint_global · inverse_bind`.
-- Budget `anim_ms = anim_share × 1000 / target_fps`; legacy tier3 targets (not measurements): 1.5 ms / 100 full-rig
+- Budget `anim_ms = anim_share × frame_budget_ms` per rendered frame (`anim_share`, default 0.10, and `mm_share` ≤ it are
+  recorded in the animation milestone ADR; the perf gate and the fallback trigger use this one formula); legacy tier3 targets (not measurements): 1.5 ms / 100 full-rig
   characters, 0.3 ms hero, L2 crowd character < 5 μs CPU and < 2 μs GPU.
 
 ```cpp
@@ -156,11 +155,11 @@ inline float inertialize(float x0, float v0, float halflife, float t) noexcept {
 
 ## 4. Motion matching (tier3 only)
 
-- Feature vector 27 floats/frame (legacy 27–32): future trajectory positions at t + 0.33 / 0.66 / 1.0 s (3 × 2),
-  facing at the same times (3 × 2), foot positions L+R in character space (2 × 3), foot velocities (2 × 3), hip
-  velocity (3); each dimension normalised by its database std-dev, then weighted (trajectory ≈ 3× foot position).
+- Feature vector 27 floats/frame (legacy 27–32): future trajectory positions at t + 0.33 / 0.66 / 1.0 s (3 × 2), facing at the same times
+  (3 × 2), foot positions L+R in character space (2 × 3), foot velocities (2 × 3), hip velocity (3); each dimension divided by its
+  database std-dev (< 1e-6 ⇒ weight 0), then weighted (trajectory ≈ 3× foot position). Empty DB/no candidate ⇒ keep the blend tree.
 - Query every 10–15 sim ticks and on large input change; weighted-L2 nearest neighbour via KD-tree or AABB-pruned
-  brute force (`frames × 27` multiply-adds per query; `queries_per_tick × cost ≤ mm_share × 1000 / sim_tick_hz`);
+  brute force (`frames × 27` multiply-adds per query; `queries_per_frame × cost ≤ mm_share × frame_budget_ms`);
   switch with inertialization (§3). Replaces locomotion blend trees only; combat stays in the state machine.
 - Database = `frames × joints × 7 floats × 4 B` (200,000 × 36 × 28 B = 201.6 MB raw); PCA on joint quaternions
   (top 32 components) or k-means (1024 centroids) + residual: 8–12× (legacy figure, re-measure).
@@ -207,8 +206,7 @@ inline TwoBoneResult solve_two_bone(Vec3 a, Vec3 b, Vec3 c, Vec3 target, Vec3 po
   return r;
 }
 // p[0] is the pinned root; len[i] = |p[i+1] − p[i]|. Returns iterations used, −1 on invalid input.
-inline int solve_fabrik(std::span<Vec3> p, std::span<const float> len, Vec3 target, int max_iter = 4,
-                        float tol = 1e-3f) noexcept {
+inline int solve_fabrik(std::span<Vec3> p, std::span<const float> len, Vec3 target, int max_iter = 4, float tol = 1e-3f) noexcept {
   if (p.size() < 2 || len.size() != p.size() - 1 || !std::isfinite(target.x + target.y + target.z)) return -1;
   float total = 0.0f;
   for (const float l : len) { if (!(l > 0.0f) || !std::isfinite(l)) return -1; total += l; }
@@ -260,6 +258,7 @@ inline Vec3 xform(const Mat34& a, Vec3 p, float w) noexcept {     // w = 1 point
 }
 // palette[j] = model_from_joint[j] · inverse_bind[j]. Out-of-range joint indices contribute nothing.
 inline void skin_lbs(std::span<const SkinVertex> in, std::span<const Mat34> palette, std::span<Vec3> pos, std::span<Vec3> nrm) noexcept {
+  if (pos.size() < in.size() || nrm.size() < in.size()) return;      // undersized output: write nothing (tested)
   for (std::size_t v = 0; v < in.size(); ++v) {
     Vec3 p{}, n{};
     for (int i = 0; i < 4; ++i) {
@@ -274,6 +273,7 @@ inline void skin_lbs(std::span<const SkinVertex> in, std::span<const Mat34> pale
 inline DualQuat make_dq(Quat r, Vec3 t) noexcept { return {r, scale(Quat{t.x, t.y, t.z, 0.0f} * r, 0.5f)}; }   // dual = ½(t,0)·real
 inline Vec3 dq_skin_point(std::span<const DualQuat> dq, const SkinVertex& v) noexcept {
   DualQuat b{{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
+  if (dq.empty()) return v.pos;                                      // empty palette: bind pose, never dq[0]
   const Quat pivot = dq[v.joint[0] < dq.size() ? v.joint[0] : 0].real;
   for (int i = 0; i < 4; ++i) {
     if (v.weight[i] == 0.0f || v.joint[i] >= dq.size()) continue;
@@ -403,7 +403,7 @@ Motion matching → blend trees → clip state machine (2D: skeletal 2D → flip
 
 | step | trigger (3 strikes) | what is lost |
 | --- | --- | --- |
-| 0 → 1 | `perf`: `anim_tick_p99_ms > anim_share × 1000 / sim_tick_hz` with motion matching, or no locomotion database passes `asset_lint` | data-driven locomotion variety; hand-authored 1D/2D blend spaces instead |
+| 0 → 1 | `perf`: `anim_p99_ms > anim_share × frame_budget_ms` with motion matching, or no locomotion database passes `asset_lint` | data-driven locomotion variety; hand-authored 1D/2D blend spaces instead |
 | 1 → 2 | blend trees over budget or `replay` mismatch traced to blend evaluation | blending smoothness: clip-to-clip crossfades only (fixed 0.2 s default, ADR) |
 | 2D 0 → 1 | 2D skeletal `visual`/`perf` failing | runtime aiming and bone blending; memory per atlas grows |
 
@@ -412,33 +412,32 @@ Motion matching → blend trees → clip state machine (2D: skeletal 2D → flip
 Unit (`ctest -L unit`, seeds from M0 `Pcg32`, seed 1234): `flipbook_count_zero_and_one`, `flipbook_tick_hz_zero`,
 `flipbook_pingpong_sequence`, `flipbook_ticks_large_no_overflow`, `find_span_empty_invalid`, `find_span_single`,
 `find_span_nan_param_clamps_low`, `find_span_duplicate_thresholds_t_zero`, `nlerp_opposite_hemisphere_short_arc`,
-`from_to_antiparallel_is_180`, `inertialize_t0_equals_x0`, `inertialize_zero_or_negative_halflife`,
-`inertialize_halflife_convention`, `two_bone_reachable_end_hits_target_1e-4`, `two_bone_unreachable_straightens`,
-`two_bone_target_on_root`, `two_bone_zero_length_bone_identity`, `two_bone_nan_target_identity`,
-`two_bone_pole_collinear_uses_cached`, `two_bone_bone_lengths_preserved`, `fabrik_single_joint_rejected`,
-`fabrik_zero_or_negative_length_rejected`, `fabrik_unreachable_straight_line`, `fabrik_converges_le_4_iterations`,
-`lbs_weights_zero_vertex_at_origin`, `lbs_joint_index_out_of_range_ignored`, `lbs_identity_palette_identity`,
-`dqs_equals_lbs_for_single_influence_1e-5`, `dqs_antipodal_influences_no_collapse`,
-`smallest_three_roundtrip_error_le_1e-4_on_10000_random`, `smallest_three_negative_largest_canonicalised`,
-`smallest_three_axis_aligned_identity`, `xpbd_coincident_points_noop`, `xpbd_both_pinned_noop`,
-`xpbd_zero_compliance_restores_rest_length`, `root_motion_loop_wrap_accumulates_cycles`,
+`from_to_antiparallel_is_180`, `inertialize_t0_equals_x0`, `inertialize_zero_or_negative_halflife`, `inertialize_halflife_convention`,
+`two_bone_reachable_end_hits_target_1e-4`, `two_bone_unreachable_straightens`, `two_bone_target_on_root`,
+`two_bone_zero_length_bone_identity`, `two_bone_nan_target_identity`, `two_bone_pole_collinear_uses_cached`,
+`two_bone_bone_lengths_preserved`, `fabrik_single_joint_rejected`, `fabrik_zero_or_negative_length_rejected`,
+`fabrik_unreachable_straight_line`, `fabrik_converges_le_4_iterations`, `lbs_weights_zero_vertex_at_origin`,
+`lbs_joint_index_out_of_range_ignored`, `lbs_identity_palette_identity`, `dqs_equals_lbs_for_single_influence_1e-5`,
+`dqs_antipodal_influences_no_collapse`, `dqs_empty_palette_bind_pose`, `skin_output_span_too_small_writes_nothing`,
+`mm_zero_stddev_dimension_weight_zero`, `mm_empty_database_keeps_stream`, `mm_bruteforce_equals_kdtree_seed1234`,
+`sync_group_phase_weights_sum_1`, `blend2d_degenerate_triangle_nearest_vertex`, `fsm_same_tick_transitions_priority_order`,
+`motion_warp_zero_duration_snaps`, `smallest_three_roundtrip_error_le_1e-4_on_10000_random`,
+`smallest_three_negative_largest_canonicalised`, `smallest_three_axis_aligned_identity`, `xpbd_coincident_points_noop`,
+`xpbd_both_pinned_noop`, `xpbd_zero_compliance_restores_rest_length`, `root_motion_loop_wrap_accumulates_cycles`,
 `crowd_lod_phase_stagger_deterministic`.
 
-Gates (`python3 scripts/verify.py --milestone <ID>`): `asset_lint` — skins ≤ 4 influences, Σw within 1e-3, `parent[i]
-< i`. `visual` — skinned character golden (CPU reference skinning) SSIM ≥ `tests/golden/thresholds.json`; GPU vs CPU
-skinned positions max error ≤ 1e-4 × model bounding radius. `replay` — when root motion/events drive the sim: 600
-ticks, seed 1234, identical hash twice and with `--threads 1`. `tsan` — parallel pose jobs clean. `perf` —
-`anim_p99_ms ≤ anim_share × frame_budget_ms` at the vertical-slice character count (crowd genres: the profile's unit
-count), Mann-Whitney U vs baseline per the gate table.
+Gates (`python3 scripts/verify.py --milestone <ID>`): `asset_lint` — skins ≤ 4 influences, Σw within 1e-3, `parent[i] < i`. `visual` —
+skinned character golden (CPU reference skinning) SSIM ≥ `tests/golden/thresholds.json`; GPU vs CPU skinned positions max error ≤ 1e-4 ×
+model bounding radius. `replay` — when root motion/events drive the sim: 600 ticks, seed 1234, identical hash twice and with `--threads
+1`. `tsan` — parallel pose jobs clean. `perf` — `anim_p99_ms ≤ anim_share × frame_budget_ms` at the vertical-slice character count (crowd
+genres: the profile's unit count), Mann-Whitney U vs baseline per the gate table.
 
 ## Host cooperation
 
-- `role_bindings["animation-2d-and-3d"]` names the host role (animation/gameplay); the builder delegates the
-  implementation to it as a subagent with this blueprint as the brief and keeps every gate itself. Load host path
-  rules matching `engine/animation/**` before writing; reviews go to bound `performance`/`architecture` roles.
-- Content via Asset Request Briefs (`scripts/builder_ctl.py brief`): `skeletal_anim_3d` (glb skins + clips, budgets
-  `max_bones`, `max_influences: 4`), `mesh_3d`, `sprite_2d` (PNG+JSON flipbook atlases / 2D rigs); every role ends
-  in `procedural_fallback` (procedural capsule rig + sine-wave clips, coloured-quad flipbook).
+- The builder delegates to `role_bindings["animation-2d-and-3d"]` (this blueprint as brief), keeps every gate, loads host
+  path rules matching `engine/animation/**` first; reviews go to bound `performance`/`architecture` roles.
+- Content via Asset Request Briefs (`scripts/builder_ctl.py brief`): `skeletal_anim_3d` (glb skins + clips, `max_bones`, `max_influences: 4`),
+  `mesh_3d`, `sprite_2d` (PNG+JSON flipbooks / 2D rigs); each ends in `procedural_fallback` (capsule rig + sine clips, coloured-quad flipbook).
 
 ## Sources (verified 2026-12)
 
@@ -446,5 +445,5 @@ count), Mann-Whitney U vs baseline per the gate table.
 - glTF 2.0 skins https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html ; FABRIK http://www.andreasaristidou.com/FABRIK.html
 - https://theorangeduck.com/page/simple-two-joint , https://theorangeduck.com/page/spring-roll-call ,
   https://theorangeduck.com/page/learned-motion-matching ; XPBD https://matthias-research.github.io/pages/publications/XPBD.pdf
-- Papers/talks (URLs: probe at build time): Kavan et al. 2008 (dual quaternion blending); Clavet, GDC 2016 (motion
-  matching); Bollo, GDC 2018 (inertialization); Edwards et al., SIGGRAPH 2016 (JALI); Ekman & Friesen (FACS).
+- Papers/talks (URLs: probe at build time): Kavan et al. 2008 (DQ blending); Clavet, GDC 2016 (motion matching); Bollo, GDC 2018
+  (inertialization); Edwards et al., SIGGRAPH 2016 (JALI); Ekman & Friesen (FACS).

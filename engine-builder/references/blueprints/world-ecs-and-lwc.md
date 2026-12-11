@@ -36,18 +36,16 @@ Thresholds are policy defaults recorded in the milestone ADR; change them only w
 If the workload is structural-change-dominated rather than iteration-dominated, sparse-set is the honest choice. Hybrid rules (tier3):
 - Register an immutable `StoragePolicy` per component type when the world schema is built: `Archetype`, `SparseSet`, or `ExternalHandle`.
   Changing the policy is an offline schema migration, never a runtime switch.
-- Archetype column: read with other hot components across many entities, stable composition, linear/SIMD. Sparse set: rare/optional, cold or
-  large, frequently added/removed, accessed by entity or tools. ExternalHandle: variable-size payloads, graphs, physics SDK bodies, audio
-  voices, GPU-owned data.
+- Archetype column: hot, read across many entities, stable composition, SIMD. Sparse set: rare/optional, cold or large, often added/removed,
+  accessed by entity or tools. ExternalHandle: variable-size payloads, graphs, physics bodies, audio voices, GPU-owned data.
 - Never move `Transform`/`Velocity` (frame-wide streams) into a sparse set for insertion convenience; never inline a 4 KB inventory blob in
   every chunk. Measure bytes scanned, join hit rate, structural moves, random lookups.
 - The entity slot table is the authority for `{index, generation, alive}`. Sparse membership validates the generation, not just
   `entity.index`. Destroying an entity removes every sparse component it owns **before** the slot generation advances (keep a per-entity
   sparse-membership mask so destruction does not scan every pool).
 - Sparse dense indices, archetype rows and chunk addresses are unstable: never serialize, replicate or expose them.
-- Hybrid query planning: drive from the smallest required sparse set when that component is rare (validate the slot, resolve columns through
-  the location table); otherwise drive from matching archetype chunks. Cache the plan and re-plan at a safe point when populations change
-  materially.
+- Hybrid query planning: drive from the smallest required sparse set when that component is rare (validate the slot, resolve columns via
+  the location table), else from matching archetype chunks. Cache the plan; re-plan at a safe point when populations change materially.
 - EnTT identifiers: declare a 64-bit entity type (`enum class entity : std::uint64_t {}`) so index and version get 32 bits each; the default
   32-bit `entt::entity` has a much shorter version field (probe masks at build time). Emulate `Changed<T>` with `on_update` signals feeding
   a dirty set.
@@ -210,7 +208,8 @@ struct ChangeFilterState { std::uint64_t last_seen = 0; };         // per (syste
     return column_version > s.last_seen;    // skip chunks whose version <= last_seen
 }
 // Writer: version[chunk][col] = world_version for every chunk a writing query touched (even if a value is unchanged).
-// Consumer: after the system finishes, last_seen = world_version at the system's start.
+// Consumer: after the system finishes, last_seen = world_version at the system's start. SparseSet-policy components keep one
+// version per page (scans) and optionally per entry; an optional sparse component is a membership probe kept out of vectorized loops.
 static_assert(chunk_changed(5, {4}) && !chunk_changed(4, {4}) && chunk_changed(1, {0}));
 }  // namespace engine::ecs
 ```
@@ -258,12 +257,16 @@ Playback rules:
   DEV log) — never UB. Sequence overflow (> 2^24 per job) is a record-time error.
 - Batch like changes (all moves into one destination archetype together). Sparse-set insert/remove uses the same ECB and barrier. Playback
   may run on any thread: exclusivity and key order are the requirements.
+- Playback is a versioned writer: it bumps the world version once and stamps every column it writes (Create/Add/Set rows, archetype-move
+  destinations, swap-remove fills), so `Changed<T>` sees spawned and moved entities. Despawns are invisible to `Changed<T>`: mirrors
+  (VisualECS, replication) also consume the per-frame `ecb.destroyed` entity list.
 
 ## 7. System access declarations and parallel scheduling
 
 Each system declares read and write component sets (derived from query types: `const T` read, `T` write) plus resource sets (singletons,
 external stores). Two systems conflict iff one writes what the other reads or writes; read-read never conflicts. Edges follow registration
-order, so the same access sets yield the same DAG.
+order, so the same access sets yield the same DAG. Systems are stateless transforms: immutable config and cached query plans are
+fine; hidden mutable state is not (it breaks replay and the single-thread/parallel equivalence).
 ```cpp
 #include <bitset>
 
@@ -306,10 +309,12 @@ float32 ulp at |x|: `ulp(x) = 2^(⌊log2|x|⌋ − 23)`; float64: `2^(⌊log2|x|
 = 2^(log2 ε + 24)`.
 ```cpp
 namespace engine::ecs {
-constexpr int floor_log2(double m) { int e = 0; while (m >= 2.0) { m *= 0.5; ++e; } while (m < 1.0) { m *= 2.0; --e; } return e; }
+constexpr int floor_log2(double m) { int e = 0; while (m >= 2.0) { m *= 0.5; ++e; } while (m < 1.0) { m *= 2.0; --e; } return e; }  // finite m > 0 only
 constexpr double pow2(int e) { double r = 1.0; for (; e > 0; --e) r *= 2.0; for (; e < 0; ++e) r *= 0.5; return r; }
-constexpr double ulp_f32(double x) { return pow2(floor_log2(x < 0 ? -x : x) - 23); }
-constexpr double ulp_f64(double x) { return pow2(floor_log2(x < 0 ? -x : x) - 52); }
+// NaN/±inf pass through (x - x != 0); zero and subnormals get the subnormal step, so the loops always terminate.
+constexpr double ulp_f32(double x) { x = x < 0 ? -x : x; return x - x != 0.0 ? x : x < 0x1p-126 ? 0x1p-149 : pow2(floor_log2(x) - 23); }
+constexpr double ulp_f64(double x) { x = x < 0 ? -x : x; return x - x != 0.0 ? x : x < 0x1p-1022 ? 0x1p-1074 : pow2(floor_log2(x) - 52); }
+static_assert(ulp_f32(0.0) == 0x1p-149 && ulp_f64(-0.0) == 0x1p-1074 && ulp_f32(1e-40) == 0x1p-149);
 
 static_assert(ulp_f32(1'000.0) == 0x1p-14 && ulp_f32(10'000.0) == 0x1p-10);   // 1 km: 61.04 um; 10 km: 0.9765625 mm
 static_assert(ulp_f32(16'383.0) == 0x1p-10 && ulp_f32(16'384.0) == 0x1p-9);   // R_max(2^-10 m) = 16384 m
@@ -397,8 +402,8 @@ Active ─(outside r_out = r_in + hysteresis ≥ 1 cell)─▶ Unloading (ECB De
 | 1 | EnTT sparse sets | `perf` p99 still over budget, or EnTT integration fails `build`/`sanitizers` | chunk-granular `Changed<T>`, SIMD-perfect joins, VisualECS bridge simplicity |
 | 2 | flat SoA arrays | — (bottom; exhausted ⇒ milestone `blocked`) | ad-hoc composition, generic queries, editor component add/remove |
 
-Each step is taken by `engine-architect escalate`, which writes the superseding ADR; the World façade keeps game code unchanged. The LWC
-choice is not on this ladder: `large_world_64bit` falls back only to float32 + origin rebasing.
+`engine-architect escalate` takes each step and writes the superseding ADR; the World façade keeps game code unchanged. LWC is off this ladder
+(`large_world_64bit` falls back only to float32 + origin rebasing).
 
 ## Milestone acceptance
 
@@ -409,10 +414,10 @@ Unit tests (`tests/unit/ecs_*.cpp`, label `unit`; degenerate cases also labelled
   `chunk_tag_component_has_no_column`, `chunk_boundary_capacity_plus_one_opens_second_chunk`.
 - `archetype_edge_cached`, `swap_remove_fixes_moved_entity_location`, `query_empty_world_visits_nothing`,
   `query_new_archetype_appended_to_cache`, `changed_skips_unwritten_chunks`, `changed_first_run_sees_all` (last_seen = 0),
-  `const_access_does_not_dirty`.
+  `const_access_does_not_dirty`, `changed_sees_ecb_create_and_move`, `ecb_destroyed_list_reports_despawn`.
 - `ecb_empty_playback_noop`, `ecb_destroy_then_add_same_entity_skipped_and_counted`, `ecb_placeholder_remap`,
   `ecb_merge_identical_for_1_and_8_threads` (same sorted key sequence and world hash), `ecb_sequence_overflow_errors`.
-- `scheduler_read_read_parallel`, `scheduler_write_read_ordered_by_registration`, `lwc_ulp_constants` (static_asserts above),
+- `scheduler_read_read_parallel`, `scheduler_write_read_ordered_by_registration`, `lwc_ulp_constants` (static_asserts above; 0, subnormal, NaN, ±inf),
   `lwc_camera_relative_error_bound_at_1e7m` (error ≤ ulp_f32(|Δ|)/2 + ulp_f64(1e7)), `lwc_nan_position_rejected`,
   `cell_normalize_negative_offset` (−0.5 → cell −1, 1023.5), `cell_normalize_offset_equal_cell_size`, `cell_overflow_near_int64_max_errors`.
 - `streaming_hysteresis_no_thrash` (oscillate on the `r_in` boundary 100 ticks ⇒ ≤ 1 load + 0 unloads),
@@ -429,10 +434,8 @@ Integration and gates (`python3 scripts/verify.py --milestone <ID>`):
 
 ## Host cooperation
 
-- `role_bindings["world-ecs-and-lwc"]` names the host role (ECS/world/gameplay-engine domain); the builder delegates implementation to that
-  role as a subagent with this blueprint as the brief and keeps all gates itself.
-- Before writing under `engine/ecs/`, `engine/sim/`, `engine/streaming/`, load every host path rule whose glob matches; stricter rule wins
-  (e.g. a host ban on templates in headers is honoured via explicit instantiation).
+- The builder delegates implementation to `role_bindings["world-ecs-and-lwc"]` with this blueprint as the brief and keeps all gates.
+  Before writing under `engine/ecs/`, `engine/sim/`, `engine/streaming/`, load every matching host path rule; the stricter rule wins.
 - Review goes to the bound `performance` and `architecture` review roles. Content: `terrain_world` via an Asset Request Brief when cells
   need heightfields (`heightfield_exr`).
 
@@ -441,8 +444,7 @@ Integration and gates (`python3 scripts/verify.py --milestone <ID>`):
 - EnTT 3.16.0: https://github.com/skypjack/entt/releases , https://github.com/skypjack/entt/wiki (identifier masks: probe at build time)
 - Flecs 4.1.x releases: https://github.com/SanderMertens/flecs/releases ; docs: https://www.flecs.dev/flecs/
 - 16 KiB archetype chunks (prior art): https://docs.unity3d.com/Packages/com.unity.entities@1.4/manual/concepts-archetypes.html
-- Double-precision world positions (prior art):
-  https://dev.epicgames.com/documentation/en-us/unreal-engine/large-world-coordinates-in-unreal-engine-5
+- Double-precision world positions (prior art): https://dev.epicgames.com/documentation/en-us/unreal-engine/large-world-coordinates-in-unreal-engine-5
 - Jolt `JPH_DOUBLE_PRECISION`: https://jrouwe.github.io/JoltPhysics/md__build_2_r_e_a_d_m_e.html
-- binary32 spacing (ulp formula): https://en.wikipedia.org/wiki/Single-precision_floating-point_format ; double-float rendering prior art:
-  https://godotengine.org/article/emulating-double-precision-gpu-render-large-worlds
+- binary32 spacing (ulp formula): https://en.wikipedia.org/wiki/Single-precision_floating-point_format
+- Double-float rendering prior art: https://godotengine.org/article/emulating-double-precision-gpu-render-large-worlds
