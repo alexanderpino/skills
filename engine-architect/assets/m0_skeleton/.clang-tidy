@@ -1,0 +1,13 @@
+# Static analysis policy. bugprone/performance find real defects; modernize keeps C++23 idioms.
+# Trailing return types are a style choice, not a defect, and identifier naming is left to the
+# project's own conventions (brown-field repositories keep theirs).
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-*,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-naming
+WarningsAsErrors: 'bugprone-*,performance-*'
+HeaderFilterRegex: '(engine|game|tests|tools)/.*'
+FormatStyle: none

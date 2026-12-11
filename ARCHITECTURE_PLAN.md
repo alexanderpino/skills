@@ -96,6 +96,7 @@ Research date 2026-12-11. "Confirmed" = found in a primary or release source dur
 engine-architect/
 ├── SKILL.md                                  # router ≤120 lines: autonomous | co-architect | adopt (brown-field) | extend | escalate
 ├── references/                               # protocol guides, 80–170 lines each
+│   ├── reference-architecture.md               # how to PRUNE the catalog instead of re-researching
 │   ├── genre-inference-matrix.md
 │   ├── decision-matrices-and-fallbacks.md
 │   ├── evolutionary-seams-and-m0.md
@@ -105,10 +106,12 @@ engine-architect/
 │   ├── host-framework-cooperation.md       # adapt to a host repo's own agent roles, path rules, config, process
 │   └── extend-and-escalation.md
 ├── scripts/
-│   ├── architect_ctl.py                      # stdlib CLI: probe-host, discover-providers, discover-host, infer, init, adopt, validate, new-adr, extend, escalate, gen-verify
+│   ├── architect_ctl.py                      # stdlib CLI: probe-host, discover-providers, discover-host, infer, init, adopt, validate, new-adr, extend, escalate, gen-verify, record-m0
 │   └── tests/test_architect_ctl.py           # unittest
 └── assets/
     ├── schemas/*.schema.json                 # 5 schemas, byte-identical copy in engine-builder
+    ├── catalog/engine-reference-architecture.json  # ~30 modules: layer, deps, seams, include rules, tier defaults, dated pins
+    ├── catalog/catalog.schema.json
     ├── templates/adr-template.md
     ├── templates/progress-template.md
     └── m0_skeleton/                          # compiled walking skeleton, copied by `init`
@@ -300,7 +303,8 @@ The greenfield skeleton uses the widely used `engine/<module>/{include,src}` + `
 | A | `engine-architect/assets/m0_skeleton/**` (compiles g++13 + clang18; asan/ubsan/tsan presets; verify.py) | real build + ctest + verify.py |
 | B | `architect_ctl.py` + tests + templates | unittest + 6 scenario dry-runs |
 | C | `builder_ctl.py` + tests + brief example | unittest incl. real-git 3-strike rollback |
-| D | architect references (7) | line budget + path + vendor checks |
+| G | reference-architecture catalog (data + schema + guide) — added after user review: prune, don't re-research | schema + coverage checks |
+| D | architect references (8) | line budget + path + vendor checks |
 | E1–E4 | 16 blueprints | line budget + invariant tokens |
 | F | builder references (3) + `assets/{cpp,shaders,csharp,python}` | `g++ -fsyntax-only -std=c++23`, `python -m py_compile` |
 | lead | both `SKILL.md`, `validate_skills.py`, integration, `VERIFICATION_REPORT.md` | validator 100% |
