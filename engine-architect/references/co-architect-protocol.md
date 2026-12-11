@@ -98,6 +98,8 @@ Recommendation: <A|B|C> because <one sentence tied to the arithmetic>
    skeleton. Option C also gets an ADR "Proceed against scope assessment" (`new-adr --status Accepted`)
    listing the accepted risks; the computed verdict stays as it was.
 5. Option B (existing engine): stop after stage 1. The profile records why; nothing is scaffolded.
+   An autonomous `init` that meets a verdict ≠ `proceed` exits 3 with the rationale and writes nothing:
+   that is the hand-off into this protocol (`--accept-scope-risk` exists for an already-accepted option C).
 6. A blocked milestone (ladder exhausted) ends with a human choice recorded as an ADR: cut the feature,
    change the slice, or accept a debt ADR (`references/extend-and-escalation.md` §3).
 

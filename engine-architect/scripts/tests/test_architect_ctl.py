@@ -783,6 +783,23 @@ class InitTests(EnvCase):
 
 
 # ------------------------------------------------------------------------------------------------
+class ScopeGateTests(EnvCase):
+    PROMPT = "MMO with Nanite-style virtual geometry, ReSTIR GI and server meshing, solo developer, 12 months"
+
+    def test_autonomous_init_refuses_rejected_scope_and_writes_nothing(self):
+        code, out, err = run_cli(["init", "--root", str(self.root), "--prompt", self.PROMPT], linux_host())
+        self.assertEqual(code, 3, out + err)
+        self.assertEqual(json.loads(out)["scope_verdict"], "use_existing_engine")
+        self.assertFalse((self.root / ".engine").exists())
+
+    def test_accept_scope_risk_and_co_architect_proceed(self):
+        self.init(self.PROMPT, "--accept-scope-risk", "--no-skeleton")
+        self.assertEqual(self.load("profile.json")["scope_assessment"]["verdict"], "use_existing_engine")
+        shutil.rmtree(self.root / ".engine")
+        summary = self.init(self.PROMPT, "--mode", "co_architect", "--no-skeleton")
+        self.assertEqual(summary["stage"], "gate_questions")
+
+
 class AdoptTests(EnvCase):
     def make_legacy(self):
         r = self.root

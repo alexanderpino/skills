@@ -60,7 +60,9 @@ tier, one fallback ladder per subsystem. Every ADR names its fallback (`assets/t
   default so the build can proceed if the user says "your call".
 - When team-months cannot carry the feature set, say so plainly with the arithmetic, and recommend
   `reduce_scope` or `use_existing_engine`. Building a custom engine is a cost, not a virtue.
-- Nothing is scaffolded until the user accepts a profile.
+- Nothing is scaffolded until the user accepts a profile. Autonomous `init` enforces this: a verdict
+  other than `proceed` exits 3 and writes nothing; switch to co-architect (`--accept-scope-risk` only
+  after the human accepted the risk).
 
 ## Brown-field rules (short form)
 

@@ -2805,9 +2805,15 @@ def cmd_init(args, host: HostEnv) -> int:
                             next_adr_number(adr_dir, eng / "adr"), "greenfield", caps,
                             dod=conv["definition_of_done"], host_config=conv["config"],
                             no_skeleton=bool(getattr(args, "no_skeleton", False)))
+    verdict = profile["scope_assessment"]["verdict"]
+    if args.mode == "autonomous" and verdict != "proceed" and not getattr(args, "accept_scope_risk", False):
+        # Pushback is mechanical: autonomous mode never scaffolds a plan its own scope check rejects.
+        raise CtlError(f"scope verdict {verdict}: nothing written. Re-run with --mode co_architect (the human picks "
+                       f"reduce / existing engine / proceed-as-risk), or --accept-scope-risk when the human already "
+                       f"accepted it", EXIT_ESCALATE,
+                       {"scope_verdict": verdict, "rationale": profile["scope_assessment"]["rationale"]})
     save_discovery(root, caps, conv, providers)
     warnings = []
-    verdict = profile["scope_assessment"]["verdict"]
     if verdict != "proceed":
         warnings.append(f"scope verdict {verdict}: " + "; ".join(profile["scope_assessment"]["rationale"][1:]))
     if conv["config"].get("code_root") and conv["config"]["code_root"].strip("/") != "engine":
@@ -3745,6 +3751,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--platforms")
     p.add_argument("--no-skeleton", action="store_true")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--accept-scope-risk", action="store_true",
+                   help="autonomous mode only: scaffold even when the scope verdict is not proceed (human-accepted risk)")
     p = add("adopt", cmd_adopt, "Brown-field: scan an existing repository without modifying any existing file.")
     p.add_argument("--root", required=True)
     p.add_argument("--prompt", required=True)
