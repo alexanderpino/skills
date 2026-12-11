@@ -1201,7 +1201,8 @@ def discover_host(root: Path) -> dict:
     if any(NO_COMMIT_RE.search(read_text(p) or "") for p in instruction_paths):
         commit_policy = "ask"
     roles = _discover_roles(root)
-    vendor_host = _is_vendor_host(root)
+    vendor_host = _is_vendor_host(root) or str(dig(data, "engine.name") or "").strip().lower() in (
+        "godot", "unity", "unreal", "unreal engine")
     rules = _discover_rules(root)
     return {
         "schema_version": 1,
@@ -2757,8 +2758,20 @@ def copy_skeleton(root: Path, name: str, force: bool, only=None, dest_map=None) 
 # init
 # ----------------------------------------------------------------------------------------------
 
+# Agent frameworks use engine.name for the engine *kind* (Custom, Godot, Unity, Unreal), not the engine's own name.
+ENGINE_KIND_WORDS = {"custom", "godot", "unity", "unreal", "unreal engine", "none", "other", "tbd", "unknown"}
+
+
+def _cmake_project_name(root: Path):
+    match = re.search(r"(?im)^\s*project\s*\(\s*([A-Za-z_][A-Za-z0-9_.-]*)", read_text(root / "CMakeLists.txt") or "")
+    return match.group(1) if match else None
+
+
 def _engine_name(args_name, conv, root: Path) -> str:
-    return sanitize_engine_name(args_name or conv["config"].get("engine_name") or root.name or "Engine")
+    configured = conv["config"].get("engine_name")
+    if configured and configured.strip().lower() in ENGINE_KIND_WORDS:
+        configured = None
+    return sanitize_engine_name(args_name or configured or _cmake_project_name(root) or root.name or "Engine")
 
 
 def compute_discovery(root: Path, host: HostEnv) -> tuple:

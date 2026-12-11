@@ -454,6 +454,14 @@ class RoleScoringTests(unittest.TestCase):
         self.assertEqual(ac._best_role(roles, "performance"), "performance-analyst")
         self.assertEqual(ac._best_role(roles, "qa"), "qa-lead")
 
+    def test_engine_kind_word_is_not_a_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            write(root / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.28)\nproject(Nebula VERSION 0.2.0 LANGUAGES CXX)\n")
+            self.assertEqual(ac._engine_name(None, {"config": {"engine_name": "Custom"}}, root), "Nebula")
+            self.assertEqual(ac._engine_name(None, {"config": {"engine_name": "Orbit"}}, root), "Orbit")
+            self.assertEqual(ac._engine_name("Mine", {"config": {"engine_name": "Custom"}}, root), "Mine")
+
     def test_vendor_roles_allowed_on_vendor_host(self):
         roles = self._roles([("godot-shader-specialist", "Godot shader rendering, lighting and shadows")])
         self.assertEqual(ac._best_role(roles, "rendering-2d-and-3d", vendor_host=True), "godot-shader-specialist")
