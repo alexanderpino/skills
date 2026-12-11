@@ -3,16 +3,24 @@
 
 COPY TO: tools/asset-pipeline/asset_cooker.py in the target repo (blueprint: assets-providers-and-cooker).
 Replace the passthrough backends with real ones (KTX2 texture encode, meshoptimizer, shader compile, audio
-encode); keep the graph, key, snapshot and publish machinery unchanged.
+encode); keep the GUID, graph, key, snapshot, publish and manifest machinery unchanged.
 
 Pipeline:
-    discover/manifest -> CookGraph (DAG, Kahn topo sort, cycle named) -> ready levels
+    discover/manifest -> GUIDs from the registry -> CookGraph (DAG, Kahn topo sort, cycle named) -> ready levels
     -> per asset: hash source -> DDC key -> DDC hit? verified copy : snapshot + backend.cook
-    -> hash output -> DDC put -> atomic publish -> cook_report.json
+    -> hash output -> DDC put -> atomic publish of <output>/<platform>/<ab>/<cd>/<64-hex key>.bin
+    -> (no failures) <platform>/manifest.json (GUID -> key, output hash, type, dep GUIDs, blob)
+       + <platform>/reload.json (hot-reload list vs the previous manifest) + stale-blob prune
+    -> <platform>/cook_report.json (always)
+
+Identity: a GUID is a random 128-bit id (32 hex) assigned once, the first time a source is cooked, and stored
+in the committed registry (default <input>/../asset_guids.json, {"version": 1, "guids": {rel: guid}}). It is
+never derived from the path: moving a source moves its registry key (--rename-guid OLD NEW), the GUID stays.
+CI cooks with --frozen-guids, so a source without a committed GUID fails instead of getting a fresh random one.
 
 DDC key (one hasher over length-prefixed fields, domain "engine-ddc/v1"):
     hash namespace | cooker identity | platform | kind | backend identity | tool versions (sorted JSON)
-    | cook params (sorted JSON, NaN/Inf rejected) | source content hash | dependency output hashes (in order)
+    | cook params (sorted JSON, NaN/Inf rejected) | source content hash | sorted (dep GUID, dep output hash) pairs
 
 Hashing: BLAKE3 when the `blake3` package is importable; otherwise hashlib.blake2b-256 with a loud warning.
 The algorithm is the key namespace ("blake3:" or "blake2b-fallback:"), entries live under <ddc>/<namespace>/,
@@ -21,7 +29,9 @@ to turn the fallback into an error. Everything else is the Python standard libra
 
 Usage:
     python3 tools/asset-pipeline/asset_cooker.py --platform linux --input assets/raw \
-        --output assets/cooked --ddc build/ddc [--manifest assets/cook_manifest.json] [--jobs 8]
+        --output assets/cooked --ddc build/ddc [--manifest assets/cook_manifest.json] [--jobs 8] \
+        [--guids assets/asset_guids.json] [--frozen-guids]
+    python3 tools/asset-pipeline/asset_cooker.py --input assets/raw --rename-guid OLD_REL NEW_REL
     python3 tools/asset-pipeline/asset_cooker.py --selftest
 
 Manifest (optional; without it every regular file under --input is cooked, kind chosen by extension):
@@ -74,6 +84,7 @@ else:
                     "cooks (pip install blake3) or pass --require-blake3 to fail instead.")
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_GUID = re.compile(r"^[0-9a-f]{32}$")
 _PLATFORM_ID = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 KINDS = ("texture", "mesh", "audio", "shader", "material", "level", "raw")
 EXT_TO_KIND = {
@@ -138,6 +149,60 @@ def _atomic_copy_verified(src: Path, dest: Path, expected_hash: str) -> str:
         tmp.unlink(missing_ok=True)
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class GuidRegistry:
+    """Committed source -> GUID map. GUIDs are random, assigned once and never derived from paths."""
+
+    def __init__(self, path: Path, *, frozen: bool = False) -> None:
+        self.path, self.frozen, self.added = path, frozen, []  # type: Path, bool, List[str]
+        doc = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"version": 1, "guids": {}}
+        guids = doc.get("guids") if isinstance(doc, dict) else None
+        if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(guids, dict):
+            raise ValueError(f"{path}: expected {{\"version\": 1, \"guids\": {{rel: guid}}}}")
+        bad = [r for r, g in guids.items() if not isinstance(g, str) or not _GUID.match(g)]
+        if bad or len(set(guids.values())) != len(guids):
+            raise ValueError(f"{path}: malformed or duplicate GUIDs ({', '.join(bad) or 'duplicate values'})")
+        self.guids: Dict[str, str] = dict(guids)
+
+    def guid_for(self, rel: str) -> str:
+        if rel not in self.guids:
+            if self.frozen:
+                raise ValueError(f"{rel} has no GUID in {self.path} (--frozen-guids): cook once without the flag "
+                                 "and commit the registry")
+            taken = set(self.guids.values())
+            guid = uuid.uuid4().hex
+            while guid in taken:
+                guid = uuid.uuid4().hex
+            self.guids[rel] = guid
+            self.added.append(rel)
+        return self.guids[rel]
+
+    def assign(self, graph: "CookGraph") -> Dict[str, str]:
+        return {d.rel: self.guid_for(d.rel) for d in graph.descriptors()}
+
+    def rename(self, old: str, new: str) -> str:
+        if old not in self.guids or new in self.guids:
+            raise ValueError(f"cannot move GUID: {old!r} unknown or {new!r} already has one")
+        self.guids[new] = self.guids.pop(old)
+        self.added.append(new)
+        return self.guids[new]
+
+    def save(self) -> None:
+        if self.added:
+            _atomic_write_text(self.path, json.dumps({"version": 1, "guids": self.guids}, indent=2, sort_keys=True)
+                               + "\n")
+            self.added = []
+
+
 class Ddc:
     """Content-addressed store: <root>/<namespace>/<ab>/<cd>/<hex>.bin plus <hex>.hash (output digest)."""
 
@@ -194,7 +259,7 @@ class Ddc:
 
 @dataclass(frozen=True)
 class AssetDescriptor:
-    """One source asset. `rel` (POSIX, relative to --input) is the stable id and the output layout."""
+    """One source asset. `rel` (POSIX, relative to --input) names the source; its identity is the registry GUID."""
     source: Path
     rel: str
     kind: str
@@ -228,6 +293,9 @@ class CookGraph:
 
     def descriptor(self, asset_id: str) -> AssetDescriptor:
         return self._nodes[asset_id]
+
+    def descriptors(self) -> List[AssetDescriptor]:
+        return [self._nodes[k] for k in sorted(self._nodes)]
 
     def levels(self) -> List[List[AssetDescriptor]]:
         """Kahn's algorithm, O(V+E), grouped into ready levels sorted by id (deterministic order)."""
@@ -348,21 +416,28 @@ class CookResult:
     error: Optional[str] = None
 
 
-def output_path(root: Path, platform: str, rel: str) -> Path:
-    """<root>/<platform>/<rel>.cooked, verified to stay inside <root>/<platform>."""
+def blob_rel(key: str) -> str:
+    """<ab>/<cd>/<64-hex>.bin for a DDC key: cooked output is content-addressed by its key."""
+    _, hex_ = _split_key(key)
+    return f"{hex_[:2]}/{hex_[2:4]}/{hex_}.bin"
+
+
+def output_path(root: Path, platform: str, key: str) -> Path:
+    """<root>/<platform>/<ab>/<cd>/<hex>.bin, verified to stay inside <root>/<platform>."""
     base = (root / platform).resolve()
-    dest = (base / (rel + ".cooked")).resolve()
+    dest = (base / blob_rel(key)).resolve()
     if not dest.is_relative_to(base):
-        raise ValueError(f"asset output escapes output root: {rel}")
+        raise ValueError(f"asset output escapes output root: {key}")
     return dest
 
 
 class CookWorker:
-    def __init__(self, *, platform: str, output_root: Path, ddc: Optional[Ddc],
+    def __init__(self, *, platform: str, output_root: Path, ddc: Optional[Ddc], guids: Mapping[str, str],
                  backends: Optional[Mapping[str, CookBackend]] = None, jobs: int = 8) -> None:
         if not _PLATFORM_ID.match(platform):
             raise ValueError(f"platform id must match {_PLATFORM_ID.pattern}: {platform!r}")
         self.platform = platform
+        self.guids = dict(guids)
         self.output_root = output_root.resolve()
         self.ddc = ddc
         self.backends = dict(backends or default_backends())
@@ -370,6 +445,9 @@ class CookWorker:
         self._tool_versions = {k: canonical_json(dict(b.tool_versions())) for k, b in self.backends.items()}
 
     def run(self, graph: CookGraph) -> List[CookResult]:
+        missing = [d.rel for d in graph.descriptors() if d.rel not in self.guids]
+        if missing:
+            raise ValueError("assets without a GUID: " + ", ".join(missing))
         levels = graph.levels()
         done: Dict[str, CookResult] = {}
         ordered: List[CookResult] = []
@@ -383,7 +461,8 @@ class CookWorker:
                                                  error="blocked by failed dependencies: " + ", ".join(failed))
                         continue
                     dep_hashes = {dep: str(done[dep].output_hash) for dep in d.deps}
-                    futures.append((d, pool.submit(self._cook_one, graph, d, dep_hashes)))
+                    dep_keys = {dep: str(done[dep].key) for dep in d.deps}
+                    futures.append((d, pool.submit(self._cook_one, d, dep_hashes, dep_keys)))
                 for d, fut in futures:
                     done[d.rel] = fut.result()
                 ordered.extend(done[d.rel] for d in level)
@@ -393,22 +472,23 @@ class CookWorker:
         backend = self.backends[d.kind]
         if not backend.cache_identity:
             raise ValueError(f"backend for {d.kind} has no cache identity")
+        # Dependencies enter by GUID (sorted), so renaming a dependency's source never changes a key.
+        deps = sorted([self.guids[dep], dep_hashes[dep]] for dep in d.deps)
         return ddc_key([HASH_NAMESPACE, COOKER_IDENTITY, self.platform, d.kind, backend.cache_identity,
                         self._tool_versions[d.kind], canonical_json(dict(d.params)), source_hash,
-                        canonical_json([[dep, dep_hashes[dep]] for dep in d.deps])])
+                        canonical_json(deps)])
 
-    def _cook_one(self, graph: CookGraph, d: AssetDescriptor, dep_hashes: Mapping[str, str]) -> CookResult:
+    def _cook_one(self, d: AssetDescriptor, dep_hashes: Mapping[str, str],
+                  dep_keys: Mapping[str, str]) -> CookResult:
         """Never raises: failures are reported in the result so the pool keeps draining."""
         start = time.perf_counter()
         key: Optional[str] = None
         tmp: Optional[Path] = None
         try:
-            dest = output_path(self.output_root, self.platform, d.rel)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if output_path(self.output_root, self.platform, d.rel) != dest:
-                raise OSError(f"output path changed during validation: {d.rel}")
             source_hash = content_hash(d.source)
             key = self.key_for(d, source_hash, dep_hashes)
+            dest = output_path(self.output_root, self.platform, key)
+            dest.parent.mkdir(parents=True, exist_ok=True)
             if self.ddc is not None:
                 hit = self.ddc.get(key, dest)
                 if hit is not None:
@@ -422,7 +502,7 @@ class CookWorker:
                     raise OSError(f"source changed while snapshotting: {d.rel}")
                 dep_snaps: Dict[str, Path] = {}
                 for i, dep in enumerate(d.deps):
-                    artifact = output_path(self.output_root, self.platform, graph.descriptor(dep).rel)
+                    artifact = output_path(self.output_root, self.platform, dep_keys[dep])
                     snap = snap_root / "deps" / str(i) / artifact.name
                     snap.parent.mkdir(parents=True)
                     shutil.copyfile(artifact, snap)
@@ -463,7 +543,7 @@ def discover(input_root: Path) -> CookGraph:
 def load_manifest(input_root: Path, manifest: Path) -> CookGraph:
     root = input_root.resolve(strict=True)
     doc = json.loads(manifest.read_text(encoding="utf-8"))
-    if doc.get("version") != 1 or not isinstance(doc.get("assets"), list):
+    if not isinstance(doc, dict) or doc.get("version") != 1 or not isinstance(doc.get("assets"), list):
         raise ValueError("manifest must be an object with \"version\": 1 and an \"assets\" list")
     graph = CookGraph()
     for entry in doc["assets"]:
@@ -475,6 +555,46 @@ def load_manifest(input_root: Path, manifest: Path) -> CookGraph:
             raise ValueError(f"manifest source escapes input root or is a symlink: {rel}")
         graph.add(d)
     return graph
+
+
+def publish_manifest(output_root: Path, platform: str, graph: CookGraph, guids: Mapping[str, str],
+                     results: Sequence[CookResult]) -> Dict[str, object]:
+    """After a cook with no failures: write <platform>/manifest.json (GUID -> key, output hash, type, dep GUIDs,
+    blob, source), <platform>/reload.json (assets whose output changed since the previous manifest, the
+    hot-reload input {asset_guid, old_hash, new_hash, type, payload}) and delete blobs no manifest entry names.
+    Both files are pure functions of the cook (no timestamps), so two cooks of one tree are byte-identical."""
+    if any(not r.ok for r in results):
+        raise ValueError("manifest is published only after a cook without failures")
+    base = (output_root / platform).resolve()
+    by_id = {r.asset_id: r for r in results}
+    assets: Dict[str, Dict[str, object]] = {}
+    for d in graph.descriptors():
+        r = by_id[d.rel]
+        assets[guids[d.rel]] = {"key": r.key, "output_hash": r.output_hash, "type": d.kind,
+                                "deps": sorted(guids[dep] for dep in d.deps), "blob": blob_rel(str(r.key)),
+                                "source": d.rel}
+    manifest_path = base / "manifest.json"
+    try:
+        old = json.loads(manifest_path.read_text(encoding="utf-8")).get("assets", {})
+    except (OSError, ValueError, AttributeError):
+        old = {}
+    changes = []
+    for guid in sorted(set(old) | set(assets)):
+        before, after = old.get(guid) or {}, assets.get(guid)
+        old_hash, new_hash = before.get("output_hash"), (after or {}).get("output_hash")
+        if old_hash != new_hash:
+            changes.append({"asset_guid": guid, "old_hash": old_hash, "new_hash": new_hash,
+                            "type": (after or before).get("type"), "payload": after["blob"] if after else None})
+    doc = {"version": 1, "cooker": COOKER_IDENTITY, "platform": platform, "hash_namespace": HASH_NAMESPACE,
+           "assets": assets}
+    _atomic_write_text(manifest_path, json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    _atomic_write_text(base / "reload.json", json.dumps({"version": 1, "changes": changes}, indent=2,
+                                                        sort_keys=True) + "\n")
+    live = {base / str(a["blob"]) for a in assets.values()}
+    for blob in sorted(base.glob("[0-9a-f][0-9a-f]/[0-9a-f][0-9a-f]/*.bin")):
+        if blob not in live:
+            blob.unlink()
+    return doc
 
 
 def write_report(path: Path, platform: str, results: Sequence[CookResult]) -> None:
@@ -547,27 +667,68 @@ def selftest() -> int:
             g.add(AssetDescriptor(raw / "notes.txt", "notes.txt", "raw"))
             return g
 
+        registry_path = base / "asset_guids.json"
+
         def cook(g: CookGraph, version: str = "1.0", jobs: int = 4, fail_on: str = "") -> Dict[str, CookResult]:
             be = _ParamStampBackend(version, fail_on)
-            w = CookWorker(platform="linux", output_root=out, ddc=Ddc(ddc_root),
+            reg = GuidRegistry(registry_path)
+            guids = reg.assign(g)
+            reg.save()
+            w = CookWorker(platform="linux", output_root=out, ddc=Ddc(ddc_root), guids=guids,
                            backends={k: be for k in KINDS}, jobs=jobs)
-            return {r.asset_id: r for r in w.run(g)}
+            results = w.run(g)
+            if all(r.ok for r in results):
+                publish_manifest(out, "linux", g, guids, results)
+            return {r.asset_id: r for r in results}
+
+        def manifest() -> Dict[str, object]:
+            return json.loads((out / "linux" / "manifest.json").read_text(encoding="utf-8"))
 
         first = cook(graph())
         check("cold cook: all ok, no hits", all(r.ok and not r.cache_hit for r in first.values()))
         check("keys carry the hash namespace", all(str(r.key).startswith(HASH_NAMESPACE + ":") for r in first.values()))
-        mat = output_path(out, "linux", "rock.material")
+        mat = output_path(out, "linux", str(first["rock.material"].key))
         check("dependent consumed dependency artifact", b"PNG fixture rock" in mat.read_bytes())
+        hex_ = str(first["notes.txt"].key).split(":", 1)[1]
+        check("cooked layout is <platform>/<ab>/<cd>/<64-hex key>.bin",
+              (out / "linux" / hex_[:2] / hex_[2:4] / f"{hex_}.bin").is_file())
+        guids = GuidRegistry(registry_path).guids
+        m1 = manifest()
+        check("GUIDs persisted: 32-hex, random, one per source", sorted(guids) == sorted(first)
+              and all(_GUID.match(g) for g in guids.values()) and len(set(guids.values())) == 3)
+        tex_guid, mat_guid = guids["textures/rock.png"], guids["rock.material"]
+        check("manifest maps GUID -> key, type, dep GUIDs, blob",
+              m1["assets"][mat_guid]["deps"] == [tex_guid] and m1["assets"][mat_guid]["type"] == "material"
+              and m1["assets"][tex_guid]["key"] == first["textures/rock.png"].key
+              and m1["assets"][tex_guid]["blob"] == blob_rel(str(first["textures/rock.png"].key)))
+        reload1 = json.loads((out / "linux" / "reload.json").read_text(encoding="utf-8"))
+        check("first cook: every asset is a reload change from nothing",
+              {c["asset_guid"] for c in reload1["changes"]} == set(guids.values())
+              and all(c["old_hash"] is None for c in reload1["changes"]))
 
+        m1_bytes = (out / "linux" / "manifest.json").read_bytes()
         second = cook(graph(), jobs=1)
         check("warm cook: all cache hits", all(r.ok and r.cache_hit for r in second.values()))
         check("warm output hashes identical (jobs=1 vs jobs=4)",
               all(second[k].output_hash == first[k].output_hash for k in first))
+        check("double cook: manifest byte-identical, GUIDs unchanged, empty reload list",
+              (out / "linux" / "manifest.json").read_bytes() == m1_bytes
+              and GuidRegistry(registry_path).guids == guids
+              and json.loads((out / "linux" / "reload.json").read_text(encoding="utf-8"))["changes"] == [])
 
         changed = cook(graph({"format": "bc7", "color_space": "linear"}))
         check("param change invalidates the asset", not changed["textures/rock.png"].cache_hit)
         check("changed dependency output propagates to dependents", not changed["rock.material"].cache_hit)
         check("unrelated asset still hits", changed["notes.txt"].cache_hit)
+        reload2 = json.loads((out / "linux" / "reload.json").read_text(encoding="utf-8"))["changes"]
+        check("reload list names exactly the changed assets with old and new hashes",
+              {c["asset_guid"] for c in reload2} == {tex_guid, mat_guid}
+              and all(c["old_hash"] == m1["assets"][c["asset_guid"]]["output_hash"] and c["new_hash"] != c["old_hash"]
+                      for c in reload2))
+        check("stale blobs pruned after publish",
+              not output_path(out, "linux", str(first["textures/rock.png"].key)).exists()
+              and output_path(out, "linux", str(changed["textures/rock.png"].key)).is_file())
+        check("GUIDs survive a param change", GuidRegistry(registry_path).guids == guids)
 
         bumped = cook(graph(), version="1.1")
         check("tool version change invalidates every key", not any(r.cache_hit for r in bumped.values()))
@@ -584,10 +745,39 @@ def selftest() -> int:
               healed["notes.txt"].ok and not healed["notes.txt"].cache_hit
               and healed["notes.txt"].output_hash == src_change["notes.txt"].output_hash)
 
+        before_fail = (out / "linux" / "manifest.json").read_bytes()
         broken = cook(graph({"format": "bc5"}), version="1.2", fail_on="textures/rock.png")
         check("failed dependency blocks dependents",
               not broken["textures/rock.png"].ok and not broken["rock.material"].ok
               and "blocked by failed dependencies" in str(broken["rock.material"].error))
+        check("a failed cook leaves the last good manifest in place",
+              (out / "linux" / "manifest.json").read_bytes() == before_fail)
+
+        # Identity is not the path: moving a source keeps its GUID, and dependents' keys do not change.
+        reg = GuidRegistry(registry_path)
+        reg.rename("textures/rock.png", "textures/stone.png")
+        reg.save()
+        (raw / "textures" / "rock.png").rename(raw / "textures" / "stone.png")
+        moved = CookGraph()
+        moved.add(AssetDescriptor(raw / "textures" / "stone.png", "textures/stone.png", "texture",
+                                  {"format": "bc7", "color_space": "srgb"}))
+        moved.add(AssetDescriptor(raw / "rock.material", "rock.material", "material", {}, ("textures/stone.png",)))
+        moved.add(AssetDescriptor(raw / "notes.txt", "notes.txt", "raw"))
+        after_move = cook(moved, version="1.1")
+        check("renamed source keeps its GUID and every key (cache hits)",
+              GuidRegistry(registry_path).guids["textures/stone.png"] == tex_guid
+              and all(r.cache_hit for r in after_move.values()))
+        frozen = GuidRegistry(registry_path, frozen=True)
+        try:
+            frozen.guid_for("textures/new.png")
+            check("--frozen-guids rejects a source without a committed GUID", False)
+        except ValueError:
+            check("--frozen-guids rejects a source without a committed GUID", True)
+        try:
+            publish_manifest(out, "linux", graph(), guids, list(broken.values()))
+            check("publish refuses a cook with failures", False)
+        except ValueError:
+            check("publish refuses a cook with failures", True)
 
         cyc = CookGraph()
         cyc.add(AssetDescriptor(raw / "notes.txt", "a", "raw", {}, ("b",)))
@@ -634,8 +824,10 @@ def selftest() -> int:
             "pycopy", [sys.executable, "-c",
                        "import sys,shutil; shutil.copyfile(sys.argv[1], sys.argv[2])", "{src}", "{dst}"],
             [sys.executable, "--version"])
-        ext = CookWorker(platform="linux", output_root=base / "ext", ddc=None, backends={k: tool for k in KINDS})
-        ext_res = ext.run(graph())
+        ext_graph = moved
+        ext = CookWorker(platform="linux", output_root=base / "ext", ddc=None,
+                         guids=GuidRegistry(registry_path).assign(ext_graph), backends={k: tool for k in KINDS})
+        ext_res = ext.run(ext_graph)
         check("external tool backend cooks and probes its version",
               all(r.ok for r in ext_res) and tool.tool_versions()["pycopy"].startswith("Python"))
 
@@ -662,6 +854,10 @@ def parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     p.add_argument("--manifest", type=Path, help="cook manifest JSON; default: discover by extension")
     p.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     p.add_argument("--require-blake3", action="store_true", help="exit 2 when blake3 is not importable")
+    p.add_argument("--guids", type=Path, help="GUID registry (default: <input>/../asset_guids.json; commit it)")
+    p.add_argument("--frozen-guids", action="store_true", help="fail on a source without a GUID (CI)")
+    p.add_argument("--rename-guid", nargs=2, metavar=("OLD_REL", "NEW_REL"),
+                   help="move a source's GUID to its new path in the registry and exit")
     p.add_argument("--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -676,24 +872,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if args.selftest:
         return selftest()
-    if not (args.platform and args.input and args.output):
-        log.error("--platform, --input and --output are required (or pass --selftest)")
-        return 2
-    if not args.input.is_dir():
+    if args.input is None or not args.input.is_dir():
         log.error("input root does not exist: %s", args.input)
         return 2
     try:
+        registry = GuidRegistry(args.guids or args.input.resolve().parent / "asset_guids.json",
+                                frozen=args.frozen_guids)
+        if args.rename_guid:
+            guid = registry.rename(*args.rename_guid)
+            registry.save()
+            log.info("GUID %s now names %s", guid, args.rename_guid[1])
+            return 0
+        if not (args.platform and args.output):
+            log.error("--platform and --output are required (or pass --selftest / --rename-guid)")
+            return 2
         graph = load_manifest(args.input, args.manifest) if args.manifest else discover(args.input)
-        worker = CookWorker(platform=args.platform, output_root=args.output,
+        guids = registry.assign(graph)
+        registry.save()
+        worker = CookWorker(platform=args.platform, output_root=args.output, guids=guids,
                             ddc=Ddc(args.ddc) if args.ddc else None, jobs=args.jobs)
         wall = time.perf_counter()
         results = worker.run(graph)
         wall = time.perf_counter() - wall
+        fails = [r for r in results if not r.ok]
+        if not fails:
+            publish_manifest(args.output.resolve(), args.platform, graph, guids, results)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as ex:
         log.error("cook setup failed: %s: %s", type(ex).__name__, ex)
         return 2
     write_report(args.output.resolve() / args.platform / "cook_report.json", args.platform, results)
-    fails = [r for r in results if not r.ok]
     log.info("cooked %d assets (%d cache hits, %d failures) in %.2fs", len(results),
              sum(r.cache_hit for r in results), len(fails), wall)
     return 1 if fails else 0

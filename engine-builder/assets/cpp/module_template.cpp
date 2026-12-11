@@ -1,14 +1,13 @@
 // =============================================================================
 // module_template.cpp — implementation of module_template.h
 //
-// COPY TO: engine/<module>/src/<module>.cpp; change the include below to
-//          #include <engine/<module>/<module>.h>
+// COPY TO: engine/foo/src/foo.cpp, then rename foo -> <module> here and in the include below.
 // Demonstrates: Result-returning lifecycle with full rollback, Persistent storage handed in (no
 // heap), PROFILE_SCOPE on every non-trivial function, HOT_PATH_SCOPE on the per-frame loop,
 // degenerate-input handling (NaN, negative, empty, mismatched sizes, capacity exhaustion).
 // =============================================================================
 
-#include "module_template.h"
+#include <engine/foo/foo.h>
 
 #include <cmath>
 #include <cstdint>
@@ -28,17 +27,17 @@ constexpr float kTwoPi = 2.0f * std::numbers::pi_v<float>;
 Result<void> FooModule::init(const FooConfig& config, std::span<std::byte> persistent) noexcept {
   PROFILE_SCOPE("FooModule::init");
   if (initialized()) {
-    return engine::unexpected(FooError::AlreadyInitialized);
+    return core::make_error(core::ErrorCode::InvalidState, "FooModule::init: already initialised");
   }
   if (config.max_resources == 0) {
-    return engine::unexpected(FooError::InvalidArgument);
+    return core::make_error(core::ErrorCode::InvalidArgument, "FooModule::init: max_resources is 0");
   }
   const auto addr = reinterpret_cast<std::uintptr_t>(persistent.data());
   if (persistent.data() == nullptr || addr % alignof(FooResource) != 0) {
-    return engine::unexpected(FooError::InvalidArgument);
+    return core::make_error(core::ErrorCode::InvalidArgument, "FooModule::init: storage null or misaligned");
   }
   if (persistent.size() < storage_bytes(config)) {
-    return engine::unexpected(FooError::OutOfMemory);
+    return core::make_error(core::ErrorCode::OutOfMemory, "FooModule::init: storage too small");
   }
   // Start object lifetimes in the caller's bytes (implicit-lifetime type, value-initialised).
   auto* first = reinterpret_cast<FooResource*>(persistent.data());
@@ -59,13 +58,13 @@ Result<void> FooModule::shutdown() noexcept {
 Result<FooResourceId> FooModule::register_resource(const FooResourceDesc& desc) noexcept {
   PROFILE_SCOPE("FooModule::register_resource");
   if (!initialized()) {
-    return engine::unexpected(FooError::NotInitialized);
+    return core::make_error(core::ErrorCode::InvalidState, "FooModule: not initialised");
   }
   if (!finite_non_negative(desc.rate_multiplier)) {
-    return engine::unexpected(FooError::InvalidArgument);
+    return core::make_error(core::ErrorCode::InvalidArgument, "FooModule::register_resource: rate not finite or negative");
   }
   if (count_ >= resources_.size()) {
-    return engine::unexpected(FooError::CapacityExceeded);
+    return core::make_error(core::ErrorCode::CapacityExceeded, "FooModule: resource table full");
   }
   FooResource& r = resources_[count_];
   r.rate_multiplier = desc.rate_multiplier;
@@ -77,10 +76,10 @@ Result<FooResourceId> FooModule::register_resource(const FooResourceDesc& desc) 
 Result<const FooResource*> FooModule::find(FooResourceId id) const noexcept {
   const auto raw = static_cast<std::uint32_t>(id);
   if (!initialized()) {
-    return engine::unexpected(FooError::NotInitialized);
+    return core::make_error(core::ErrorCode::InvalidState, "FooModule: not initialised");
   }
   if (raw == 0 || raw > count_) {
-    return engine::unexpected(FooError::NotFound);
+    return core::make_error(core::ErrorCode::NotFound, "FooModule: unknown resource id");
   }
   return &resources_[raw - 1];
 }
@@ -89,10 +88,10 @@ Result<std::uint32_t> FooSystem::update(const FooModule& module, std::span<const
                                         std::span<FooComponent> components, float dt) noexcept {
   PROFILE_SCOPE("FooSystem::update");
   if (!module.initialized()) {
-    return engine::unexpected(FooError::NotInitialized);
+    return core::make_error(core::ErrorCode::InvalidState, "FooModule: not initialised");
   }
   if (!finite_non_negative(dt) || drivers.size() != components.size()) {
-    return engine::unexpected(FooError::InvalidArgument);
+    return core::make_error(core::ErrorCode::InvalidArgument, "FooSystem::update: dt not finite, negative, or spans differ");
   }
   HOT_PATH_SCOPE();
   std::uint32_t sanitized = 0;

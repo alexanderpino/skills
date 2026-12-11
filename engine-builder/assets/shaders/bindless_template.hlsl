@@ -3,31 +3,35 @@
 //
 // COPY TO: engine/shaders/src/bindless_forward.hlsl
 //   Shared layouts: assets/cpp/shader_interop.h -> engine/shaders/include/engine/shaders/
+// ONE source for both backends: ResourceDescriptorHeap / SamplerDescriptorHeap everywhere, one index space
+// (the CPU's bindless_index()). No backend #if in any shader body.
 // D3D12 (DXIL; the root signature below is embedded, so no C++ serialisation is needed):
-//   dxc -T vs_6_6 -E VSMain -HV 2021 -Zpr -I engine/shaders/include/engine/shaders \
+//   dxc -T vs_6_6 -E VSMain -HV 2021 -Zpr -WX -I engine/shaders/include/engine/shaders \
 //       -Fo build/shaders/bindless_vs.dxil engine/shaders/src/bindless_forward.hlsl
-//   dxc -T ps_6_6 -E PSMain -HV 2021 -Zpr -I engine/shaders/include/engine/shaders \
+//   dxc -T ps_6_6 -E PSMain -HV 2021 -Zpr -WX -I engine/shaders/include/engine/shaders \
 //       -Fo build/shaders/bindless_ps.dxil engine/shaders/src/bindless_forward.hlsl
-// Vulkan (SPIR-V through DXC; explicit descriptor arrays, see SI_VULKAN below):
-//   dxc -T ps_6_6 -E PSMain -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout -Zpr \
-//       -D SI_VULKAN=1 -I engine/shaders/include/engine/shaders -Fo build/shaders/bindless_ps.spv \
+// Vulkan (SPIR-V through DXC; the heap flags are the hal-rhi-and-shaders §10 command line):
+//   dxc -T ps_6_6 -E PSMain -HV 2021 -Zpr -WX -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout \
+//       -fvk-bind-sampler-heap 0 0 -fvk-bind-resource-heap 2 0 -fvk-bind-counter-heap 3 0 \
+//       -I engine/shaders/include/engine/shaders -Fo build/shaders/bindless_ps.spv \
 //       engine/shaders/src/bindless_forward.hlsl      (same with -T vs_6_6 -E VSMain for the vertex stage)
-//   Newer DXC releases can also lower ResourceDescriptorHeap itself to SPIR-V (via
-//   VK_EXT_mutable_descriptor_type): probe the installed DXC at build time before relying on it.
-// Validate every SPIR-V output with `spirv-val --target-env vulkan1.3`, and run the
+//   Heap emulation is DXC's default SPIR-V lowering of ResourceDescriptorHeap (descriptor indexing +
+//   VK_EXT_mutable_descriptor_type); the -fvk-bind-*-heap flags pin it to the engine's set 0 layout.
+//   -fvk-use-dx-layout keeps MeshVertex at stride 48 (the default std430-style layout gives 64).
+// Validate every SPIR-V output with `spirv-val --target-env vulkan1.3 --scalar-block-layout`, and run the
 //   gpu_validation gate (lavapipe + VK_LAYER_KHRONOS_validation) before calling a pass done.
 //
 // -----------------------------------------------------------------------------
-// Root signature (D3D12): no descriptor tables at all. Every resource is reached through
-// ResourceDescriptorHeap[i] / SamplerDescriptorHeap[i] with indices from root constants or from
-// material structs. b0 = PushConstants (4 x 32-bit root constants), b1 = PerFrameCB (root CBV).
+// Root signature (D3D12): the engine's ONE root signature (hal-rhi-and-shaders §4), no descriptor tables.
+// Every resource is reached through ResourceDescriptorHeap[i] / SamplerDescriptorHeap[i] with indices
+// from root constants or from material structs. b0 = 8 root constants (PushConstants uses the first 4),
+// b1 = PerFrameCB (root CBV).
 // -----------------------------------------------------------------------------
-// Vulkan equivalence (descriptor indexing, core in Vulkan 1.2):
-//   VkPhysicalDeviceDescriptorIndexingFeatures: runtimeDescriptorArray,
-//   shaderSampledImageArrayNonUniformIndexing, shaderStorageBufferArrayNonUniformIndexing,
-//   descriptorBindingPartiallyBound: REQUIRED; descriptorBindingVariableDescriptorCount:
-//   RECOMMENDED. Set 0: binding 0 sampled images, 1 samplers, 2 MaterialParams buffers,
-//   3 InstanceData buffers, 4 MeshVertex buffers, 5 per-frame UBO. Push constants = PushConstants.
+// Vulkan equivalence (same source, see the flags above):
+//   set 0 = the emulated heap, shared with the Slang twin: binding 0 samplers, binding 2 mutable
+//   resources (SampledImage / StorageBuffer / UniformBuffer), binding 3 UAV counters. set 1 binding 0 =
+//   PerFrameCB. Push constants = PushConstants. Features: hal-rhi-and-shaders §5 baseline
+//   (descriptor indexing, update-after-bind, non-uniform indexing, scalarBlockLayout, mutable descriptors).
 // Metal equivalence: Argument Buffers Tier 2 (Apple silicon); convert the DXIL with Metal Shader
 //   Converter or the SPIR-V with SPIRV-Cross (--msl --msl-argument-buffers), or use the Slang
 //   twin of this file (bindless_template.slang).
@@ -41,23 +45,16 @@
 
 #include "shader_interop.h"
 
-#if defined(SI_VULKAN)
-[[vk::push_constant]] ConstantBuffer<PushConstants> g_PC;
-[[vk::binding(0, 0)]] Texture2D<float4> g_Textures[];
-[[vk::binding(1, 0)]] SamplerState g_Samplers[];
-[[vk::binding(2, 0)]] StructuredBuffer<MaterialParams> g_MaterialBuffers[];
-[[vk::binding(3, 0)]] StructuredBuffer<InstanceData> g_InstanceBuffers[];
-[[vk::binding(4, 0)]] StructuredBuffer<MeshVertex> g_MeshVertexBuffers[];
-[[vk::binding(5, 0)]] ConstantBuffer<PerFrameCB> g_Frame;
+[[vk::push_constant]] ConstantBuffer<PushConstants> g_PC : register(b0);
+[[vk::binding(0, 1)]] ConstantBuffer<PerFrameCB> g_Frame : register(b1);
+
+#if defined(__spirv__)  // DXC defines __spirv__ under -spirv: the root signature is a DXIL-only concept
 #define ENTRY_ROOT_SIGNATURE
 #else
-ConstantBuffer<PushConstants> g_PC : register(b0);
-ConstantBuffer<PerFrameCB> g_Frame : register(b1);
 #define BINDLESS_ROOT_SIGNATURE                                                      \
     "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | " \
-    "SAMPLER_HEAP_DIRECTLY_INDEXED | DENY_HULL_SHADER_ROOT_ACCESS | "                 \
-    "DENY_DOMAIN_SHADER_ROOT_ACCESS | DENY_GEOMETRY_SHADER_ROOT_ACCESS), "             \
-    "RootConstants(num32BitConstants = 4, b0), CBV(b1)"
+    "SAMPLER_HEAP_DIRECTLY_INDEXED), "                                                \
+    "RootConstants(num32BitConstants = 8, b0), CBV(b1)"
 #define ENTRY_ROOT_SIGNATURE [RootSignature(BINDLESS_ROOT_SIGNATURE)]
 #endif
 
@@ -83,13 +80,8 @@ struct VSOutput
 ENTRY_ROOT_SIGNATURE
 VSOutput VSMain(VSInput input)
 {
-#if defined(SI_VULKAN)
-    StructuredBuffer<InstanceData> instances = g_InstanceBuffers[kInstanceBufferSlot];
-    StructuredBuffer<MeshVertex> mesh = g_MeshVertexBuffers[g_PC.MeshIndex];
-#else
     StructuredBuffer<InstanceData> instances = ResourceDescriptorHeap[kInstanceBufferSlot];
     StructuredBuffer<MeshVertex> mesh = ResourceDescriptorHeap[kMeshVertexSlotBase + g_PC.MeshIndex];
-#endif
     const InstanceData inst = instances[g_PC.InstanceIndex];
     const MeshVertex v = mesh[input.VertexID];
 
@@ -129,29 +121,20 @@ float3 ApplyNormalMap(float3 N, float4 T, float3 mapN)
 
 // ---------------------------------------------------------------------------------------------
 // Pixel shader. MaterialIndex is uniform per triangle (nointerpolation) but NOT per wave: in
-// indirect or multi-draw passes one wave can hold several materials, so every index derived from
-// it is wrapped in NonUniformResourceIndex at the indexing site.
+// indirect or multi-draw passes one wave can hold several materials, so every DESCRIPTOR index derived
+// from it (the texture handles) is wrapped in NonUniformResourceIndex at the indexing site. The
+// element index into the one material buffer is not a descriptor index and needs no wrapper.
 // ---------------------------------------------------------------------------------------------
 ENTRY_ROOT_SIGNATURE
 float4 PSMain(VSOutput input) : SV_Target0
 {
-#if defined(SI_VULKAN)
-    StructuredBuffer<MaterialParams> materials = g_MaterialBuffers[kMaterialBufferSlot];
-    const MaterialParams mat = materials[NonUniformResourceIndex(input.MaterialIndex)];
-    Texture2D<float4> albedoTex = g_Textures[NonUniformResourceIndex(mat.AlbedoTex)];
-    Texture2D<float4> normalTex = g_Textures[NonUniformResourceIndex(mat.NormalTex)];
-    Texture2D<float4> ormTex = g_Textures[NonUniformResourceIndex(mat.OrmTex)];
-    Texture2D<float4> emissiveTex = g_Textures[NonUniformResourceIndex(mat.EmissiveTex)];
-    SamplerState samp = g_Samplers[kLinearWrapSampler];
-#else
-    StructuredBuffer<MaterialParams> materials = ResourceDescriptorHeap[kMaterialBufferSlot];
-    const MaterialParams mat = materials[NonUniformResourceIndex(input.MaterialIndex)];
+    StructuredBuffer<MaterialParams> materials = ResourceDescriptorHeap[kMaterialBufferSlot];  // uniform slot
+    const MaterialParams mat = materials[input.MaterialIndex];  // element index into one buffer, not a descriptor index
     Texture2D<float4> albedoTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.AlbedoTex)];
     Texture2D<float4> normalTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.NormalTex)];
     Texture2D<float4> ormTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.OrmTex)];
     Texture2D<float4> emissiveTex = ResourceDescriptorHeap[NonUniformResourceIndex(mat.EmissiveTex)];
-    SamplerState samp = SamplerDescriptorHeap[kLinearWrapSampler];
-#endif
+    SamplerState samp = SamplerDescriptorHeap[kLinearWrapSampler];  // fixed slot: uniform
 
     // AlbedoTex uses an sRGB view, so Sample returns linear RGB; BaseColor is uploaded linear.
     const float4 albedo = albedoTex.Sample(samp, input.UV0) * mat.BaseColor;

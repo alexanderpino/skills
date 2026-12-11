@@ -1,9 +1,12 @@
 // -----------------------------------------------------------------------------
 // EditorBridge.cs — managed editor side of the engine C ABI
-// (blueprint: gameplay-scripting-and-editor; native side: assets/cpp/c_abi_bridge.h)
+// (blueprint: gameplay-scripting-and-editor §3; native side: assets/cpp/c_abi_bridge.h, which is
+//  engine/scripting/include/engine/scripting/engine_abi.h in the engine repo)
 //
-// COPY TO: tools/editor/Engine.Editor.Bridge/EditorBridge.cs (an out-of-process editor; the
-//   native library is the `engine_core` shared library built with -DENGINE_CAPI_BUILD).
+// COPY TO: tools/editor/Engine.Editor.Bridge/EditorBridge.cs (an out-of-process editor). The
+//   native library is the SHARED target `engine_capi` (rank 4, built with -DENGINE_CAPI_BUILD;
+//   engine_core stays a static library). Every constant, struct and signature below mirrors
+//   engine_abi.h field for field; change both in one commit.
 // Project requirements (this file is not a project scaffold):
 //   <TargetFramework>net8.0</TargetFramework>  <LangVersion>12.0</LangVersion>
 //   <Nullable>enable</Nullable>  <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -16,8 +19,8 @@
 //   * Exceptions never cross the C ABI. Native status codes become EngineException here, with
 //     the native thread-local message (engine_last_error) attached.
 //   * Every owning native handle is a SafeHandle; ReleaseHandle never throws (finalizer thread).
-//     A WorldHandle holds a reference on its EngineSafeHandle, so the engine cannot be destroyed
-//     while a world is alive, whatever order the GC finalizes them in.
+//     A WorldSafeHandle holds a reference on its EngineSafeHandle, so the engine cannot be
+//     destroyed while a world is alive, whatever order the GC finalizes them in.
 //   * Component ABI (type id, abi version, size, alignment, layout hash) is validated against the
 //     native record before any memcpy.
 //   * MVVM: only the model layer (EngineSession) calls the bridge; view models issue commands.
@@ -38,125 +41,123 @@ using System.Windows.Input;
 namespace Engine.Editor.Bridge;
 
 // =============================================================================
-// 1. Native status codes (mirror of the ENGINE_* constants in c_abi_bridge.h).
+// 1. Native status codes (mirror of the ENGINE_* constants in engine_abi.h; EngineStatus is uint32_t).
 // =============================================================================
 
-public enum EngineError : uint
+public enum EngineStatus : uint
 {
     Ok = 0,
-    OutOfMemory = 1,
-    InvalidHandle = 2,
-    InvalidArgument = 3,
-    InvalidState = 4,
-    AlreadyInitialized = 5,
-    NotInitialized = 6,
-    IoError = 7,
-    Unsupported = 8,
-    VersionMismatch = 9,
-    BufferTooSmall = 10,
-    CapacityExceeded = 11,
-    InternalError = 0xFFFFFFFFu,
+    InvalidArgument = 1,
+    AbiMismatch = 2,
+    InternalError = 3,
+    InvalidHandle = 4,
+    OutOfMemory = 5,
+    BufferTooSmall = 6,
 }
 
 public sealed class EngineException : Exception
 {
-    public EngineError Code { get; }
-    public EngineException(EngineError code, string message) : base(message) => Code = code;
+    public EngineStatus Code { get; }
+    public EngineException(EngineStatus code, string message) : base(message) => Code = code;
 
-    internal static void ThrowIfError(EngineError code, string context)
+    internal static void ThrowIfError(EngineStatus code, string context)
     {
-        if (code != EngineError.Ok)
+        if (code != EngineStatus.Ok)
             throw new EngineException(code, $"{context} failed: {code}: {NativeMethods.LastErrorMessage()}");
     }
 }
 
 // =============================================================================
-// 2. P/Invoke surface. Signatures mirror c_abi_bridge.h exactly; bump ApiVersion with it.
+// 2. P/Invoke surface. Signatures mirror engine_abi.h exactly; bump ApiVersion with it.
 // =============================================================================
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct NativeEngineConfig
+internal struct NativeEngineConfig  // EngineConfig: 4 x uint32 = 16 B
 {
     internal uint StructSize;
     internal uint ApiVersion;
-    internal uint MaxWorlds;
-    internal uint MaxEntitiesPerWorld;
+    internal uint Flags;
+    internal uint Reserved;  // always 0
 }
 
 [StructLayout(LayoutKind.Sequential)]
-internal struct NativeComponentAbi
+internal struct NativeComponentAbi  // EngineComponentAbi: 4 x uint32 + 2 x uint64 = 32 B
 {
     internal uint StructSize;
     internal uint ComponentTypeId;
     internal uint AbiVersion;
-    internal uint Reserved0;
-    internal nuint Size;
-    internal nuint Alignment;
+    internal uint Alignment;
+    internal ulong Size;
     internal ulong LayoutHash;
 }
 
 internal static partial class NativeMethods
 {
-    private const string Lib = "engine_core";
-    internal const uint ApiVersion = 1;
-
-    [LibraryImport(Lib, EntryPoint = "engine_get_api_version")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial uint engine_get_api_version();
+    private const string Lib = "engine_capi";
+    internal const uint ApiVersion = 1;  // ENGINE_API_VERSION
 
     [LibraryImport(Lib, EntryPoint = "engine_create")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_create(in NativeEngineConfig config, out IntPtr outEngine);
+    internal static partial EngineStatus engine_create(in NativeEngineConfig config, out IntPtr outEngine);
 
     [LibraryImport(Lib, EntryPoint = "engine_destroy")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_destroy(IntPtr engine);
+    internal static partial EngineStatus engine_destroy(IntPtr engine);
 
     [LibraryImport(Lib, EntryPoint = "engine_world_create")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_world_create(EngineSafeHandle engine, out IntPtr outWorld);
+    internal static unsafe partial EngineStatus engine_world_create(
+        EngineSafeHandle engine, byte* name, nuint nameLength, out IntPtr outWorld);
 
     [LibraryImport(Lib, EntryPoint = "engine_world_destroy")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_world_destroy(IntPtr world);
+    internal static partial EngineStatus engine_world_destroy(IntPtr world);
+
+    [LibraryImport(Lib, EntryPoint = "engine_world_tick")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial EngineStatus engine_world_tick(WorldSafeHandle world, double dtSeconds);
 
     [LibraryImport(Lib, EntryPoint = "engine_entity_spawn")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_entity_spawn(WorldHandle world, out ulong outEntityId);
-
-    [LibraryImport(Lib, EntryPoint = "engine_entity_destroy")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_entity_destroy(WorldHandle world, ulong entityId);
+    internal static partial EngineStatus engine_entity_spawn(WorldSafeHandle world, out ulong outEntityId);
 
     [LibraryImport(Lib, EntryPoint = "engine_component_get_abi")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static partial EngineError engine_component_get_abi(uint componentTypeId, ref NativeComponentAbi abi);
+    internal static partial EngineStatus engine_component_get_abi(uint componentTypeId, ref NativeComponentAbi abi);
 
     [LibraryImport(Lib, EntryPoint = "engine_component_set")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static unsafe partial EngineError engine_component_set(
-        WorldHandle world, ulong entityId, uint componentTypeId, void* data, nuint byteCount);
-
-    [LibraryImport(Lib, EntryPoint = "engine_component_get")]
-    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static unsafe partial EngineError engine_component_get(
-        WorldHandle world, ulong entityId, uint componentTypeId, void* outData, nuint byteCount);
+    internal static unsafe partial EngineStatus engine_component_set(
+        WorldSafeHandle world, ulong entityId, uint componentTypeId, void* data, nuint byteCount);
 
     [LibraryImport(Lib, EntryPoint = "engine_last_error")]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
-    internal static unsafe partial EngineError engine_last_error(byte* buffer, nuint capacity, out nuint outLength);
+    internal static unsafe partial EngineStatus engine_last_error(byte* buffer, nuint capacity, out nuint outLength);
 
-    /// <summary>UTF-8 last error of the calling thread (the native side is thread-local).</summary>
+    // Additive exports (append-only, same ENGINE_API_VERSION; marked as such in engine_abi.h).
+    [LibraryImport(Lib, EntryPoint = "engine_entity_destroy")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial EngineStatus engine_entity_destroy(WorldSafeHandle world, ulong entityId);
+
+    [LibraryImport(Lib, EntryPoint = "engine_component_get")]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static unsafe partial EngineStatus engine_component_get(
+        WorldSafeHandle world, ulong entityId, uint componentTypeId, void* outData, nuint byteCount);
+
+    /// <summary>UTF-8 last error of the calling thread (the native side is thread-local).
+    /// Asks for the length first, then reads the whole message: never a truncated sequence.</summary>
     internal static unsafe string LastErrorMessage()
     {
-        Span<byte> buffer = stackalloc byte[256];
+        var status = engine_last_error(null, (nuint)0, out var length);
+        if (status is not (EngineStatus.Ok or EngineStatus.BufferTooSmall)) return $"(no message: {status})";
+        if (length == 0) return string.Empty;
+        var buffer = new byte[checked((int)length + 1)];
         fixed (byte* p = buffer)
         {
-            var err = engine_last_error(p, (nuint)buffer.Length, out var length);
-            if (err != EngineError.Ok) return $"(no message: {err})";
-            var n = (int)Math.Min(length, (nuint)buffer.Length);
-            return Encoding.UTF8.GetString(buffer[..n]);
+            status = engine_last_error(p, (nuint)buffer.Length, out length);
+            if (status != EngineStatus.Ok) return $"(no message: {status})";
         }
+        return Encoding.UTF8.GetString(buffer, 0, (int)length);
     }
 }
 
@@ -164,59 +165,61 @@ internal static partial class NativeMethods
 // 3. SafeHandle wrappers: guaranteed release, correct destruction order.
 // =============================================================================
 
-/// <summary>Owning handle of the native engine instance.</summary>
+/// <summary>Owning handle of the native engine instance (EngineHandle*).</summary>
 public sealed class EngineSafeHandle : SafeHandle
 {
     private EngineSafeHandle() : base(IntPtr.Zero, ownsHandle: true) { }
 
     public override bool IsInvalid => handle == IntPtr.Zero;
 
-    public static EngineSafeHandle Create(uint maxWorlds, uint maxEntitiesPerWorld)
+    /// <summary>A native library of another ENGINE_API_VERSION answers AbiMismatch here.</summary>
+    public static EngineSafeHandle Create(uint flags = 0)
     {
-        var native = NativeMethods.engine_get_api_version();
-        if (native != NativeMethods.ApiVersion)
-            throw new EngineException(EngineError.VersionMismatch,
-                $"native engine_core API {native}, managed bridge expects {NativeMethods.ApiVersion}");
         var config = new NativeEngineConfig
         {
             StructSize = (uint)Unsafe.SizeOf<NativeEngineConfig>(),
             ApiVersion = NativeMethods.ApiVersion,
-            MaxWorlds = maxWorlds,
-            MaxEntitiesPerWorld = maxEntitiesPerWorld,
+            Flags = flags,
+            Reserved = 0,
         };
         var err = NativeMethods.engine_create(in config, out var raw);
         EngineException.ThrowIfError(err, nameof(NativeMethods.engine_create));
         if (raw == IntPtr.Zero)
-            throw new EngineException(EngineError.InvalidHandle, "engine_create returned success with a null handle");
+            throw new EngineException(EngineStatus.InternalError, "engine_create returned success with a null handle");
         var h = new EngineSafeHandle();
         h.SetHandle(raw);
         return h;
     }
 
     // Finalizer thread: never throw. Fails (returns false) only if a world is still alive, which
-    // the WorldHandle reference count makes impossible.
-    protected override bool ReleaseHandle() => NativeMethods.engine_destroy(handle) == EngineError.Ok;
+    // the WorldSafeHandle reference count makes impossible.
+    protected override bool ReleaseHandle() => NativeMethods.engine_destroy(handle) == EngineStatus.Ok;
 }
 
-/// <summary>Owning handle of a native world. Keeps its engine alive until released.</summary>
-public sealed class WorldHandle : SafeHandle
+/// <summary>Owning handle of a native world (WorldHandle*). Keeps its engine alive until released.</summary>
+public sealed class WorldSafeHandle : SafeHandle
 {
     private EngineSafeHandle? _engine;
 
-    private WorldHandle() : base(IntPtr.Zero, ownsHandle: true) { }
+    private WorldSafeHandle() : base(IntPtr.Zero, ownsHandle: true) { }
 
     public override bool IsInvalid => handle == IntPtr.Zero;
 
-    public static WorldHandle Create(EngineSafeHandle engine)
+    public static unsafe WorldSafeHandle Create(EngineSafeHandle engine, string name)
     {
         ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(name);
+        var utf8 = Encoding.UTF8.GetBytes(name);  // explicit length, no trailing NUL
         var added = false;
         engine.DangerousAddRef(ref added);  // released in ReleaseHandle
         try
         {
-            var err = NativeMethods.engine_world_create(engine, out var raw);
+            EngineStatus err;
+            IntPtr raw;
+            fixed (byte* p = utf8)
+                err = NativeMethods.engine_world_create(engine, p, (nuint)utf8.Length, out raw);
             EngineException.ThrowIfError(err, nameof(NativeMethods.engine_world_create));
-            var h = new WorldHandle { _engine = engine };
+            var h = new WorldSafeHandle { _engine = engine };
             h.SetHandle(raw);
             added = false;  // ownership of the reference moved to h
             return h;
@@ -229,14 +232,14 @@ public sealed class WorldHandle : SafeHandle
 
     protected override bool ReleaseHandle()
     {
-        var ok = NativeMethods.engine_world_destroy(handle) == EngineError.Ok;
+        var ok = NativeMethods.engine_world_destroy(handle) == EngineStatus.Ok;
         _engine?.DangerousRelease();
         _engine = null;
         return ok;
     }
 }
 
-/// <summary>Non-owning entity id: (generation &lt;&lt; 32) | (index + 1). 0 is invalid.</summary>
+/// <summary>Non-owning runtime entity id: (generation &lt;&lt; 32) | index. 0 is null. Persist GUIDs, never this.</summary>
 public readonly record struct EntityId(ulong Value)
 {
     public static EntityId Invalid => new(0UL);
@@ -258,16 +261,17 @@ public sealed class EngineComponentAbiAttribute(
     public ulong LayoutHash { get; } = layoutHash;
 }
 
-/// <summary>Mirror of EngineTransform (c_abi_bridge.h). Layout hash must match ENGINE_TRANSFORM_LAYOUT_HASH.</summary>
-[StructLayout(LayoutKind.Sequential, Pack = 4)]
-[EngineComponentAbi(componentTypeId: 1, nativeSize: 40, nativeAlignment: 4, abiVersion: 1, layoutHash: 0xcced8b569bc2d5f5UL)]
+/// <summary>Mirror of EngineTransform (engine_abi.h). Layout hash must match ENGINE_TRANSFORM_LAYOUT_HASH:
+/// FNV-1a 64 of "EngineTransform;position:f64x3@0;scale:f32@24;reserved:u32@28;size=32;align=8".</summary>
+[StructLayout(LayoutKind.Sequential, Pack = 8)]
+[EngineComponentAbi(componentTypeId: 1, nativeSize: 32, nativeAlignment: 8, abiVersion: 1, layoutHash: 0x70fcf155a888017cUL)]
 public struct Transform
 {
-    public float PositionX, PositionY, PositionZ;
-    public float RotationX, RotationY, RotationZ, RotationW;
-    public float ScaleX, ScaleY, ScaleZ;
+    public double PositionX, PositionY, PositionZ;  // metres, absolute (large-world coordinates)
+    public float Scale;                             // finite and > 0
+    public uint Reserved;                           // always 0
 
-    public static Transform Identity => new() { RotationW = 1f, ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f };
+    public static Transform Identity => new() { Scale = 1f };
 }
 
 internal static class ComponentAbi<T> where T : unmanaged
@@ -290,8 +294,8 @@ internal static class ComponentAbi<T> where T : unmanaged
         if (abi.AbiVersion == 0 || abi.LayoutHash == 0 ||
             native.ComponentTypeId != abi.ComponentTypeId ||
             native.AbiVersion != abi.AbiVersion ||
-            native.Size != (nuint)abi.NativeSize ||
-            native.Alignment != (nuint)abi.NativeAlignment ||
+            native.Size != (ulong)abi.NativeSize ||
+            native.Alignment != (uint)abi.NativeAlignment ||
             native.LayoutHash != abi.LayoutHash ||
             abi.NativeSize != Unsafe.SizeOf<T>() ||
             Marshal.SizeOf<T>() != Unsafe.SizeOf<T>())
@@ -308,14 +312,23 @@ internal static class ComponentAbi<T> where T : unmanaged
 public sealed class EngineSession : IDisposable
 {
     private readonly EngineSafeHandle _engine;
-    public WorldHandle World { get; }
+    public WorldSafeHandle World { get; }
     public UndoRedoStack History { get; }
 
-    public EngineSession(uint maxEntities = 4096, TimeSpan? mergeWindow = null, Func<TimeSpan>? clock = null)
+    public EngineSession(string worldName = "main", TimeSpan? mergeWindow = null, Func<TimeSpan>? clock = null)
     {
-        _engine = EngineSafeHandle.Create(maxWorlds: 1, maxEntitiesPerWorld: maxEntities);
-        World = WorldHandle.Create(_engine);
+        _engine = EngineSafeHandle.Create();
+        World = WorldSafeHandle.Create(_engine, worldName);
         History = new UndoRedoStack(mergeWindow ?? TimeSpan.FromMilliseconds(500), clock);
+    }
+
+    /// <summary>dt in seconds: finite and >= 0 (0 = paused step); the native side clamps > 0.25 s.</summary>
+    public void Tick(double dtSeconds)
+    {
+        ObjectDisposedException.ThrowIf(World.IsClosed, World);
+        if (!double.IsFinite(dtSeconds) || dtSeconds < 0) throw new ArgumentOutOfRangeException(nameof(dtSeconds));
+        var err = NativeMethods.engine_world_tick(World, dtSeconds);
+        EngineException.ThrowIfError(err, nameof(NativeMethods.engine_world_tick));
     }
 
     public EntityId Spawn()
@@ -612,7 +625,7 @@ public sealed class TransformViewModel : ViewModelBase
     public RelayCommand UndoCommand { get; }
     public RelayCommand RedoCommand { get; }
 
-    public float PositionX
+    public double PositionX
     {
         get => _session.GetComponent<Transform>(_entity).PositionX;
         set

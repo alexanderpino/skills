@@ -78,12 +78,12 @@ Never approve code you would not want to debug.
 
 | Forbidden | Why | Use instead |
 | --- | --- | --- |
-| `new` / `malloc` in a per-frame path | heap latency, fragmentation, lock contention | frame or scratch tier allocator (`assets/cpp/linear_allocator.h`, `assets/cpp/tlsf_allocator.h`) under `HOT_PATH_SCOPE` |
-| `std::shared_ptr` for gameplay references | atomic refcount traffic, unclear ownership, cycles | `Handle<Tag>` with generation check (`assets/cpp/handle_pool.h`) |
+| `new` / `malloc` in a per-frame path | heap latency, fragmentation, lock contention | M0 `engine::core::LinearAllocator` + `ScopedMarker` (scratch), `FrameArena` (frame), TLSF (`assets/cpp/tlsf_allocator.h`), budgets via `assets/cpp/linear_allocator.h`, under `HOT_PATH_SCOPE` |
+| `std::shared_ptr` for gameplay references | atomic refcount traffic, unclear ownership, cycles | M0 `engine::core::Handle<Tag>` + `HandlePool` (dense variant: `assets/cpp/handle_pool.h`) |
 | exceptions that violate the runtime error policy | binary size, hidden control flow, unbounded failure paths | `Result<T>` / `std::expected` |
 | virtual dispatch in an inner loop | indirect branch, no inlining | static polymorphism (CRTP, concepts), batch by type |
 | OOP god-class game object | cache-hostile, serial, opaque change detection | ECS components + systems with declared access |
-| synchronous asset load on the main thread | frame hitch, defeats streaming | async job + handle placeholder (`assets/cpp/job_system.h`) |
+| synchronous asset load on the main thread | frame hitch, defeats streaming | async job + handle placeholder (jobs blueprint API; impl `assets/cpp/job_system.h`, copied as `engine/jobs/src/job_system.cpp`) |
 | `std::unordered_map` in a hot path | node allocations, pointer chasing | open-addressing flat map |
 | `printf`-style logging every frame | stdio locks, formatting cost | ring-buffer binary logger, formatted off-thread |
 | platform `#if` in gameplay or rendering | HAL concerns leak upward, untestable branches | capability flags from `engine_pal` |

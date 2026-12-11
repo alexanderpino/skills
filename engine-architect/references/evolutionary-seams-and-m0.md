@@ -37,7 +37,7 @@ Invariants (one-way layers; `#ifdef` only in `engine_pal`):
 | `engine_pal` | `platform.h`, `pal_error.h`, `expected.h`, `clock.h`, `file.h`, `memory.h`, `debug.h`, `window.h` under `engine/platform/include/engine/platform/` |
 | `engine_core` | `assert.h` (`DEV_ASSERT`, `SHIP_ASSERT`, `FATAL_ASSERT`), `allocator.h` (tagged allocator seam), `handle.h` (`Handle<`), `strong_id.h` (`StrongID<`), `hot_path_guard.h` (`HOT_PATH_SCOPE` allocation counter), `profile.h` (`PROFILE_SCOPE`), `random.h`, `mock_clock.h`, `result.h`, `hash.h`, `macros.h` under `engine/core/include/engine/core/` |
 | `engine_systems` | `engine/input/include/engine/input/input.h` (`InputEvent`, `ActionType`, `ActionMap`, `ContextStack`, `InputSnapshot`, `serialize`/`deserialize`, `HapticCommand`, `InputSystem`, `IInputBackend`, `NullInput`); `engine/renderer/include/engine/renderer/renderer.h` (`RenderSnapshot`, `IRenderer`, `NullRenderer`, `CpuReferenceRenderer`); `engine/audio/include/engine/audio/audio.h` (`IAudio`, `NullAudio`); `engine/xr/include/engine/xr/xr.h` (`IXRBackend`, `NullXRBackend`) |
-| `engine_world` | `engine/ecs/include/engine/ecs/world.h` (`World`), `engine/ecs/include/engine/ecs/world_position.h` (`WorldPosition`, `SimScalar`); `engine/sim/include/engine/sim/fixed_timestep.h` (`FixedTimestep`), `engine/sim/include/engine/sim/extraction.h` (`extract_into`, `extract`) |
+| `engine_world` | `engine/ecs/include/engine/ecs/world.h` (`World`), `engine/ecs/include/engine/ecs/world_position.h` (`WorldPosition`, `SimScalar`); `engine/sim/include/engine/sim/fixed_timestep.h` (`FixedTimestep`), `engine/sim/include/engine/sim/extraction.h` (`extract_into`, `extract`, `interpolated_position`) |
 | `engine_app` | `game/src/main.cpp`: `--headless --frames --seed --input-script --print-hash --threads --capture --capture-stereo --xr --bench --json --backend --warp --d3d12-debug --validation-log --help` |
 
 ## 3. Seams
@@ -48,9 +48,11 @@ the topmost context that binds it consumes it. `InputSystem::sample(tick_time_ns
 before each simulation tick, consumes only events stamped at or before the tick time and snaps every
 value to its wire quantization grid, producing one immutable `InputSnapshot`: sampled just in time,
 never at the top of the frame. Action types: `Bool`, `Axis1D`, `Axis2D`, `Pose6DoF`. The snapshot is
-trivially copyable and bit-serializable (`serialize`/`deserialize`); replays are sequences of
-snapshots, so live play and replay see identical bits. Haptics run the other way: the sim emits
-`HapticCommand`s into presentation; they are never sim input. `NullInput` plays `--input-script` files.
+trivially copyable and bit-serializable (`serialize`/`deserialize`); replays are sequences of snapshots,
+so live play and replay see identical bits. Snapping is idempotent (quaternions use a canonical
+smallest-three encoding, stable at near ties), so a held pose never drifts between ticks. Haptics run
+the other way: the sim emits `HapticCommand`s into presentation; they are never sim input. `NullInput`
+polls nothing; the host parses `--input-script` files (`parse_input_script`) and pushes their events.
 
 **Null backends.** Every system seam has a backend that runs with no device: headless window, CPU
 reference renderer writing PPM, Null audio sink, `NullXRBackend` producing deterministic stereo from a
@@ -63,11 +65,14 @@ then narrows, so the renderer only ever receives camera-relative float32. Switch
 option and a rebuild, not a rewrite.
 
 **Sim-vs-render extraction boundary.** `FixedTimestep` steps the sim at `sim_tick_hz` with an
-accumulator. After the frame's last tick, `extract_into(world, alpha, snapshot)` reads the `World`
-(const), interpolates between the previous and current step by `alpha = accumulator / dt` (clamped to
-[0, 1]), converts to camera-relative floats and writes plain draw items into a `RenderSnapshot`. It
-never allocates. The renderer never sees the `World`, and the sim never waits on the renderer: this is
-what lets jobs, rollback and a GPU backend arrive later without touching game code.
+accumulator. After the frame's last tick, `extract_into(world, alpha, camera, snapshot)` reads the
+`World` (const), interpolates between the previous and current step by `alpha = accumulator / dt`
+(clamped to [0, 1]), converts to camera-relative floats and writes plain draw items into a
+`RenderSnapshot`. It never allocates. The camera is a render-time argument, late-latched by the host and
+never stored in the `World` or its state hash; a follow camera is `interpolated_position(world, target,
+alpha)`, so the target stays fixed on screen at every alpha. The renderer never sees the `World`, and
+the sim never waits on the renderer: this is what lets jobs, rollback and a GPU backend arrive later
+without touching game code.
 
 ## 4. M0 gates
 

@@ -1,27 +1,28 @@
-#ifndef ENGINE_TEMPLATE_MODULE_TEMPLATE_H
-#define ENGINE_TEMPLATE_MODULE_TEMPLATE_H
+#pragma once
 // =============================================================================
 // module_template.h — scaffold for one engine module: lifecycle + components + one system
 //
-// COPY TO: engine/<module>/include/engine/<module>/<module>.h and
-//          engine/<module>/src/<module>.cpp (from module_template.cpp), then rename:
-//          namespace engine::foo -> engine::<module>; Foo* -> <Module>*; "foo" strings.
-//          <module> must be a folder of the CMake layer target that owns it (engine_core,
-//          engine_systems, engine_world); never include a higher layer.
+// COPY TO: engine/foo/include/engine/foo/foo.h and engine/foo/src/foo.cpp (from
+//          module_template.cpp), then rename: folder and namespace foo -> <module>; Foo* ->
+//          <Module>*; "foo" strings. <module> must be a folder of the CMake layer target that owns
+//          it (engine_core, engine_systems, engine_world); never include a higher layer.
 // TESTS GO TO: tests/unit/<module>/<module>_test.cpp (labels: unit, degenerate).
 //
-// Rules this scaffold enforces (blueprints: core-memory-and-cpp23, world-ecs-and-lwc):
-//   - C++23, no exceptions: every fallible call returns Result<T> (engine::expected<T, FooError>).
-//     In-repo, swap FooError for engine::core::Error from <engine/core/result.h>.
+// Builds on M0 and redefines none of it (blueprints: core-memory-and-cpp23, world-ecs-and-lwc):
+//   - C++23, no exceptions: every fallible call returns engine::core::Result<T>
+//     (= engine::expected<T, core::Error>, which IS std::expected where the library has it) and
+//     builds errors with core::make_error(core::ErrorCode::..., "literal").
+//   - HOT_PATH_SCOPE() (engine/core/hot_path_guard.h) marks the per-frame path: the M0 allocation
+//     guard counts every heap allocation inside it, and the perf gate fails on > 0.
+//     PROFILE_SCOPE("name") (engine/core/profile.h) is the M0 zone macro. Both headers are
+//     included below, unconditionally: never #define either macro yourself.
 //   - No heap: init() receives its Persistent-tier storage; the system writes no memory it did
-//     not get as a span. HOT_PATH_SCOPE() marks the per-frame path (counted allocation guard).
+//     not get as a span.
 //   - Components are plain data: trivially copyable, standard layout, no pointers, no bool
 //     (use flag bits), size budgeted by static_assert. They live in ECS chunks, are memcpy'd
 //     across threads and hashed for replay.
 //   - Systems declare their access (reads / writes) so the scheduler can run non-conflicting
 //     systems in parallel and order conflicting ones deterministically.
-//   - PROFILE_SCOPE / HOT_PATH_SCOPE come from <engine/core/profile.h> / <engine/core/hot_path_guard.h>
-//     when included first; otherwise they compile to nothing (zero cost).
 // =============================================================================
 
 #include <array>
@@ -29,45 +30,14 @@
 #include <cstdint>
 #include <span>
 #include <type_traits>
-#include <version>
 
-#ifndef ENGINE_TEMPLATE_EXPECTED_SHIM
-#define ENGINE_TEMPLATE_EXPECTED_SHIM
-#if __has_include(<engine/platform/expected.h>)
-#include <engine/platform/expected.h>  // engine repo: always this one
-#elif defined(__cpp_lib_expected) && __cpp_lib_expected >= 202211L
-#include <expected>
-namespace engine {
-using std::expected;
-using std::unexpected;
-}  // namespace engine
-#elif __has_include("expected_shim.h")
-#include "expected_shim.h"  // stand-alone compile of the skill's template folder only
-#else
-#error "std::expected unavailable (clang < 19 with libstdc++ 13): build inside the engine repo, which provides <engine/platform/expected.h>"
-#endif
-#endif  // ENGINE_TEMPLATE_EXPECTED_SHIM
-
-#ifndef PROFILE_SCOPE
-#define PROFILE_SCOPE(name_literal) static_cast<void>(0)
-#endif
-#ifndef HOT_PATH_SCOPE
-#define HOT_PATH_SCOPE() static_cast<void>(0)
-#endif
+#include <engine/core/hot_path_guard.h>
+#include <engine/core/profile.h>
+#include <engine/core/result.h>
 
 namespace engine::foo {
 
-enum class FooError : std::uint8_t {
-  InvalidArgument,     // NaN/negative dt, mismatched spans, bad config
-  OutOfMemory,         // persistent storage too small for the configured capacity
-  CapacityExceeded,    // resource table full
-  AlreadyInitialized,  // init() twice without shutdown()
-  NotInitialized,      // call before init() or after shutdown()
-  NotFound,            // resource id unknown
-};
-
-template <class T>
-using Result = engine::expected<T, FooError>;
+using core::Result;
 
 // Stable id of a module-owned resource. 0 is invalid. Never an index into an unstable array.
 enum class FooResourceId : std::uint32_t { Invalid = 0 };
@@ -123,7 +93,8 @@ class FooModule {
     return std::size_t{config.max_resources} * sizeof(FooResource);
   }
 
-  // Errors: AlreadyInitialized, InvalidArgument (capacity 0 or misaligned storage), OutOfMemory.
+  // Errors: InvalidState (already initialised), InvalidArgument (capacity 0 or misaligned storage),
+  // OutOfMemory (storage smaller than storage_bytes(config)).
   [[nodiscard]] Result<void> init(const FooConfig& config, std::span<std::byte> persistent) noexcept;
   // Idempotent: shutting down a module that is not initialised succeeds.
   [[nodiscard]] Result<void> shutdown() noexcept;
@@ -182,4 +153,3 @@ class FooSystem {
 
 }  // namespace engine::foo
 
-#endif  // ENGINE_TEMPLATE_MODULE_TEMPLATE_H

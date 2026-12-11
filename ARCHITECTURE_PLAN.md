@@ -149,7 +149,7 @@ engine-builder/
 └── assets/
     ├── schemas/*.schema.json                 # identical copy
     ├── templates/asset-request-brief.example.json
-    ├── cpp/      module_template.h/.cpp, linear_allocator.h, tlsf_allocator.h, handle_pool.h, job_system.h, shader_interop.h, c_abi_bridge.h
+    ├── cpp/      module_template.h/.cpp, alloc_error.h, export.h, linear_allocator.h, tlsf_allocator.h, handle_pool.h, job_system.h, shader_interop.h, c_abi_bridge.h
     ├── shaders/  bindless_template.hlsl, bindless_template.slang, hzb_reduce.hlsl
     ├── csharp/   EditorBridge.cs
     └── python/   asset_cooker.py
@@ -308,7 +308,7 @@ The greenfield skeleton uses the widely used `engine/<module>/{include,src}` + `
 | G | reference-architecture catalog (data + schema + guide) — added after user review: prune, don't re-research | schema + coverage checks |
 | D | architect references (8) | line budget + path + vendor checks |
 | E1–E4 | 16 blueprints | line budget + invariant tokens |
-| F | builder references (3) + `assets/{cpp,shaders,csharp,python}` | `g++ -fsyntax-only -std=c++23`, `python -m py_compile` |
+| F | builder references (3) + `assets/{cpp,shaders,csharp,python}` | check 11: every C++ asset compiled as a TU inside the M0 include tree (g++ and clang++), ABI/interop/TSAN probes, `EditorBridge.cs` built when dotnet is present; `python -m py_compile` |
 | lead | both `SKILL.md`, `validate_skills.py`, integration, `VERIFICATION_REPORT.md` | validator 100% |
 
 ---

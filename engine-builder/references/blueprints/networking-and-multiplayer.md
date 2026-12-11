@@ -20,10 +20,8 @@ Net code touches the sim only at the fixed-tick boundary (`FixedTimestep`), via 
 | tier3 `mmo_online_world` | server-authoritative @ 20 Hz + interest management, zoned servers | server meshing only with an ops team (§9) | authoritative without prediction |
 | `networking = none` | `engine/net/` absent; keep `InputSnapshot` the only sim input so a model can be added later | — | — |
 
-Legacy matrix (players · cheat tolerance · latency → model): 2–8 · high · any → P2P lockstep or rollback; 2–64 · low ·
-< 100 ms → client-server authoritative; 64–256 · low · < 100 ms → dedicated instance; 500+ · low · < 150 ms → server mesh /
-sharded (tier3-only); 10 000+ · low · MMO-range → zoned client-server + cross-zone services. Without prediction own actions
-cost 1×RTT. P2P needs NAT traversal (STUN/TURN or a platform relay) and host migration when a host exists.
+Legacy matrix (players · cheat tolerance · latency → model): 2–8 · high · any → P2P lockstep or rollback; 2–64 · low · < 100 ms → client-server authoritative; 64–256 · low · < 100 ms → dedicated instance;
+500+ · low · < 150 ms → server mesh / sharded (tier3-only); 10 000+ · low · MMO-range → zoned client-server + cross-zone services. Without prediction own actions cost 1×RTT. P2P needs NAT traversal (STUN/TURN or a platform relay) and host migration when a host exists.
 
 ## 1. Shared rules for every model
 
@@ -41,13 +39,13 @@ restore the snapshot of that frame and re-simulate to the present. Rule of thumb
   `(B − T_render − T_tick − T_save) / D`. Example: B = 16.67 ms, T_render = 10 ms, D = 8 ⇒ T_tick + T_save ≤ 0.74 ms.
   Full-depth rollbacks must be rare; amortise recovery over frames only if delayed convergence is acceptable.
 - **Snapshots:** every frame into a ring of D + 1 (memory = (D + 1) × S_state, inline in `RollbackSession`: heap or arena, never
-  the stack); serialise only sim state (ECS sim
-  components + physics `save_state`). Legacy alternative "full snapshot every N = 30 frames, resim from nearest" only
-  when T_save ≫ T_tick, and then the resim bound uses the snapshot distance, not D.
+  the stack); serialise only sim state (ECS sim components + physics `save_state`). Legacy alternative "full snapshot every
+  N = 30 frames, resim from nearest" only when T_save ≫ T_tick, and then the resim bound uses the snapshot distance, not D.
 - **Time sync:** a peer ahead by > 1 frame (local − remote estimate − RTT/2) skips one tick per 60 frames; hard stop at
   `frame ≥ min_confirmed + D` (`StalledTooFarAhead`).
-- **Desync:** piggyback `(f, *hash_at(f))` with `f = min(min_confirmed(), frame()) − 1` on every packet and compare. Recovery: log
-  the frame, dump both states, user-facing reconnect; resync from a host snapshot only if its format is portable across peers.
+- **Desync:** after an `advance()` that returned `Ticked` (pending rollback applied), `f = min(min_confirmed(), frame()) − 1`;
+  piggyback `(f, h)` only `if (min_confirmed() > 0) if (auto h = hash_at(f))` — no hash before frame 0 is confirmed — and
+  compare. Recovery: log the frame, dump both states, reconnect; resync from a host snapshot only if its format is portable.
 
 ```cpp
 // engine/net/include/engine/net/rollback_session.h
@@ -82,9 +80,10 @@ class RollbackSession {
 public:
     explicit RollbackSession(Sim& sim) noexcept : sim_(sim) { for (auto& row : known_) row.fill(kNone); newest_.fill(kNone); }
     // Local input: frame() + input_delay, before advance(). Remote: any order; duplicates/ancient/far-future ignored.
-    // Far-future bound: slot frame % kRing must not alias a frame still inside the rollback window (≥ frame_ − kMaxRollback).
+    // Accept [confirmed_[p], frame_ + kRing − kMaxRollback): ≤ kRing wide since the stall rule keeps confirmed_ ≥ frame_ −
+    // kMaxRollback, so no slot aliases a rollback-window frame and a late confirmed frame never overwrites frame + kRing.
     void add_input(std::size_t player, std::uint32_t frame, const In& in) noexcept {
-        if (player >= kPlayers || frame + kRing <= frame_ || frame >= frame_ + (kRing - kMaxRollback)) return;
+        if (player >= kPlayers || frame < confirmed_[player] || frame >= frame_ + (kRing - kMaxRollback)) return;
         const std::size_t i = frame % kRing;
         if (known_[i][player] == frame) return;
         if (frame < frame_ && !(inputs_[i][player] == in) && frame < rollback_to_) rollback_to_ = frame;  // mispredicted
@@ -130,8 +129,7 @@ private:
 } // namespace engine::net
 ```
 
-Physics inside rollback: Jolt `SaveState/RestoreState` (bodies added/removed inside the window must be re-created by the
-ECS restore), Box2D v3.2 snapshot API is experimental (pin + probe), or own fixed-point kinematics (fighters).
+Physics inside rollback: Jolt `SaveState/RestoreState` (bodies added/removed inside the window must be re-created by the ECS restore), Box2D v3.2 snapshot API is experimental (pin + probe), or own fixed-point kinematics (fighters).
 
 ## 3. Deterministic lockstep (RTS)
 
@@ -384,10 +382,8 @@ inline void update_interest(Pos2 c, float r_enter, float r_leave, std::span<cons
 
 ## 9. Server meshing (tier3-only)
 
-Each entity's authority lives on one node; others keep read-only proxies. Handoff = two-phase commit over the datacenter
-backbone (TCP/QUIC): source serialises, destination deserialises + ACKs, source drops; ~100 ms co-simulation window; 50–100 m
-boundary overlap (both read, one writes). **Do not build without a dedicated ops team** (deploy, autoscale, observability,
-on-call); the architect's scope rule pushes back unless team ≥ 30. Everyone else: zoned servers + interest management.
+Each entity's authority lives on one node; others keep read-only proxies. Handoff = two-phase commit over the datacenter backbone (TCP/QUIC): source serialises, destination deserialises + ACKs, source drops;
+~100 ms co-simulation window; 50–100 m boundary overlap (both read, one writes). **Do not build without a dedicated ops team** (deploy, autoscale, observability, on-call); the architect's scope rule pushes back unless team ≥ 30. Everyone else: zoned servers + interest management.
 
 ## Forbidden in this domain
 
@@ -420,10 +416,14 @@ Unit tests (`tests/unit/net_*`, ctest label `unit`; degenerate cases also `degen
   the decoded value; `net_smallest3_roundtrip`: 200 000 random
   unit quaternions, angle error ≤ 0.1° (authoring run: 0.0685° worst, float32 limited); q and −q decode equal; identity exact.
 - `net_sequence_wrap` (0 > 65535; 32 768 boundary); `net_token_bucket` (300 at t = 0 ⇒ 200 pass; +1 000 ms ⇒ 60; time backwards ⇒ 0).
-- `net_rollback_equivalence`: 2 players, 600 frames, remote input for frame f arriving before `advance()` of f + 0…8 ⇒
-  no stall and `*hash_at(599)` equals the no-network reference sim's hash at the start of frame 599 (`hash_at(600)` is nullopt); f + 9 ⇒ `StalledTooFarAhead` yet the same final hash;
-  duplicate, out-of-order, ancient (frame + 64 ≤ current), far-future (≥ current + 64 − kMaxRollback, incl. a +63 frame that
-  would alias frame − 1) and `UINT32_MAX` frames ignored; `save` returning 0 ⇒ `SnapshotFailed`.
+- `net_rollback_equivalence`: 2 players, per-frame varying inputs; at wall tick w remote inputs for frames ≤ w − d arrive,
+  then `advance()`. d = 0…8 ⇒ no stall and, after every advance with `min_confirmed() > 0`, `*hash_at(c)` (c = min(min_confirmed(),
+  frame()) − 1) equals the no-network reference hash at the start of c; at frame 600 deliver all remaining inputs, `advance()`
+  once ⇒ `*hash_at(599)` equals the reference (before the drain frames 600 − d…599 may still hold predictions). d = 9 ⇒
+  `StalledTooFarAhead` on some ticks, run until frame 600, same result. Frame 0 with no remote input ⇒ `min_confirmed() == 0`,
+  `hash_at(UINT32_MAX)` nullopt, no hash sent. Ignored (hash unchanged): duplicate, out-of-order, a late copy of frame
+  current − 58 whose slot already holds current + 6 (remote 6 ahead), ancient, far-future (≥ current + 64 − kMaxRollback,
+  incl. a +63 frame that would alias frame − 1), `UINT32_MAX`; `save` returning 0 ⇒ `SnapshotFailed`.
 - `net_desync_detected`: flip one bit of one peer's state ⇒ mismatch on the first confirmed frame after the flip.
 - `net_prediction_reconcile`: misprediction at frame 10 ⇒ `sim()` equals server reference after reconcile; `acked ≥ next`
   or older than 128 ⇒ snap; 0.06 m error reconciles, 0.04 m does not.

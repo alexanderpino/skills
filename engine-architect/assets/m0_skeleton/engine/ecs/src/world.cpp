@@ -44,6 +44,13 @@ Result<const Transform*> World::transform(Entity e) const noexcept {
   return &transforms_[e.index];
 }
 
+Result<const Transform*> World::previous_transform(Entity e) const noexcept {
+  if (!entities_.contains(e)) {
+    return core::make_error(core::ErrorCode::StaleHandle, "World: dead entity");
+  }
+  return &previous_[e.index];
+}
+
 Result<Velocity*> World::velocity(Entity e) noexcept {
   if (!entities_.contains(e)) {
     return core::make_error(core::ErrorCode::StaleHandle, "World: dead entity");
@@ -82,9 +89,6 @@ std::uint64_t World::state_hash() const noexcept {
     h.add(r.primitive);
     h.add(r.depth);
   });
-  h.add(camera_.x);
-  h.add(camera_.y);
-  h.add(camera_.z);
   return h.digest();
 }
 

@@ -1,15 +1,19 @@
 // =============================================================================
 // hzb_reduce.hlsl — Hierarchical-Z pyramid build for a REVERSE-Z depth buffer
-// (blueprint: frame-graph-and-gpu-driven, two-phase occlusion culling)
+// (blueprint: frame-graph-and-gpu-driven §7, two-phase occlusion culling)
 //
 // COPY TO: engine/shaders/src/hzb_reduce.hlsl
-//   Root constants: HzbReduceConstants in assets/cpp/shader_interop.h (32 B, static_asserted).
-// D3D12:  dxc -T cs_6_6 -E CSMain -HV 2021 -Zpr -I engine/shaders/include/engine/shaders \
+//   Root constants: HzbReduceConstants in assets/cpp/shader_interop.h (32 B, static_asserted) in the
+//   engine's ONE root signature (hal-rhi-and-shaders §4: b0 = 8 root constants, b1 = per-frame CBV).
+//   Bindless only: every texture comes from ResourceDescriptorHeap, one index space on every backend.
+// D3D12:  dxc -T cs_6_6 -E CSMain -HV 2021 -Zpr -WX -I engine/shaders/include/engine/shaders \
 //             -Fo build/shaders/hzb_reduce.dxil engine/shaders/src/hzb_reduce.hlsl
-// Vulkan: dxc -T cs_6_6 -E CSMain -spirv -fspv-target-env=vulkan1.3 -Zpr -D SI_VULKAN=1 \
+//         (same with -E CSCopyDepth, plus -D HZB_DEPTH_MSAA=1 for a multisampled depth buffer)
+// Vulkan: dxc -T cs_6_6 -E CSMain -HV 2021 -Zpr -WX -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout \
+//             -fvk-bind-sampler-heap 0 0 -fvk-bind-resource-heap 2 0 -fvk-bind-counter-heap 3 0 \
 //             -I engine/shaders/include/engine/shaders -Fo build/shaders/hzb_reduce.spv engine/shaders/src/hzb_reduce.hlsl
-//         or slangc hzb_reduce.hlsl -entry CSMain -stage compute -target spirv -D SI_VULKAN=1
-//         -matrix-layout-row-major -I engine/shaders/include/engine/shaders -o hzb_reduce.spv
+//         (DXC's default heap emulation; the flags are the hal-rhi-and-shaders §10 command line). A Slang
+//         port reads DescriptorHandle<T> like bindless_template.slang (Slang has no ResourceDescriptorHeap).
 //
 // Why MIN: reverse-Z maps near -> 1.0 and far -> 0.0, so the FARTHEST depth in a footprint is
 // the SMALLEST value. A conservative HZB texel must store the farthest occluder depth of its
@@ -18,10 +22,11 @@
 // under reverse-Z) is still farther (smaller) than the farthest occluder (HZB min) over the
 // whole screen rectangle it covers.
 //
-// Mip chain: dispatch once per destination mip, ceil(DstSize / 8) groups, with
-//   DstSize = max(1, SrcSize >> 1) per axis. Mip 0 of the HZB is reduced from the depth buffer
-//   itself (SrcTex = depth SRV). Insert a UAV -> SRV barrier on the written mip between
-//   dispatches (the frame graph does this from the declared reads/writes).
+// Mip chain (same as the blueprint): HZB mip 0 = the depth buffer at FULL size, copied by
+// CSCopyDepth (DstSize = SrcSize; with HZB_DEPTH_MSAA the copy is the min over all samples).
+// Mips >= 1: one CSMain dispatch each, ceil(DstSize / 8) groups, DstSize = max(1, SrcSize >> 1)
+// per axis. Insert a UAV -> SRV barrier on the written mip between dispatches (the frame graph
+// does this from the declared per-mip reads/writes).
 // Odd sizes: when SrcSize.x is odd, the last destination column also covers source column
 //   2x+2 (likewise rows); with both odd the last texel reduces a 3x3 footprint. Without this the
 //   last source row/column is silently dropped and the pyramid is no longer conservative.
@@ -32,15 +37,14 @@
 
 #include "shader_interop.h"
 
-#if defined(SI_VULKAN)
-[[vk::push_constant]] ConstantBuffer<HzbReduceConstants> g_Hzb;
-[[vk::binding(0, 0)]] Texture2D<float> g_SrcMips[];
-[[vk::binding(1, 0)]] RWTexture2D<float> g_DstMips[];
+[[vk::push_constant]] ConstantBuffer<HzbReduceConstants> g_Hzb : register(b0);
+
+#if defined(__spirv__)  // DXC defines __spirv__ under -spirv: the root signature is a DXIL-only concept
 #define HZB_ROOT_SIGNATURE
 #else
-ConstantBuffer<HzbReduceConstants> g_Hzb : register(b0);
-#define HZB_ROOT_SIGNATURE \
-    [RootSignature("RootFlags(CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants = 8, b0)")]
+#define HZB_ROOT_SIGNATURE                                                                            \
+    [RootSignature("RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | " \
+                   "SAMPLER_HEAP_DIRECTLY_INDEXED), RootConstants(num32BitConstants = 8, b0), CBV(b1)")]
 #endif
 
 float LoadClamped(Texture2D<float> src, int2 p, int2 maxCoord)
@@ -48,6 +52,35 @@ float LoadClamped(Texture2D<float> src, int2 p, int2 maxCoord)
     return src.Load(int3(clamp(p, int2(0, 0), maxCoord), 0));
 }
 
+// HZB mip 0: a full-size copy of the depth buffer (SrcTex = depth SRV, DstTex = HZB mip 0 UAV,
+// DstSize = SrcSize). Not a reduction: the occlusion test indexes mip m with (pixel >> m), which
+// is only right when mip 0 has exactly the depth buffer's size.
+HZB_ROOT_SIGNATURE
+[numthreads(8, 8, 1)]
+void CSCopyDepth(uint3 dtid : SV_DispatchThreadID)
+{
+    if (any(dtid.xy >= g_Hzb.DstSize))
+    {
+        return;  // partial edge groups
+    }
+    RWTexture2D<float> dst = ResourceDescriptorHeap[g_Hzb.DstTex];
+#if defined(HZB_DEPTH_MSAA)
+    Texture2DMS<float> src = ResourceDescriptorHeap[g_Hzb.SrcTex];
+    uint width, height, samples;
+    src.GetDimensions(width, height, samples);
+    float farthest = src.Load(int2(dtid.xy), 0);
+    for (uint s = 1; s < samples; ++s)
+    {
+        farthest = min(farthest, src.Load(int2(dtid.xy), s));  // MSAA resolve with MIN: farthest sample
+    }
+    dst[dtid.xy] = farthest;
+#else
+    Texture2D<float> src = ResourceDescriptorHeap[g_Hzb.SrcTex];
+    dst[dtid.xy] = src.Load(int3(dtid.xy, 0));
+#endif
+}
+
+// HZB mip n+1 from mip n (min reduction with odd-edge folding).
 HZB_ROOT_SIGNATURE
 [numthreads(8, 8, 1)]
 void CSMain(uint3 dtid : SV_DispatchThreadID)
@@ -56,13 +89,8 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     {
         return;  // partial edge groups
     }
-#if defined(SI_VULKAN)
-    Texture2D<float> src = g_SrcMips[g_Hzb.SrcTex];
-    RWTexture2D<float> dst = g_DstMips[g_Hzb.DstTex];
-#else
     Texture2D<float> src = ResourceDescriptorHeap[g_Hzb.SrcTex];
     RWTexture2D<float> dst = ResourceDescriptorHeap[g_Hzb.DstTex];
-#endif
     const int2 maxCoord = int2(g_Hzb.SrcSize) - 1;
     const int2 base = int2(dtid.xy) * 2;
 
@@ -88,21 +116,25 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     dst[dtid.xy] = farthest;
 }
 
-// Conservative occlusion query against a min-reduced reverse-Z HZB.
+// Conservative occlusion query against a min-reduced reverse-Z HZB whose mip 0 IS the depth size.
 //   uvMin/uvMax : screen-space bounds of the object in [0,1] (already clipped to the screen)
 //   nearestZ    : the object's NEAREST depth = its MAXIMUM reverse-Z depth
-//   hzb0Size    : size of HZB mip 0 in texels; mipCount : levels in the chain
+//   depthSize   : size of the depth buffer = HZB mip 0 in texels; mipCount : levels in the chain
 // Picks the mip where the rectangle spans at most 2x2 texels, samples those 4 texels and returns
 // true only when the object lies entirely behind the farthest occluder.
-bool HzbIsOccluded(Texture2D<float> hzb, float2 uvMin, float2 uvMax, float nearestZ, uint2 hzb0Size, uint mipCount)
+// Indexing: with floor-halving and odd edges folded into the last texel, texel k of mip m covers
+// pixels [k << m, (k + 1) << m) (the last texel also covers the folded remainder). So convert to
+// PIXELS first and shift, clamping to the last texel. Do not use uv * mipSize: mip sizes are
+// floored (1080 rows -> 67 at mip 4), so pixel 96 (texel 96 >> 4 = 6) would be read from texel 5
+// and a visible object can be culled.
+bool HzbIsOccluded(Texture2D<float> hzb, float2 uvMin, float2 uvMax, float nearestZ, uint2 depthSize, uint mipCount)
 {
-    const float2 extentTexels = (uvMax - uvMin) * float2(hzb0Size);
+    const float2 extentTexels = (uvMax - uvMin) * float2(depthSize);
     const float longest = max(max(extentTexels.x, extentTexels.y), 1.0f);
     const uint mip = min((uint)ceil(log2(longest)), mipCount - 1);
-    const uint2 mipSize = max(hzb0Size >> mip, uint2(1, 1));
-    const int2 maxCoord = int2(mipSize) - 1;
-    const int2 p0 = clamp(int2(uvMin * float2(mipSize)), int2(0, 0), maxCoord);
-    const int2 p1 = clamp(int2(uvMax * float2(mipSize)), int2(0, 0), maxCoord);
+    const uint2 lastTexel = max(depthSize >> mip, uint2(1, 1)) - 1;
+    const uint2 p0 = min(uint2(uvMin * float2(depthSize)) >> mip, lastTexel);
+    const uint2 p1 = min(uint2(uvMax * float2(depthSize)) >> mip, lastTexel);
     const float occluderFarthest = min(min(hzb.Load(int3(p0, mip)), hzb.Load(int3(p1.x, p0.y, mip))),
                                        min(hzb.Load(int3(p0.x, p1.y, mip)), hzb.Load(int3(p1, mip))));
     return nearestZ < occluderFarthest;  // reverse-Z: smaller = farther

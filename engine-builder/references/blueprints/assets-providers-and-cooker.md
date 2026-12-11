@@ -27,10 +27,10 @@ never trusts its inputs. `engine/assets/` + `engine/io/` → `engine_systems` (r
 
 ```
 art_source/<dir>/   tool-native project files, kept by providers; NEVER read by runtime or cooker
-      │  provider export (one file per brief, exactly brief.target_path)
-assets/raw/         interchange only: .glb/.gltf, OpenPBR 1.1 JSON, MaterialX 1.39 .mtlx, PNG/EXR, PNG+JSON atlas, PCM .wav, .ttf/.otf
-      │  asset_lint (blocking) → engine_cook (deterministic, DDC-keyed)
-assets/cooked/<platform>/<ab>/<cd>/<64-hex>.bin   + assets/cooked/<platform>/manifest.json (GUID → key, type, deps)
+      │  provider export (one file per brief: brief.target_path, + <target>.meta.json sidecar for PNG)
+assets/raw/         interchange only: .glb/.gltf, *.openpbr.json, MaterialX 1.39 .mtlx, PNG/EXR, PNG + *.atlas.json, PCM .wav, .ttf/.otf
+      │  asset_lint (blocking) → asset_cooker.py + engine_cook (deterministic, DDC-keyed); GUIDs: assets/asset_guids.json
+assets/cooked/<platform>/<ab>/<cd>/<64-hex key>.bin + manifest.json (GUID → key, output hash, type, dep GUIDs) + reload.json
       │  engine/io (async reads, hash-verified)
 runtime: AssetTable (stable GUID → Handle<Tag>)
 ```
@@ -40,15 +40,16 @@ Conventions every provider and every check uses (glTF 2.0 already mandates the f
 | Convention | Value | Enforced by |
 | --- | --- | --- |
 | Up / handedness / unit | +Y up, right-handed, 1 unit = 1 m | AL001, AL002 |
-| Front of a glTF asset | +Z (glTF 2.0); brief `forward_axis` (builder_ctl default `-Z`) — the cook bakes `R_y(π)` once when they differ and records it in cook params (DDC key) | cook params |
+| Front of a glTF asset | providers always export glTF-conformant +Z front (never pre-rotated); brief `forward_axis` is the engine's runtime forward (builder_ctl: `-Z`) — the cook bakes `R_y(π)` once when it is `-Z` and records it in cook params (DDC key) | cook params |
 | Tangents | MikkTSpace; `TANGENT.w ∈ {−1,+1}`; bitangent `B = w · (N × T)` | AL003 |
 | Normal maps | `+Y_opengl` canonical (glTF: +X right, +Y up, +Z out); `-Y_directx` converted at cook: `G' = 1 − G` (8-bit `255 − g`, 16-bit `65535 − g`, float `−g` on decoded `[−1,1]`) | AL005 |
 | Skinning | ≤ 4 influences (`max_influences` 8 only by brief), weights normalised | AL006, AL007 |
-| Colour space | `base_color`, emissive, UI: sRGB; normal, ORM, metal, rough, height, masks: Linear | AL011 |
+| Colour space | brief `color_spaces` (defaults: `base_color`, emissive, UI sRGB; normal, ORM, metal, rough, height, masks Linear), recorded by the provider in `<file>.png.meta.json` | AL011 |
 | Audio | PCM `.wav`, 44 100 or 48 000 Hz, 1–2 channels | AL014 |
 
 Invariants: shipping runtime never opens `art_source/` or `assets/raw/` (dev builds read `assets/raw/` only on rung 2);
-a provider writes exactly `brief.target_path` under `assets/raw/` (AL018); no DCC-native format enters `assets/raw/`.
+a provider writes exactly `brief.target_path` (+ its `.meta.json` sidecar for PNG) under `assets/raw/` (AL018); no
+DCC-native format enters `assets/raw/`.
 
 ## 2. Asset Request Brief lifecycle (tool-agnostic)
 
@@ -58,9 +59,9 @@ builder_ctl.py brief --role R --target-path assets/raw/<path> --format F [--max-
    │ .engine/content-providers.json whose formats_out ∋ F
    ▼
 provider by kind: sibling_skill(80) | mcp_tool(70) | cli(60) | agent_role(50) | procedural_fallback(0)
-   │ writes brief.target_path (+ optional art_source/<dir>/ project), nothing else
+   │ writes brief.target_path (PNG: + sidecar; + optional art_source/<dir>/ project), nothing else
    ▼
-python3 tools/validators/asset_lint.py <target_path> --json  ── 0 errors ──► cook ► commit with the milestone
+brief.lint_cmd = asset_lint.py <target_path> --briefs .engine/briefs --json  ── 0 errors ──► cook ► commit
    │ errors
    ▼
 .engine/briefs/AB-NNNN.round<r>.json (diagnostics) ─► same provider, re-export   (r = 1..3)
@@ -73,61 +74,50 @@ procedural_fallback: python3 tools/asset-pipeline/procedural_assets.py → lint 
   never a product name in code or prompts. `agent_role` = a content-capable host role invoked as a subagent with the brief.
 - Max 3 rounds per brief; round 4 is always `procedural_fallback`, which is lint-clean by construction and deterministic
   (`procedural_assets.py --out DIR --lint-with tools/validators/asset_lint.py --verify-deterministic`).
-- A binding's `verified` turns true only after one of its exports passed lint. Diagnostics are machine-actionable; every error names rule, location, measured value, limit and fix:
+- A binding's `verified` turns true only after one of its exports passed lint. The round file is the `lint_cmd` JSON
+  plus the brief fields; `errors`/`warnings` are counts (what `verify.py` reads), each diagnostic names its table row:
 
 ```json
-{"brief_id": "AB-0007", "round": 2, "provider_id": "cli:mesh-tool", "errors": [
-  {"rule": "AL006", "where": "mesh 0 / primitive 0 / vertex 113", "measured": 0.97, "limit": "|sum(w) - 1| <= 0.001",
-   "fix": "renormalise skin weights before export"}], "warnings": []}
+{"brief_id": "AB-0007", "round": 2, "provider_id": "cli:mesh-tool", "files_checked": 1, "files_skipped": 0,
+ "errors": 1, "warnings": 0, "diagnostics": [{"file": "assets/raw/chars/hero.glb", "rule": "gltf.skin_weights",
+ "al": "AL006", "severity": "error", "message": "mesh 0 ('hero') primitive 0: 113 vertex weight set(s) do not sum to 1 +/- 0.001",
+ "fix_hint": "Normalise skin weights on export (sum of all influences = 1)."}]}
 ```
 
-## 3. `asset_lint` rules (`tools/validators/asset_lint.py`, stdlib only, `--json`, exit 1 on any error)
+## 3. `asset_lint` rules (`tools/validators/asset_lint.py`, shipped by M0; stdlib only, `--json`, exit 1 on any error)
 
-| Rule | Check (exact) | Severity |
-| --- | --- | --- |
-| AL001 unit scale | scene AABB `e = max(extent)`; with an expected size `s` (brief notes/acceptance): error if `e > 10·s` or `e < s/10` (cm/mm exports land at 100×/1000×); without `s`: warn if `e ∉ [0.01, 1000]` m | error / warn |
-| AL002 up axis | role `skeletal_anim_3d`: rest-pose Y-extent ≥ max(X, Z)-extent, else warn "Z-up export" | warn |
-| AL003 tangents | `w ∈ {−1, +1}` exactly; `| ‖t.xyz‖ − 1 | ≤ 1e-3`; `|n·t| ≤ 1e-3`; missing `TANGENT` with a normal texture ⇒ info (cook generates MikkTSpace) | error |
-| AL004 normal map | decode `n = 2c − 1`; ≥ 99% texels satisfy `| ‖n‖ − 1 | ≤ 0.1` and mean `n.z > 0` (fails for sRGB-encoded or non-normal images) | error |
-| AL005 Y convention | brief `normal_map_y`; `-Y_directx` ⇒ cook flips G; never guessed from file names | info |
-| AL006 weights | every `w ≥ 0`; `|Σw − 1| ≤ 1e-3` (float); normalised ints: `w = q/qmax` (255 or 65535), tolerance `k/(2·qmax)` for `k` influences (½ LSB each) | error |
-| AL007 influences | count of `w > 0` over all `JOINTS_n/WEIGHTS_n` sets ≤ `max_influences` (default 4) | error |
-| AL008 joints | joint index < `skin.joints` length; joint count ≤ `max_bones` | error |
-| AL009 manifold | each undirected edge in ≤ 2 triangles; each directed edge ≤ 1 (consistent winding); acceptance "watertight" ⇒ every undirected edge exactly 2 | error |
-| AL010 degenerate | `i0 ≠ i1 ≠ i2 ≠ i0` and `½‖(b−a)×(c−a)‖ > 1e-12` m² | error |
-| AL011 colour space | slot usage matches brief `color_spaces`; one image used in an sRGB slot and a Linear slot ⇒ error | error |
-| AL012 dimensions | BCn / ASTC 4×4 targets: `w % 4 == 0 && h % 4 == 0`; power of two unless tagged UI (warn); max side ≤ 4096 unless `LargeVT`; equals `budgets.resolution` when set | error |
-| AL013 budgets | triangles ≤ `max_triangles` (defaults by category: character 80 000, prop 15 000, FX 5 000); material slots ≤ 8 | error |
-| AL014 audio | RIFF/WAVE PCM; rate ∈ {44 100, 48 000}; channels and duration within budget; animation clips ≤ 60 s (longer ones stream) | error |
-| AL015 names | no `untitled`, `test`, `new_material_1` in node, material or image names | warn |
-| AL016 finite | every float attribute and material parameter finite (no NaN, ±Inf) | error |
-| AL017 material ranges | OpenPBR weights/colours/metalness/roughness ∈ [0, 1]; `specular_ior ≥ 1` | error |
-| AL018 boundary | `git status --porcelain assets/raw` lists only `target_path` (+ its sibling textures named in the brief) | error |
+M0 implements every row below except AL018 (the builder's git check); a milestone extends the linter (with a
+`--selftest` case per rule) instead of weakening a row. `--briefs .engine/briefs` (default when present) applies the
+brief of the linted `target_path`: its budgets, `color_spaces` and `normal_map_y`; without a brief the CLI defaults hold.
 
-Reference implementation of the two rules agents get wrong most often:
+| Rule | Check (exact) | Severity | Diagnostic `rule` |
+| --- | --- | --- | --- |
+| AL000 validity | container, version, accessor/index bounds, POSITION min/max, animation times, referenced files, PNG CRC/IHDR, EXR header, font magic, XML; a file named explicitly that no checker handles | error | `gltf.container` … `lint.unsupported` |
+| AL001 unit scale | asset extent `e = max(extent)` of the union of all POSITION boxes (once per file, so a 2 cm eye in a 1.8 m body passes); `--expected-size s`: error if `e > 10·s` or `e < s/10` (cm/mm exports land at 100×/1000×); else warn if `e ∉ [0.01, 1000]` m | error / warn | `gltf.unit_scale` |
+| AL002 up axis | Z-extent > 2× both X and Y extents ⇒ warn "Z-up export" (heuristic) | warn | `gltf.up_axis` |
+| AL003 tangents | unit `NORMAL` (1e-3); `w ∈ {−1, +1}`; `abs(‖t.xyz‖ − 1) ≤ 1e-3`; `abs(n·t) ≤ 1e-3`; missing `TANGENT` with a normal texture ⇒ error (export MikkTSpace) | error | `gltf.normal_length`, `gltf.tangent_*` |
+| AL004 normal map | decode `n = 2c − 1` (≤ 65 k texels sampled); ≥ 99% satisfy `abs(‖n‖ − 1) ≤ 0.1` and mean `n.z > 0` (fails for sRGB-encoded or non-normal images) | error | `png.normal_decode` |
+| AL005 Y convention | sidecar `normal_y` declared and equal to brief `normal_map_y`; `-Y_directx` ⇒ cook flips G (warn); never guessed from file names | error / warn | `png.normal_y` |
+| AL006 weights | every `w ≥ 0` and finite; `abs(Σw − 1) ≤ 1e-3` (float); normalised ints: `w = q/qmax` (255 or 65535), tolerance `k/(2·qmax)` for `k` components (½ LSB each) | error | `gltf.skin_weights` |
+| AL007 influences | count of `w > 0` over `WEIGHTS_0/1` ≤ `max_influences` (default 4; 8 only by brief) | error | `gltf.skin_influences` |
+| AL008 joints | joint index < `skin.joints` length; joint count ≤ `max_bones` | error | `gltf.skin_joints`, `gltf.bone_count` |
+| AL009 manifold | on position-welded vertices: each undirected edge in ≤ 2 triangles; each directed edge ≤ 1 (consistent winding); `--watertight` ⇒ every edge exactly 2 | error | `gltf.non_manifold`, `gltf.winding`, `gltf.not_watertight` |
+| AL010 degenerate | `i0 ≠ i1 ≠ i2 ≠ i0` and `½‖(b−a)×(c−a)‖ > 1e-12` m²; a triangle primitive with zero triangles | error | `gltf.degenerate_triangles`, `gltf.empty` |
+| AL011 colour space | sidecar `color_space` = brief `color_spaces[usage]` (else the usage default); sRGB/iCCP chunk on Linear or a contradicting `gAMA` | error | `png.sidecar`, `png.color_space` |
+| AL012 dimensions | non-zero; `w % 4 == 0 && h % 4 == 0` (UI: warn); non-power-of-two warns; max side ≤ 4096 (`--max-texture-side`, LargeVT by ADR); equals `budgets.resolution` when set | error | `png.dimensions` … `png.resolution` |
+| AL013 budgets | triangles ≤ `max_triangles` (brief it per category: character 80 000, prop 15 000, FX 5 000); ≤ 8 materials per mesh | error | `gltf.triangle_budget`, `gltf.material_slots` |
+| AL014 audio | RIFF/WAVE PCM 16/24 or float32; rate ∈ {44 100, 48 000}; 1–2 channels; consistent chunk sizes (durations: brief acceptance) | error | `wav.*` |
+| AL015 names | no `untitled`, `test`, `new_material[_N]` (optionally numbered) node, mesh, material or image names | warn | `names.placeholder` |
+| AL016 finite | every float vertex attribute and material parameter finite (no NaN, ±Inf) | error | `gltf.non_finite`, `openpbr.non_finite` |
+| AL017 material ranges | OpenPBR weights/colours/metalness/roughness ∈ [0, 1]; `specular_ior ≥ 1`; unknown names warn | error | `openpbr.range`, `openpbr.param` |
+| AL018 boundary | `git status --porcelain assets/raw` lists only `target_path` (+ its PNG sidecar / sibling textures named in the brief) | error | builder, not linted |
+| AL019 atlas | `*.atlas.json` rects integer, inside the image `image` names (declared size = IHDR), pairwise non-overlapping; every `frames` entry has `pivot ∈ [0,1]²` | error | `atlas.*` |
 
-```python
-import math
-from collections import Counter
-
-def check_weights(weights, qmax=None, tol_float=1e-3):
-    """weights: per-vertex lists of raw values; qmax 255/65535 for normalised ints, None for float."""
-    errors = []
-    for v, raw in enumerate(weights):
-        w = [x / qmax for x in raw] if qmax else list(raw)
-        tol = (len(w) / (2 * qmax)) if qmax else tol_float
-        if any(x < 0 or not math.isfinite(x) for x in w) or abs(sum(w) - 1.0) > tol:
-            errors.append({"rule": "AL006", "where": f"vertex {v}", "measured": sum(w), "limit": tol})
-    return errors
-
-def check_manifold(tris, watertight=False):
-    undirected = Counter(tuple(sorted(e)) for t in tris for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])))
-    directed = Counter(e for t in tris for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])))
-    bad = [e for e, n in undirected.items() if n > 2 or (watertight and n != 2)]
-    flipped = [e for e, n in directed.items() if n > 1]
-    return [{"rule": "AL009", "where": f"edge {e}", "measured": undirected.get(tuple(sorted(e)), 0)}
-            for e in bad + flipped]
-```
+Reference implementations agents get wrong most often: `check_skinning` (AL006/AL007) and `check_topology`
+(AL009/AL010) in `asset_lint.py`; read them before extending the linter. Cook-time checks the importer adds under the
+same IDs: one image bound to an sRGB slot and a Linear slot ⇒ error (AL011); BCn / ASTC 4×4 targets need `w, h % 4 == 0`
+(AL012); `skeletal_anim_3d` rest-pose Y-extent ≥ max(X, Z)-extent else warn (AL002); audio duration within the brief
+budget and animation clips ≤ 60 s, longer ones stream (AL014).
 
 ## 4. Ingestion: glTF 2.0 (cgltf) and materials
 
@@ -163,7 +153,8 @@ using GltfPtr = std::unique_ptr<cgltf_data, decltype(&cgltf_free)>;
   `base_metalness ← metallicFactor·B`, `specular_roughness ← roughnessFactor·G`, `emission_color ← emissiveFactor`.
   The BRDF evaluation, energy compensation and emission-unit conversion belong to the `pbr_math` capability role
   (brief format `reference_formula`); this domain only moves parameters and validates ranges (AL017).
-- Unknown OpenPBR parameters are an error (names checked against the pinned spec; re-probe when the pin moves).
+- Unknown OpenPBR parameter names warn (misspelt or newer than the pinned list): the warning goes back to the provider
+  as a round; extend `OPENPBR` in `asset_lint.py` when the pinned spec moves (re-probe the 1.1 names then).
 
 ## 5. DDC key and the incremental DAG cooker
 
@@ -210,8 +201,12 @@ inline void absorb(blake3_hasher& h, std::string_view s) noexcept {
 }  // namespace engine::tools
 ```
 
-Cooker invariants (orchestration: copy `assets/python/asset_cooker.py` to `tools/asset-pipeline/`, replace passthroughs):
+Cooker invariants (orchestration: copy `assets/python/asset_cooker.py` to `tools/asset-pipeline/`, replace passthroughs;
+it already implements every bullet and the §1 layout — blobs named by key, `manifest.json`, `reload.json`, prune):
 
+- Identity: a GUID is a random 128-bit id assigned once, on first cook, into the committed `<repo>/assets/asset_guids.json`;
+  moving a source moves its registry key (`--rename-guid OLD NEW`); CI cooks with `--frozen-guids`. The manifest and
+  `reload.json` are published only after a cook without failures (the last good manifest stays live otherwise).
 - Dependency graph is a DAG built at import; a cycle is a content bug ⇒ error naming the cycle. Topologically sort
   (Kahn), cook in parallel within a ready level; a failed dependency blocks its dependents with a named error.
 - Backends receive immutable snapshots of the source and dependency artifacts, re-hashed after copy (a source changing
@@ -244,7 +239,9 @@ BC1/BC4); a full mip chain costs ≈ 4/3 of the base level.
 - Mips at cook: albedo linearised → downsampled → re-encoded sRGB; normals renormalised per mip; alpha-tested masks use
   a coverage-preserving downsample (Castaño) so cut-outs do not shrink with distance.
 - The KTX2 `vkFormat` and DFD transfer function carry sRGB vs Linear (`*_SRGB` vs `*_UNORM`); the brief's
-  `color_spaces` is the only source of that decision (PNG `sRGB`/`gAMA` chunks are advisory).
+  `color_spaces` is the only source of that decision: the provider copies it into the PNG sidecar, lint checks the
+  sidecar against the brief, the cook reads the sidecar. PNG `sRGB`/`iCCP`/`gAMA` chunks never decide it (AL011
+  errors only when one contradicts the sidecar).
 - Commands (KTX-Software 4.4; confirm flag spellings with `ktx create --help` against the pinned version):
   `ktx create --format R8G8B8A8_SRGB --assign-tf srgb --generate-mipmap --encode uastc --zstd 18 in.png out.ktx2`;
   ASTC: `ktx create --format ASTC_4x4_SRGB_BLOCK --generate-mipmap in.png out.ktx2`; BC7: cook UASTC, then transcode with
@@ -374,8 +371,8 @@ class HotReloadTable {
 };
 ```
 
-Invariants: GUIDs are assigned once at import and never derived from paths; the cooker emits a manifest
-`{asset_guid, old_hash, new_hash, type, payload}` per reload; mutation happens only at the frame-boundary safe point;
+Invariants: GUIDs come from `<repo>/assets/asset_guids.json` (assigned once, never derived from paths); every cook without failures publishes
+`<platform>/reload.json` `{asset_guid, old_hash, new_hash, type, payload}` for outputs changed since the last manifest; mutation happens only at the frame-boundary safe point;
 the old GPU resource is freed only after `completed_fence ≥` the fence of the last frame that used it; target ≤ 2 s from
 save to visible.
 
@@ -411,8 +408,9 @@ Unit tests (`tests/unit/assets/`, prefixes `unit/`, `degenerate/`):
 - `unit/assets/cook_graph`: diamond DAG cooks D once; cycle ⇒ `InvalidArgument` naming it; missing dep ⇒ `NotFound`;
   failed dep blocks dependents.
 - `unit/assets/normal_y_flip`: `G' = 255 − g` for g ∈ {0, 1, 127, 128, 254, 255}; float path `−g`; flip twice = identity.
-- `degenerate/assets/lint_mesh`: zero triangles, NaN position, weight sum 0, `w = −0.001`, joint index = `INT_MAX`,
-  `tangent.w = 0`, 3-triangle edge ⇒ each the named rule; a 0×0 and a 6×6 BC7 texture ⇒ AL012.
+- `degenerate/assets/lint_mesh` (`asset_lint.py --selftest`; joint `INT_MAX` in the C++ importer test): zero triangles
+  ⇒ AL010, NaN position ⇒ AL016, weight sum 0 and `w = −0.001` ⇒ AL006, joint index ≥ joints ⇒ AL008, `tangent.w = 0`
+  ⇒ AL003, 3-triangle edge and flipped neighbour ⇒ AL009; a 0×0 and a 6×6 texture ⇒ AL012.
 - `unit/assets/meshlet_limits`: every meshlet ≤ 64 vertices / ≤ 124 triangles; triangle coverage = input triangles.
 - `unit/assets/hot_reload_fence`: retire at fence F, `collect(F−1)` frees nothing, `collect(F)` frees exactly once;
   unknown GUID ignored; `content_version` increments; handle stays valid.
@@ -425,8 +423,8 @@ output-size regression > 5%, or any asset failing to cook.
 
 Gates: `configure`, `build`, `unit`, `sanitizers`, `asset_lint` (0 errors on `assets/raw build/procedural`), `visual`
 (SSIM ≥ `tests/golden/thresholds.json` value with cooked textures), `replay`, and `perf`: p99 frame ≤
-`profile.performance.frame_budget_ms` (= `1000 / target_fps`) while one asset streams in; `hot_path_allocs == 0` across
-the swap; cooked texture residency ≤ the texture share of `memory_budget_mb` declared in the milestone deliverables.
+`profile.performance.frame_budget_ms` (= `1000 / target_fps`) while one asset streams in; perf.json
+`hot_path_violations == 0` across the swap; cooked texture residency ≤ the texture share of `memory_budget_mb` declared in the milestone deliverables.
 
 ## Host cooperation
 

@@ -79,6 +79,7 @@ base_commit, evidence) · `host-capabilities.json` · `host-conventions.json` ·
 
 ## CLI (`scripts/architect_ctl.py`, stdlib only; exit 0 ok, 1 check failed, 2 usage, 3 escalation)
 
+`scripts/` is this skill's own directory, not the target repo; `--root` names the target repo.
 `probe-host` · `discover-host` · `discover-providers` · `infer` · `prune` · `init` · `adopt` · `validate` ·
 `new-adr` · `extend` (`--approve <slug>`) · `escalate` · `gen-verify` · `record-m0`. Run `--help` on each.
 

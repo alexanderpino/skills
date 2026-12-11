@@ -28,28 +28,26 @@ Measure latency from the device event timestamp, not from `BeginFrame`: device/O
 just-in-time tick snapshot → authoritative simulation tick → render extraction and command recording → GPU
 execution → present queue → display scanout.
 
-- Poll or receive device events continuously into a timestamped queue. **Sample just in time:** wait for the
-  reusable frame slot and perform pacing first (fence wait, swapchain throttle, `xrWaitFrame`), then build the
-  `InputSnapshot` immediately before each simulation tick begins. Sampling at the top of the frame — before a
-  fence wait, swapchain throttle, or job join — ages input while the CPU is blocked and adds latency without
-  improving determinism.
-- Catch-up ticks consume events through their own historical cutoff; never apply one newly sampled state
-  retroactively to every missed tick. A snapshot is immutable and belongs to exactly one tick.
-- Keep camera/view late-latching separate from authoritative gameplay input: VR head pose or a local camera
-  transform may be refreshed near command submission; gameplay state changes still enter through a tick boundary.
-- `FRAMES_IN_FLIGHT` controls resource reuse; the **maximum queued frame latency** controls responsiveness.
-  Latency mode: at most one completed frame waiting for presentation where the platform permits; throughput
-  mode: two only when captures show the extra depth prevents starvation. Never queue a third completed frame
-  because three resource sets exist: each extra queued frame costs ≈ one refresh interval = 1000 / refresh_hz ms
-  (16.67 ms at 60 Hz, 8.33 ms at 120 Hz).
+- Poll or receive device events continuously into a timestamped queue. **Sample just in time:** wait for the reusable
+  frame slot and perform pacing first (fence wait, swapchain throttle, `xrWaitFrame`), then build the `InputSnapshot`
+  immediately before each simulation tick begins. Sampling at the top of the frame — before a fence wait, swapchain
+  throttle, or job join — ages input while the CPU is blocked and adds latency without improving determinism.
+- Catch-up ticks consume events through their own historical cutoff; never apply one newly sampled state retroactively
+  to every missed tick. A snapshot is immutable and belongs to exactly one tick. Keep camera/view late-latching separate
+  from authoritative gameplay input: VR head pose or a local camera transform may be refreshed near command submission;
+  gameplay state changes still enter through a tick boundary.
+- `FRAMES_IN_FLIGHT` controls resource reuse; the **maximum queued frame latency** controls responsiveness. Latency mode:
+  at most one completed frame waiting for presentation where the platform permits; throughput mode: two only when captures
+  show the extra depth prevents starvation. Never queue a third completed frame because three resource sets exist: each
+  extra queued frame costs ≈ one refresh interval = 1000 / refresh_hz ms (16.67 ms at 60 Hz, 8.33 ms at 120 Hz).
 - Instrument separately `device_event -> tick`, `tick -> submit`, `submit -> GPU start`, `GPU end -> present`,
-  `present -> scanout`. Frame-time spikes with flat `gpu_busy_time` ⇒ CPU or present stall; stable frame time
-  but delayed feel ⇒ inspect event age at tick start and real present-queue depth before cutting buffering.
-- **One clock:** every `InputEvent` is stamped with `pal::now_ns()` at OS delivery (scripts: `tick × step_ns`)
-  and every cutoff is a `pal::now_ns()`-domain tick time; tests use `MockClock`. A backend that receives device
-  timestamps (SDL3 `SDL_Event::common.timestamp`, `SDL_GetTicksNS()` timeline) converts them with one offset
-  measured at start-up and clamps a timestamp that goes backwards. XR times convert via
-  `XR_KHR_convert_timespec_time` (Linux/Android) or `XR_KHR_win32_convert_performance_counter_time` (Windows).
+  `present -> scanout`. Frame-time spikes with flat `gpu_busy_time` ⇒ CPU or present stall; stable frame time but delayed
+  feel ⇒ inspect event age at tick start and real present-queue depth before cutting buffering.
+- **One clock:** every `InputEvent` is stamped with `pal::now_ns()` at OS delivery (scripts: `tick × step_ns`) and every
+  cutoff is a `pal::now_ns()`-domain tick time; tests use `MockClock`. A backend that receives device timestamps (SDL3
+  `SDL_Event::common.timestamp`, `SDL_GetTicksNS()` timeline) converts them with one offset measured at start-up and
+  clamps a timestamp that goes backwards. XR times convert via `XR_KHR_convert_timespec_time` (Linux/Android) or
+  `XR_KHR_win32_convert_performance_counter_time` (Windows).
 
 M0 `InputSystem` keeps a 256-entry single-threaded queue. With an input thread, the thread pushes into this SPSC
 ring and the sim thread drains it into `push_event` right before `sample(cutoff)`:
@@ -282,14 +280,12 @@ is the pacing step of §1; input is sampled after it returns.
 - `xrWaitFrame` may run on another thread than `xrBeginFrame`/`xrEndFrame`; calls to it must be externally
   synchronized, and so must begin/end access to the session. Engine model: the sim/main thread waits, the
   render thread begins/ends; one handoff per frame through the frame slot.
-- Session: `IDLE → READY` (`xrBeginSession`) `→ SYNCHRONIZED → VISIBLE → FOCUSED`; `STOPPING` (`xrEndSession`),
-  `LOSS_PENDING` (destroy + recreate), `EXITING`. Drain `xrPollEvent` once per frame.
+- Session: `IDLE → READY` (`xrBeginSession`) `→ SYNCHRONIZED → VISIBLE → FOCUSED`; `STOPPING` (`xrEndSession`), `LOSS_PENDING` (destroy + recreate), `EXITING`. Drain `xrPollEvent` once per frame.
 - Swapchains are runtime-owned; never create your own present chain. `xrAcquireSwapchainImage →
   xrWaitSwapchainImage → render → xrReleaseSwapchainImage`; multiview uses one array swapchain, `arraySize = 2`.
   The projection layer carries the exact pose and FOV used to render each eye.
-- Promoted to core in 1.1: `XR_KHR_locate_spaces`, `XR_KHR_maintenance1`, `XR_EXT_local_floor` (`LOCAL_FLOOR`
-  space), `XR_EXT_palm_pose`, `XR_EXT_uuid`, `XR_EXT_hp_mixed_reality_controller`,
-  `XR_EXT_samsung_odyssey_controller`, `XR_VARJO_quad_views` (as `PRIMARY_STEREO_WITH_FOVEATED_INSET`).
+- Promoted to core in 1.1: `XR_KHR_locate_spaces`, `XR_KHR_maintenance1`, `XR_EXT_local_floor` (`LOCAL_FLOOR` space), `XR_EXT_palm_pose`,
+  `XR_EXT_uuid`, `XR_EXT_hp_mixed_reality_controller`, `XR_EXT_samsung_odyssey_controller`, `XR_VARJO_quad_views` (as `PRIMARY_STEREO_WITH_FOVEATED_INSET`).
 
 M0 `IXRBackend` already mirrors `xrBeginSession`/`xrWaitFrame`/`xrLocateViews`/`xrEndFrame` (`Result<XrFrameTiming>`,
 `Result<std::array<XrView, 2>>`, `InvalidState` on call-order violations). M1 adds the frame-control facet that
@@ -338,16 +334,20 @@ backend `poll` + `xrSyncActions` → `FixedTimestep::advance` → per due step: 
 - Render poses: **late-latch** — `locate_views(predicted_display_time)` after command recording, written into the
   frame slot's persistently mapped view-constant block right before queue submit. Late-latched poses drive
   camera, hand visuals and UI only; they never feed back into sim state.
-- Physics hands (tick `dt`, mass `m`, inertia `I`, `e = p_track − p_body`): `v* = ê·min(|e|/dt, v_max, √(2·a_max·|e|))` (the
-  root term caps overshoot: simulated 1-D at 90 Hz, ≤ 6 mm overshoot, settles < 1 mm within 15 ticks for e ≤ 0.5 m);
-  `dq = q_track · conj(q_body)`, negated when `dq.w < 0` (shortest arc), `ω* = clamp_len(axis(dq)·angle(dq)/dt, ω_max)`;
-  `F = clamp_len(m·(v* − v)/dt, m·(9.81 + a_max))`, `τ = clamp_len(I·(ω* − ω)/dt, τ_max)`, applied via the physics seam,
-  so hands stop at walls. Start values (tune by ADR): `v_max` 6 m/s, `ω_max` 4π rad/s, `a_max` 50 m/s². Visual hand
-  follows the body; the tracked hand is ghosted at > 0.10 m or > 45° separation for 3 ticks; at > 0.5 m the body
-  snaps to the tracked pose when that pose is free of overlap. A NaN/invalid tracked pose holds the last valid target.
+- Physics hands (gravity ON; tick `dt`, mass `m`, inertia `I`, gravity vector `g`, `e = p_track − p_body`):
+  `v* = ê·min(|e|/dt, v_max, √(a_max·|e|))`, `F = m·(clamp_len((v* − v)/dt, a_max) − g)` (|F| ≤ m·(a_max + 9.81); `−g`
+  cancels gravity, else the body sags g·dt² = 1.21 mm at 90 Hz). The root term brakes at a_max/2, so `v*` drops ≤ a_max·dt
+  per tick, `v` lands on `v*` exactly and `v*·dt ≤ |e|`: no overshoot. Measured (float32, 90 Hz, semi-implicit Euler,
+  gravity on, 6 directions × steps of 1–500 mm from rest): overshoot 0, |e| < 1 mm from tick 20 on (0.5 m: 3.05 mm at
+  tick 19, 0 at 20; continuous a_max bang-bang minimum 0.2 s = 18 ticks). Rotation: `dq = q_track · conj(q_body)`,
+  negated when `dq.w < 0` (shortest arc); `s = |dq.xyz|`, `r = dq.xyz · (s > 1e-6 ? 2·atan2(s, dq.w)/s : 2)` (identity ⇒
+  `r = 0`, never the 0/0 of `xyz/|xyz|`); `ω* = clamp_len(r/dt, ω_max)`, `τ = clamp_len(I·(ω* − ω)/dt, τ_max)`; applied
+  via the physics seam, so hands stop at walls. Start values (tune by ADR): `v_max` 6 m/s, `ω_max` 4π rad/s, `a_max` 50 m/s².
+  Visual hand follows the body; the tracked hand is ghosted at > 0.10 m or > 45° separation for 3 ticks; at > 0.5 m the
+  body snaps to the tracked pose when that pose is free of overlap. A NaN/invalid tracked pose holds the last valid target.
 - Two-handed weapons: primary hand fixes the grip, secondary steers. `f = normalize(p_secondary − p_primary)`;
-  `up = normalize(u − f·(u·f))` (Gram-Schmidt with `u` = primary-hand up; if `|u − f·(u·f)| ≤ 1e-4` retry with world
-  +Y, then +Z); `right = cross(f, up)` (right-handed, −Z forward). Release the secondary hand when
+  `up = normalize(u − f·(u·f))` (Gram-Schmidt with `u` = primary-hand up; if `|u − f·(u·f)| ≤ 1e-4` retry with world +Y, then +Z);
+  `right = cross(f, up)` (right-handed, −Z forward). Release the secondary hand when
   `| |p_secondary − p_primary| − grip_distance | > tolerance` or the distance is NaN / ≤ 1e-4 m.
 
 ## 7. XR rendering
@@ -361,8 +361,7 @@ backend `poll` + `xrSyncActions` → `FixedTimestep::advance` → per due step: 
 | precision (mobile) | half for lighting/post/particles; full for depth linearisation and shadow compares |
 | depth submission | `XR_KHR_composition_layer_depth` helps reprojection but forces a depth store on TBDR — decide by measurement |
 
-Legacy estimates (re-measure with `perf` before quoting): instanced stereo ≈ 1.4× mono (naive 2×); fixed foveation
-≈ 20–30 % GPU saving, eye-tracked ≈ 40–50 %; standalone SoC ≈ 3–5 W sustained — profile after a 10-minute soak.
+Legacy estimates (re-measure with `perf` before quoting): instanced stereo ≈ 1.4× mono (naive 2×); fixed foveation ≈ 20–30 % GPU saving, eye-tracked ≈ 40–50 %; standalone SoC ≈ 3–5 W sustained — profile after a 10-minute soak.
 
 ## 8. Headless XR verification
 
@@ -413,7 +412,8 @@ Unit (`ctest -L unit`, all on `MockClock`; M0 input/XR tests stay green): `event
 `rebind_reserved_action_rejected`, `rebind_between_ticks_only`, `history_236_within_window_fires`,
 `history_236_one_tick_outside_window_fails`, `history_mirrored_facing_left`, `history_socd_left_right_neutral_up_down_up`,
 `history_priority_236236_beats_236`, `history_press_fires_once`, `history_two_presses_fire_twice`,
-`phys_hand_0_5m_step_settles_1mm_in_15_ticks`, `phys_hand_wall_force_clamped`, `phys_hand_double_cover_shortest_arc`,
+`phys_hand_0_5m_step_settles_1mm_in_20_ticks` (gravity on, no overshoot), `phys_hand_gravity_hold_no_sag`,
+`phys_hand_wall_force_clamped`, `phys_hand_double_cover_shortest_arc`, `phys_hand_identity_rotation_zero_torque`,
 `phys_hand_snap_after_0_5m`, `phys_hand_nan_pose_holds_last`, `history_empty_resolves_none`,
 `history_window_255_clamped_to_ring`, `haptic_gate_zero_duration_rejected`, `haptic_gate_resim_duplicate_dropped`,
 `haptic_gate_ring_wraparound`, `two_hand_coincident_hands_release`, `two_hand_up_parallel_to_aim_uses_fallback`,

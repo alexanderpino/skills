@@ -64,6 +64,8 @@ class World {
   [[nodiscard]] Result<Velocity*> velocity(Entity e) noexcept;
   [[nodiscard]] Result<Renderable*> renderable(Entity e) noexcept;
   [[nodiscard]] Result<const Transform*> transform(Entity e) const noexcept;
+  // State before the current fixed step (see begin_step); extraction interpolates towards transform().
+  [[nodiscard]] Result<const Transform*> previous_transform(Entity e) const noexcept;
 
   // Copies current transforms to the previous-state column. Call once before each fixed step so
   // extraction can interpolate between the last two simulated states.
@@ -82,13 +84,13 @@ class World {
         [&](Entity e, std::uint32_t) { f(e, transforms_[e.index], previous_[e.index], renderables_[e.index]); });
   }
 
-  [[nodiscard]] const WorldPosition& camera() const noexcept { return camera_; }
-  void set_camera(const WorldPosition& p) noexcept { camera_ = p; }
+  // No camera lives here: the view is render-time state, late-latched and passed to extraction
+  // (sim::extract_into), never written into the simulation or its hash.
   [[nodiscard]] float pixels_per_metre() const noexcept { return pixels_per_metre_; }
   void set_pixels_per_metre(float ppm) noexcept { pixels_per_metre_ = ppm; }
 
   // StateHasher digest over every live entity (slot order): handle, position, scale, velocity,
-  // renderable fields, plus the camera. Two worlds hash equal iff the simulation state is equal.
+  // renderable fields. Two worlds hash equal iff the simulation state is equal.
   [[nodiscard]] std::uint64_t state_hash() const noexcept;
 
  private:
@@ -98,7 +100,6 @@ class World {
   std::array<Velocity, kMaxEntities> velocities_{};
   std::array<Renderable, kMaxEntities> renderables_{};
   std::uint32_t spawn_counter_ = 0;
-  WorldPosition camera_{};
   float pixels_per_metre_ = 16.f;
 };
 

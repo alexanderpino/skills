@@ -359,6 +359,18 @@ class ValidatorTests(EngineCase):
         self.assertIn("evidence/M1.json", text)
         self.assertIn("briefs/AB-0001.json", text)
 
+    def test_validate_skips_round_files_and_checks_target_suffix(self):
+        brief = rjson(EXAMPLE_BRIEF)
+        wjson(self.eng / "briefs" / "AB-0001.json", brief)
+        wjson(self.eng / "briefs" / "AB-0001.round1.json", {"files_checked": 1, "errors": 1, "diagnostics": []})
+        code, data, _ = self.call_json("validate")
+        self.assertFalse(any("round1" in e for e in data.get("errors", [])), data)
+        wjson(self.eng / "briefs" / "AB-0002.json", dict(brief, brief_id="AB-0002", target_path="assets/raw/mat.json"))
+        code, data, _ = self.call_json("validate")
+        self.assertEqual(code, 1)
+        self.assertTrue(any("briefs/AB-0002.json: target_path must end in .openpbr.json" in e
+                            for e in data["errors"]), data["errors"])
+
     def test_validate_missing_engine_dir_is_usage_error(self):
         code, _, err = cli("validate", "--root", self.tmp / "nowhere")
         self.assertEqual(code, 2)
@@ -915,7 +927,8 @@ class BriefTests(EngineCase):
         self.assertEqual(stored, data["brief"])
         self.assertEqual(bc.schema_errors("asset-request-brief", stored), [])
         self.assertEqual(stored["lint_cmd"],
-                         "python3 tools/validators/asset_lint.py assets/raw/materials/steel.openpbr.json --json")
+                         "python3 tools/validators/asset_lint.py assets/raw/materials/steel.openpbr.json "
+                         "--briefs .engine/briefs --json")
         self.assertEqual(stored["conventions"], {"up_axis": "+Y", "forward_axis": "-Z", "handedness": "right",
                                                  "unit_meters": 1.0, "normal_map_y": "+Y_opengl",
                                                  "tangent_space": "mikktspace"})
@@ -945,7 +958,7 @@ class BriefTests(EngineCase):
             "--lint-with tools/validators/asset_lint.py",
             "mkdir -p assets/raw/audio",
             "cp build/procedural/tone_440hz.wav assets/raw/audio/jump.wav",
-            "python3 tools/validators/asset_lint.py assets/raw/audio/jump.wav --json"])
+            "python3 tools/validators/asset_lint.py assets/raw/audio/jump.wav --briefs .engine/briefs --json"])
         self.assertEqual(data["brief"]["budgets"], {"sample_rate_hz": 48000, "channels": 1, "duration_s": 0.4})
         self.assertEqual(data["brief"]["color_spaces"], {})
 
@@ -960,7 +973,8 @@ class BriefTests(EngineCase):
         self.assertIn("builtin:reference-formulas has no generator command", data["delegation"])
         self.assertNotIn("run the generator", data["delegation"])
         self.assertEqual(data["delegation_commands"],
-                         ["python3 tools/validators/asset_lint.py assets/raw/formulas/ggx.md --json"])
+                         ["python3 tools/validators/asset_lint.py assets/raw/formulas/ggx.md --briefs .engine/briefs "
+                          "--json"])
         _, data, _ = self.brief(role="texture_paint_3d", target="assets/raw/textures/rust.png", fmt="png")
         self.assertEqual(data["delegation_commands"], ["python3 'tools/paint gen.py' .engine/briefs/AB-0002.json"])
         _, data, _ = self.brief()
@@ -986,7 +1000,8 @@ class BriefTests(EngineCase):
             shutil.copyfile(src, self.root / rel)
         cases = [("audio_sfx", "assets/raw/audio/jump.wav", "wav"), ("mesh_3d", "assets/raw/meshes/ball.glb", "glb"),
                  ("texture_paint_3d", "assets/raw/textures/c.png", "png"),
-                 ("skeletal_anim_3d", "assets/raw/chars/rig.glb", "glb")]
+                 ("skeletal_anim_3d", "assets/raw/chars/rig.glb", "glb"),
+                 ("sprite_2d", "assets/raw/ui/font.png", "png")]
         providers = make_providers()
         providers["roles"]["mesh_3d"]["bindings"] = [fallback("mesh_3d")]
         wjson(self.eng / "content-providers.json", providers)
@@ -1037,6 +1052,60 @@ class BriefTests(EngineCase):
         self.assertEqual(code, 2)
         code, _, _ = self.brief("--max-influences", "6")
         self.assertEqual(code, 2)
+
+    def test_brief_json_formats_need_linted_suffixes(self):
+        # A plain .json target would be skipped by asset_lint, so its lint acceptance line could pass vacuously.
+        for target, fmt, suffix in (("assets/raw/mat.json", "openpbr_json", ".openpbr.json"),
+                                    ("assets/raw/ui/sheet.json", "atlas_json", ".atlas.json"),
+                                    ("assets/raw/formulas/ggx.json", "reference_formula", ".formula.json")):
+            code, _, err = self.brief(target=target, fmt=fmt)
+            self.assertEqual(code, 2, target)
+            self.assertIn(suffix, err)
+        self.assertEqual(bc.FORMAT_SUFFIXES["atlas_json"], (".atlas.json",))
+
+    def test_brief_png_allows_sidecar_and_mesh_faces_gltf_front(self):
+        _, data, _ = self.brief(target="assets/raw/textures/steel_base_color.png", fmt="png")
+        last = data["brief"]["acceptance"][-1]
+        self.assertIn("assets/raw/textures/steel_base_color.png.meta.json", last)
+        self.assertIn("color_spaces[usage]", last)
+        providers = make_providers()
+        providers["roles"]["texture_paint_3d"]["bindings"].insert(0, binding("skill:paint", "sibling_skill", 80,
+                                                                             formats=["png"]))
+        wjson(self.eng / "content-providers.json", providers)
+        _, data, _ = self.brief(role="texture_paint_3d", target="assets/raw/textures/rust.png", fmt="png")
+        self.assertIn("rust.png and its sidecar assets/raw/textures/rust.png.meta.json", data["delegation"])
+        _, data, _ = self.brief(role="mesh_3d", target="assets/raw/meshes/crate.glb", fmt="glb")
+        text = " ".join(data["brief"]["acceptance"])
+        self.assertNotIn("-Z forward", text)
+        self.assertIn("front faces +Z", text)
+        self.assertEqual(data["brief"]["conventions"]["forward_axis"], "-Z")
+        self.assertTrue(data["brief"]["acceptance"][-1].endswith("crate.glb and nothing else under assets/raw/"))
+
+    @unittest.skipUnless(M0_LINT.is_file(), "engine-architect M0 skeleton not installed")
+    def test_brief_budgets_reach_asset_lint(self):
+        # An 8-influence brief must be satisfiable: lint_cmd applies the brief's max_influences (and other budgets).
+        spec = importlib.util.spec_from_file_location("m0_asset_lint", M0_LINT)
+        lint = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lint)
+        (self.root / "tools" / "validators").mkdir(parents=True)
+        shutil.copyfile(M0_LINT, self.root / "tools" / "validators" / "asset_lint.py")
+        target = "assets/raw/chars/rig.gltf"
+        tri = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)]
+        doc = lint._gltf(tri, weights=[(0.2, 0.2, 0.2, 0.2)] * 3, joints=[(0, 1, 2, 3)] * 3, skin_joints=8,
+                         weights1=[(0.1, 0.1, 0.0, 0.0)] * 3, joints1=[(4, 5, 0, 0)] * 3)
+        wjson(self.root / target, doc)
+        providers = make_providers()
+        providers["roles"]["skeletal_anim_3d"]["bindings"][0]["formats_out"] = ["gltf", "glb"]
+        wjson(self.eng / "content-providers.json", providers)
+        for extra, expect in ((("--max-influences", "4"), 1), (("--max-influences", "8"), 0)):
+            code, data, _ = self.brief(*extra, role="skeletal_anim_3d", target=target, fmt="gltf")
+            self.assertEqual(code, 0)
+            proc = subprocess.run(data["brief"]["lint_cmd"], shell=True, cwd=str(self.root), capture_output=True,
+                                  text=True)
+            self.assertEqual(proc.returncode, expect, proc.stdout + proc.stderr)
+            report = json.loads(proc.stdout)
+            rules = {d["rule"] for d in report["diagnostics"] if d["severity"] == "error"}
+            self.assertEqual(rules, {"gltf.skin_influences"} if expect else set(), extra)
 
     def test_brief_no_provider_for_format_fails(self):
         code, _, err = self.brief(target="assets/raw/materials/steel.wav", fmt="wav")

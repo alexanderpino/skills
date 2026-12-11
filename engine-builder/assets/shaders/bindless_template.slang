@@ -5,9 +5,12 @@
 //   Shared layouts: assets/cpp/shader_interop.h (MaterialParamsBindless, BindlessDrawConstants,
 //   InstanceData, MeshVertex, PerFrameCB) -> engine/shaders/include/engine/shaders/
 // One source, three back ends (slangc from the version pinned in the profile):
-//   SPIR-V: slangc bindless_forward.slang -target spirv -matrix-layout-row-major \
+//   SPIR-V: slangc bindless_forward.slang -target spirv -matrix-layout-row-major -fvk-use-scalar-layout \
 //             -I engine/shaders/include/engine/shaders -o build/shaders/bindless_forward.spv
-//           then: spirv-val --target-env vulkan1.3 build/shaders/bindless_forward.spv
+//           then: spirv-val --target-env vulkan1.3 --scalar-block-layout build/shaders/bindless_forward.spv
+//           -fvk-use-scalar-layout is NOT optional: Slang's default std430 layout moves MeshVertex.Normal
+//           12 -> 16 and Tangent 24 -> 32 (stride 48 -> 64) and vertex pulling reads garbage. Verified on
+//           Slang 2026.12; probe the pinned slangc (shader_compile_smoke checks ArrayStride 48).
 //   DXIL:   one invocation per entry point (needs the dxcompiler library on the host):
 //           slangc bindless_forward.slang -target dxil -profile sm_6_6 -matrix-layout-row-major \
 //             -I engine/shaders/include/engine/shaders -entry vsMain -o build/shaders/bindless_vs.dxil
@@ -19,8 +22,12 @@
 // Bindless model: DescriptorHandle<T>. Every resource is reached through an 8-byte handle that the
 // CPU writes into push constants or buffers (GpuHandle on the C++ side):
 //   D3D12  : lowers to ResourceDescriptorHeap[handle.x] / SamplerDescriptorHeap[handle.x] (SM 6.6)
-//   Vulkan : lowers to Slang's runtime-sized descriptor arrays in set 0 (descriptor indexing);
-//            keep the engine's own bindings in other sets (PerFrameCB uses set 1 below)
+//   Vulkan : lowers to Slang's default heap in set 0: binding 0 = SamplerState array, binding 2 =
+//            mutable resource array (VK_EXT_mutable_descriptor_type), handle.x = heap index. This is
+//            the engine's ONE set 0 layout: DXC is pinned to it with -fvk-bind-sampler-heap 0 0
+//            -fvk-bind-resource-heap 2 0 (hal-rhi-and-shaders §5), so HLSL and Slang pipelines share
+//            one pipeline layout and one index space. Engine bindings live in sets >= 1 (PerFrameCB:
+//            set 1 below). Verified on Slang 2026.12; probe the pinned slangc's reflection.
 //   Metal  : the handle IS the MTLResourceID (argument buffers tier 2). Metal cannot build a
 //            handle from an integer on the GPU, which is why handles are stored, never computed.
 // Non-uniform rule (same as the HLSL file): a handle that can differ across lanes of a wave is
@@ -33,7 +40,7 @@
 #include "shader_interop.h"
 
 [[vk::push_constant]]
-ConstantBuffer<BindlessDrawConstants> g_Draw;
+ConstantBuffer<BindlessDrawConstants> g_Draw;  // 32 B = the engine's push-constant budget (D3D12 b0 = 8 DWORDs)
 
 [[vk::binding(0, 1)]]
 ConstantBuffer<PerFrameCB> g_Frame;
@@ -87,9 +94,10 @@ float3 applyNormalMap(float3 N, float4 T, float3 mapN)
 float4 psMain(VSOutput input) : SV_Target0
 {
     // One wave can shade several materials (indirect / multi-draw): material handles are
-    // non-uniform. The material buffer handle itself comes from push constants (uniform).
+    // non-uniform, the sampler handle included. The material buffer handle itself comes from push
+    // constants (uniform), and materialIndex is an element index, not a descriptor handle.
     const MaterialParamsBindless mat = g_Draw.Materials[input.materialIndex];
-    const SamplerState samp = mat.Sampler;
+    const SamplerState samp = nonuniform(mat.Sampler);
     const float4 albedo = nonuniform(mat.AlbedoTex).Sample(samp, input.uv0) * mat.BaseColor;
 #ifdef ALPHA_MASKED  // -D ALPHA_MASKED for alpha-tested materials
     clip(albedo.a - 0.5f);

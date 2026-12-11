@@ -6,8 +6,10 @@
 // COPY TO: engine/shaders/include/engine/shaders/shader_interop.h
 //   C++   : #include <engine/shaders/shader_interop.h>   -> engine::gpu::PerFrameCB and friends
 //   HLSL  : #include "shader_interop.h"   dxc -I engine/shaders/include/engine/shaders -Zpr -HV 2021
+//                                         SPIR-V adds: -spirv -fvk-use-dx-layout (rule 3)
 //   Slang : #include "shader_interop.h"   slangc -I engine/shaders/include/engine/shaders
 //                                         -matrix-layout-row-major
+//                                         SPIR-V adds: -fvk-use-scalar-layout (rule 3; probe the pinned slangc)
 //   GLSL  : #include "shader_interop.h"   glslangValidator -I engine/shaders/include/engine/shaders
 //                                         (needs GL_GOOGLE_include_directive)
 // TESTS: the static_asserts below ARE the C++ test (any drift fails the build); add a GPU
@@ -26,10 +28,15 @@
 //   2. NEVER use `bool` in a shared struct. HLSL cbuffer bool = 4 bytes, C++ bool = 1 byte. Use
 //      `uint` (0/1) and convert in-shader.
 //   3. float3 / vec3 is the classic desync: HLSL packs float3 as 12 bytes (the next scalar fills
-//      the slot), but GLSL **std140** rounds vec3 up to 16. They DISAGREE. Either avoid float3 in
-//      shared blocks, OR compile the GLSL side with GL_EXT_scalar_block_layout and
-//      `layout(scalar)` so it matches HLSL/C++. PerFrameCB below intentionally uses the
-//      float3+float pattern to demonstrate the rule — its GLSL UBO MUST be scalar-layout.
+//      the slot), but **std140** and **std430** round vec3 up to 16. They DISAGREE. Those are also
+//      the DEFAULT SPIR-V buffer layouts of DXC (vector-relaxed std430) and Slang (std430), so
+//      HLSL/Slang source desyncs on Vulkan too: MeshVertex.Normal 12 -> 16, Tangent 24 -> 32,
+//      stride 48 -> 64, and the C++ static_asserts below cannot see it. Either avoid float3 in
+//      shared blocks, OR compile with scalar layout so it matches HLSL/C++: DXC
+//      `-fvk-use-dx-layout`, Slang `-fvk-use-scalar-layout`, GLSL GL_EXT_scalar_block_layout +
+//      `layout(scalar)` (all need the Vulkan `scalarBlockLayout` feature). PerFrameCB below
+//      intentionally uses the float3+float pattern to demonstrate the rule. The GPU-side check is
+//      hal-rhi-and-shaders `shader_compile_smoke` (SPIR-V reflection: MeshVertex ArrayStride 48).
 //   4. Matrices: this file declares every matrix row-major. Also compile DXC with `-Zpr`
 //      (including SPIR-V), Slang with `-matrix-layout-row-major`, declare GLSL consuming blocks
 //      with `layout(row_major, scalar)`, and upload row-major from the CPU. A build without those
@@ -46,8 +53,8 @@
 //      compiler to insert it. Make padding visible, and assert it (static_asserts at the bottom).
 //
 // The C++ side carries static_assert guards on size, **alignment**, AND key field offsets
-// (compiled out elsewhere) so any drift fails the C++ build. The GLSL std140/scalar choice has no
-// such guard — rule 3 is the discipline that replaces it.
+// (compiled out elsewhere) so any drift fails the C++ build. The SPIR-V layout choice (std140/
+// std430 vs scalar) has no C++ guard: rule 3 flags plus the shader_compile_smoke reflection check.
 // =============================================================================
 
 #if defined(__cplusplus)
@@ -181,7 +188,7 @@ SI_STRUCT(InstanceData)
 SI_STRUCT(HzbReduceConstants)
 {
     uint2 SrcSize;   // @0  source mip size in texels (>= 1 each)
-    uint2 DstSize;   // @8  destination mip size = max(1, SrcSize >> 1)
+    uint2 DstSize;   // @8  CSMain: max(1, SrcSize >> 1); CSCopyDepth (HZB mip 0): = SrcSize
     uint SrcTex;     // @16 descriptor-heap index of the source mip SRV
     uint DstTex;     // @20 descriptor-heap index of the destination mip UAV
     uint SrcMip;     // @24 source mip level (diagnostics)
@@ -194,8 +201,9 @@ SI_STRUCT(HzbReduceConstants)
 // struct is the single source of truth for the vertex-PULLING path (StructuredBuffer<MeshVertex>
 // indexed by SV_VertexID). For the input-ASSEMBLER path, build the input-element descriptors
 // from offsetof(MeshVertex, Field) so the IA layout cannot drift either.
-// GLSL caveat: an SSBO of these needs layout(scalar) — std140/std430 both round vec3 up to 16B
-// and would desync (same family as rule 3).
+// SPIR-V caveat (rule 3): a StructuredBuffer/SSBO of these desyncs under std140/std430, which is the
+// DEFAULT for DXC and Slang SPIR-V: compile with DXC -fvk-use-dx-layout / Slang
+// -fvk-use-scalar-layout (GLSL: layout(scalar)), or vertex pulling reads at stride 64.
 // =============================================================================
 SI_VERTEX(MeshVertex)
 {

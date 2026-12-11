@@ -87,10 +87,12 @@ DEFAULT_POLICIES = {
 }
 
 # Asset brief data.
+# JSON formats carry a compound suffix because asset_lint picks its checker by suffix and fails a file it
+# cannot lint: a plain .json target could otherwise never be validated.
 FORMAT_SUFFIXES = {
-    "glb": (".glb",), "gltf": (".gltf",), "mtlx": (".mtlx",), "openpbr_json": (".json",), "png": (".png",),
-    "exr": (".exr",), "wav": (".wav",), "ttf": (".ttf",), "otf": (".otf",), "atlas_json": (".json",),
-    "heightfield_exr": (".exr",), "reference_formula": (".md", ".json", ".txt"),
+    "glb": (".glb",), "gltf": (".gltf",), "mtlx": (".mtlx",), "openpbr_json": (".openpbr.json",), "png": (".png",),
+    "exr": (".exr",), "wav": (".wav",), "ttf": (".ttf",), "otf": (".otf",), "atlas_json": (".atlas.json",),
+    "heightfield_exr": (".exr",), "reference_formula": (".md", ".txt", ".formula.json"),
 }
 PBR_SLOTS = {"base_color": "srgb", "normal": "linear", "orm": "linear", "roughness": "linear",
              "metallic": "linear", "height": "linear"}
@@ -107,7 +109,8 @@ ROLE_COLOR_SLOTS = {
 ROLE_ACCEPTANCE = {
     "mesh_3d": [
         "glTF 2.0 file loads with zero validation errors",
-        "+Y up, -Z forward, right-handed, 1 unit = 1 m",
+        "glTF 2.0 axes: +Y up, the asset's front faces +Z, right-handed, 1 unit = 1 m (the cook turns +Z to "
+        "conventions.forward_axis; never pre-rotate)",
         "MikkTSpace tangents present on every normal-mapped primitive",
         "no degenerate (zero-area) triangles",
     ],
@@ -115,7 +118,8 @@ ROLE_ACCEPTANCE = {
         "glTF 2.0 skin and animations load with zero validation errors",
         "every vertex has at most max_influences bone weights and the weights sum to 1",
         "every clip is named and has a non-zero duration",
-        "+Y up, -Z forward, right-handed, 1 unit = 1 m",
+        "glTF 2.0 axes: +Y up, the asset's front faces +Z, right-handed, 1 unit = 1 m (the cook turns +Z to "
+        "conventions.forward_axis; never pre-rotate)",
     ],
     "texture_paint_3d": [
         "every texture is tagged with the color space listed in color_spaces",
@@ -170,8 +174,9 @@ HAND_AUTHORED = {
                                       "the brief; texture references only to files that already exist under "
                                       "assets/raw/)",
     ("material_pbr", "mtlx"): "write the MaterialX 1.39 document by hand (plain XML, parameters from the brief)",
-    ("sprite_2d", "atlas_json"): "write the atlas JSON by hand for the PNG this milestone ships (the generator's "
-                                 "font_atlas.json names font_atlas.png, so it cannot be copied as is)",
+    ("sprite_2d", "atlas_json"): "write the atlas JSON by hand for the PNG this milestone ships, in the format of the "
+                                 "generator's font_atlas.atlas.json ({image, width, height, frames: [{name, x, y, "
+                                 "w, h, pivot}]}; it names font_atlas.png, so it cannot be copied as is)",
 }
 
 
@@ -558,6 +563,8 @@ def validate_contract(root: Path, require_capabilities: bool = False) -> tuple:
             continue
         errors += [f"evidence/{path.name}: {e}" for e in evidence_errors(data)]
     for path in sorted((eng / "briefs").glob("*.json")):
+        if re.fullmatch(r"AB-[0-9]{4}\.round[0-9]+\.json", path.name):
+            continue  # re-export round diagnostics (asset_lint report), not briefs
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -567,6 +574,9 @@ def validate_contract(root: Path, require_capabilities: bool = False) -> tuple:
         errors += [f"briefs/{path.name}: {e}" for e in errs]
         if not errs and f"{data['brief_id']}.json" != path.name:
             errors.append(f"briefs/{path.name}: brief_id {data['brief_id']} does not match the file name")
+        if not errs and not data["target_path"].lower().endswith(FORMAT_SUFFIXES[data["format"]]):
+            errors.append(f"briefs/{path.name}: target_path must end in {' or '.join(FORMAT_SUFFIXES[data['format']])} "
+                          f"for format {data['format']}")
     profile, mdoc = docs.get("profile"), docs.get("milestones")
     conv, providers = docs.get("host-conventions"), docs.get("content-providers")
     ms = mdoc.get("milestones", []) if isinstance(mdoc, dict) else []
@@ -1317,11 +1327,12 @@ def delegation_for(binding: dict, brief_rel: str, target: str, role: str, fmt: s
     kind, locator = binding["kind"], binding["locator"]
     q_brief, q_target = shlex.quote(brief_rel), shlex.quote(target)
     if kind in DELEGATION:
-        return DELEGATION[kind].format(locator=locator, brief=brief_rel, target=target), []
+        allowed = f"{target} and its sidecar {target}.meta.json" if fmt == "png" else target
+        return DELEGATION[kind].format(locator=locator, brief=brief_rel, target=allowed), []
     if kind == "cli":
         cmd = f"{locator_cmd(locator)} {q_brief}"
         return f"run: {cmd}", [cmd]
-    lint = f"python3 {LINT_SCRIPT} {q_target} --json"
+    lint = f"python3 {LINT_SCRIPT} {q_target} --briefs .engine/briefs --json"
     if locator.startswith("builtin:"):
         return (f"procedural_fallback {locator} has no generator command: write {target} yourself to satisfy "
                 f"every acceptance line of {brief_rel} (cite the published source of each formula; mark any value "
@@ -1394,7 +1405,8 @@ def cmd_brief(args) -> int:
         budgets["channels"] = args.channels
     if args.duration is not None:
         budgets["duration_s"] = args.duration
-    lint_cmd = f"python3 tools/validators/asset_lint.py {args.target_path} --json"
+    # asset_lint applies this brief's budgets, color_spaces and normal_map_y to target_path via --briefs.
+    lint_cmd = f"python3 tools/validators/asset_lint.py {args.target_path} --briefs .engine/briefs --json"
     acceptance = [f"`{lint_cmd}` exits 0 and reports 0 errors"] + list(ROLE_ACCEPTANCE[args.role])
     if "max_triangles" in budgets:
         acceptance.append(f"triangle count <= {budgets['max_triangles']}")
@@ -1406,7 +1418,12 @@ def cmd_brief(args) -> int:
         acceptance.append(f"image size == {budgets['resolution'][0]}x{budgets['resolution'][1]} px")
     if "texel_density_px_per_m" in budgets:
         acceptance.append(f"texel density >= {budgets['texel_density_px_per_m']} px/m")
-    acceptance.append(f"the provider writes {args.target_path} and nothing else under assets/raw/")
+    if args.format == "png":
+        acceptance.append(f"the provider writes {args.target_path} and its sidecar {args.target_path}.meta.json "
+                          "(color_space = color_spaces[usage], usage = the slot, normal_y = conventions.normal_map_y "
+                          "for normal maps) and nothing else under assets/raw/")
+    else:
+        acceptance.append(f"the provider writes {args.target_path} and nothing else under assets/raw/")
     brief = {
         "schema_version": 1,
         "brief_id": next_brief_id(root / ".engine" / "briefs"),

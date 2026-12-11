@@ -170,7 +170,12 @@ float dequantize_position(std::int32_t q) noexcept {
   return static_cast<float>(static_cast<double>(q) / kPositionScale);
 }
 
-PackedQuat quantize_quat(const std::array<float, 4>& q) noexcept {
+namespace {
+
+// Smallest-three encode without the canonical repair: normalise (unless already unit), pick the
+// first index with the strictly greatest |component|, flip the sign so it is positive, round the
+// other three.
+PackedQuat encode_quat_raw(const std::array<float, 4>& q) noexcept {
   std::array<double, 4> d{};
   double norm2 = 0.0;
   for (std::size_t i = 0; i < 4; ++i) {
@@ -205,6 +210,35 @@ PackedQuat quantize_quat(const std::array<float, 4>& q) noexcept {
   return p;
 }
 
+}  // namespace
+
+PackedQuat quantize_quat(const std::array<float, 4>& q) noexcept {
+  // Canonical form: every returned p satisfies encode_quat_raw(dequantize_quat(p)) == p, hence
+  // quantize_quat(dequantize_quat(p)) == p and snap_quat is idempotent. The raw encode breaks this
+  // only at a near tie for "largest": rounding the others can leave the rebuilt component
+  // sqrt(1 - sum) a few 1/kQuatScale below a rival, so the decoded value re-encodes with the
+  // rival's index (the 2-cycle a held XR pose showed). Repair: shrink the rival's stored |value| by
+  // one step; that lowers the rival by 1/kQuatScale and raises the rebuilt component. Each pass
+  // strictly lowers sum|rest|, so the loop ends (all-zero rest decodes to a unit axis, which
+  // re-encodes to itself); a near tie needs 1-3 passes, and the error added stays below
+  // 3/kQuatScale (about 6.5e-5 per component).
+  PackedQuat p = encode_quat_raw(q);
+  for (;;) {
+    const PackedQuat again = encode_quat_raw(dequantize_quat(p));
+    if (again.largest == p.largest) {
+      // The three stored values always survive the float round trip (16 significant bits in a
+      // 24-bit mantissa, no renormalisation for unit input), so this is the fixed point.
+      return p;
+    }
+    const std::size_t slot = again.largest < p.largest ? again.largest : again.largest - 1u;
+    std::int16_t& r = p.rest[slot];
+    if (r == 0) {
+      return p;  // unreachable for unit input (rebuilt component >= 1/2 > 0); guards the loop
+    }
+    r = static_cast<std::int16_t>(r > 0 ? r - 1 : r + 1);
+  }
+}
+
 std::array<float, 4> dequantize_quat(const PackedQuat& p) noexcept {
   const std::uint8_t largest = p.largest & 3u;
   std::array<double, 4> d{};
@@ -221,17 +255,8 @@ std::array<float, 4> dequantize_quat(const PackedQuat& p) noexcept {
 }
 
 std::array<float, 4> snap_quat(const std::array<float, 4>& q) noexcept {
-  // One encode/decode lands on the grid except when two components tie for "largest" after
-  // rounding; a second pass resolves the tie. Iterate to the fixed point (bounded).
-  std::array<float, 4> s = dequantize_quat(quantize_quat(q));
-  for (int i = 0; i < 4; ++i) {
-    const std::array<float, 4> next = dequantize_quat(quantize_quat(s));
-    if (next == s) {
-      break;
-    }
-    s = next;
-  }
-  return s;
+  // quantize_quat returns canonical encodings, so one round trip is already a fixed point.
+  return dequantize_quat(quantize_quat(q));
 }
 
 // ---- bit stream -------------------------------------------------------------------------------
@@ -267,7 +292,7 @@ Result<std::uint64_t> BitReader::read(unsigned bits) noexcept {
   std::uint64_t v = 0;
   for (unsigned i = 0; i < bits; ++i) {
     const std::size_t pos = bit_pos_ + i;
-    const auto bit = static_cast<std::uint64_t>((buffer_[pos / 8u] >> (pos % 8u)) & 1u);
+    const auto bit = static_cast<std::uint64_t>((static_cast<unsigned>(buffer_[pos / 8u]) >> (pos % 8u)) & 1u);
     v |= bit << i;
   }
   bit_pos_ += bits;

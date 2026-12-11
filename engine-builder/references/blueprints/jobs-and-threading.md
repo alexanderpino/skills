@@ -108,8 +108,7 @@ static_assert(batch_count(0xFFFFFFFFu, 1) == 0xFFFFFFFFu && batch_count(0xFFFFFF
 - **Fork/join = `parallel_for`:** K = `batch_count(count, grain)` jobs share one counter armed with K; the continuation
   waits on it. `count < 0`, `count > UINT32_MAX`, `grain == 0` ⇒ `JobError::InvalidArgument`; `count == 0` ⇒ closed handle.
 - A `JobHandle` never crosses a frame boundary (`generation` = frame number; mismatch ⇒ `JobError::StaleHandle`).
-- Results: each batch writes an index-addressed slot; reduce in index order after the join, never in completion order
-  (floating-point sums in completion order break `replay`).
+- Results: each batch writes an index-addressed slot; reduce in index order after the join, never in completion order (float sums in completion order break `replay`).
 
 ## 3. Chase-Lev work-stealing deque
 
@@ -342,7 +341,8 @@ struct RenderHotPathScope {   // opened by the render-dispatch thread around pas
 - Pad per-worker mutable state (deque `top`/`bottom`, contended counters, stats) to a full line: **64 B** on x86-64 and
   most arm64, **128 B** on Apple M-series, via `engine::pal::kCacheLineBytes` (M0 `platform.h`, per target arch). Never name
   `std::hardware_destructive_interference_size` in headers (GCC `-Winterference-size` under `-Werror`; GCC reports 256 on
-  AArch64). The compile-time check below is x86-64-only; elsewhere a unit test **logs** `cpu_topology().cache_line_bytes`
+  AArch64). The check below binds only on x86-64 via the pal constant `kArch` (a raw `__x86_64__`/`_M_X64` test outside
+  `engine/platform/` fails the layering lint as `platform_ifdef_leak`). Elsewhere a unit test **logs** `cpu_topology().cache_line_bytes`
   against `kCacheLineBytes` and fails only on x86-64 (arm64 values vary by core; record them in `.engine/host-capabilities.json`):
 
 ```cpp
@@ -351,12 +351,13 @@ struct RenderHotPathScope {   // opened by the render-dispatch thread around pas
 #include <cstdint>
 #include <new>
 #include "engine/platform/platform.h"
+namespace pal = engine::pal;
 template <class T>
-struct alignas(engine::pal::kCacheLineBytes) Padded { T value; };
-static_assert(sizeof(Padded<std::atomic<std::uint64_t>>) == engine::pal::kCacheLineBytes);
-#if defined(__cpp_lib_hardware_interference_size) && (defined(__x86_64__) || defined(_M_X64))
-static_assert(engine::pal::kCacheLineBytes >= std::hardware_destructive_interference_size,
-              "kCacheLineBytes must cover this target's destructive interference size");
+struct alignas(pal::kCacheLineBytes) Padded { T value; };
+static_assert(sizeof(Padded<std::atomic<std::uint64_t>>) == pal::kCacheLineBytes);
+#ifdef __cpp_lib_hardware_interference_size  // library feature macro, not an arch test
+static_assert(pal::kArch != pal::Arch::X64 || pal::kCacheLineBytes >= std::hardware_destructive_interference_size,
+              "kCacheLineBytes must cover x86-64's destructive interference size");
 #endif
 ```
 
@@ -425,12 +426,11 @@ Unit tests (`tests/unit/jobs/`; labels `unit`, `degenerate`, and `threading` for
 - `io_pool`: missing file ⇒ error delivered through the continuation; the read ran on an I/O thread id ∉ worker ids.
   `stale_handle`: a handle from frame N used in frame N+1 ⇒ `StaleHandle`.
 - `ranked_mutex`: rank 10 while holding 20 trips the dev assert (`WILL_FAIL TRUE`). `cache_line`: §9 checks + topology.
-- `schedule_modes` (`threading`): a 600-frame sim slice hashes identically (M0 `StateHasher`) in `Parallel`,
-  `SingleThread` and `Stress` with seeds 1..8.
+- `schedule_modes` (`threading`): a 600-frame sim slice hashes identically (M0 `StateHasher`) in `Parallel`, `SingleThread` and `Stress` with seeds 1..8.
 
 Gates: `configure`, `build`, `unit`, `sanitizers`, `tsan`, `replay` (`--threads 1` run included; hashes equal), `perf`:
 p99 frame ≤ `profile.performance.frame_budget_ms` (normally `1000 / target_fps`); `job_overhead_ms` in `build/perf.json` (time to
-schedule + complete 10 000 empty jobs) ≤ `0.05 × frame_budget_ms` as a target (0.83 ms at 60 fps); `hot_path_allocs == 0`.
+schedule + complete 10 000 empty jobs) ≤ `0.05 × frame_budget_ms` as a target (0.83 ms at 60 fps); `hot_path_violations == 0`.
 
 ## Host cooperation
 

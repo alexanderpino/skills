@@ -1,141 +1,107 @@
 /* =============================================================================
- * c_abi_bridge.h — the engine's C ABI for editors, tools and managed hosts
- * (blueprint: gameplay-scripting-and-editor; managed side: assets/csharp/EditorBridge.cs)
+ * c_abi_bridge.h — the engine's one C ABI header (host <-> gameplay module, editor <-> engine)
+ * (blueprint: gameplay-scripting-and-editor §2-§3; managed side: assets/csharp/EditorBridge.cs)
  *
- * COPY TO: engine/editor/include/engine/editor/c_api.h (public, C-compatible header) and move
- *   the "platform block" below to engine/platform/include/engine/platform/api_export.h: it is
- *   the only compiler/OS conditional in this file, and those live only in engine/platform/.
- *   Put the ENGINE_CAPI_IMPLEMENTATION part in engine/editor/src/c_api.cpp (one TU only) and
- *   build it into the shared library `engine_core` with -DENGINE_CAPI_BUILD.
- * TESTS GO TO: tests/integration/editor/c_api_test.cpp (labels: unit, degenerate) — every
- *   function with NULL handles, NULL out-pointers, zero sizes, wrong struct_size, stale ids.
+ * COPY TO: engine/scripting/include/engine/scripting/engine_abi.h
+ *   This IS the blueprint's engine_abi.h: the same status codes, structs and signatures, plus the
+ *   example component and the two additive exports marked below. Needs
+ *   engine/platform/include/engine/platform/export.h (assets/cpp/export.h).
+ *   engine/editor/src/engine_capi.cpp is two lines:
+ *     #define ENGINE_CAPI_IMPLEMENTATION
+ *     #include "engine/scripting/engine_abi.h"
+ *   (or move the implementation block below into it). It builds into the new SHARED target
+ *   `engine_capi` (rank 4, registered in cmake/EngineLayering.cmake, compiled with
+ *   -DENGINE_CAPI_BUILD, links engine_world). engine_core stays STATIC; ship builds never link
+ *   engine_capi (ENGINE_EDITOR=OFF).
+ * TESTS GO TO: tests/integration/editor/engine_abi_test.cpp (labels: unit, degenerate) — every
+ *   export with NULL handles, NULL out-pointers, zero sizes, short struct_size, stale ids, NaN dt;
+ *   plus one TU compiled as C11 that includes this header.
  *
- * Bridge invariants (never break one; each is a production crash class):
- *   - Only C types cross: fixed-width integers, float, size_t, opaque struct pointers, POD
- *     structs. No std::string, references, templates, C++ enums, RAII types, virtuals.
- *   - Nothing throws across the boundary: every export is extern "C" and noexcept; the
- *     implementation uses only non-throwing operations (new (std::nothrow)). A shim that must
- *     wrap throwing third-party code is a separate exceptions-enabled target (ADR).
- *   - Status codes are uint32_t constants, never a C enum type (its size is compiler-dependent).
- *   - Handles are opaque pointers; NULL is accepted by every destroy function (no-op).
- *   - Extensible structs start with uint32_t struct_size; the callee reads/writes only
- *     min(struct_size, sizeof(its version)), so old callers keep working (append-only fields).
+ * Bridge invariants (each one is a production crash class):
+ *   - Only C types cross: fixed-width integers, double, size_t, opaque struct pointers, POD structs.
+ *     No std::string, references, templates, C++ enums, RAII types, virtuals.
+ *   - Nothing throws across the boundary: every export is extern "C" and noexcept, and calls only
+ *     noexcept engine code (new (std::nothrow), M0 Result APIs).
+ *   - EngineStatus is uint32_t; the codes are anonymous-enum constants, never an enum TYPE.
+ *   - Handles are opaque pointers; every destroy accepts NULL; every out-pointer is nulled before work.
+ *   - Extensible structs start with struct_size; a larger struct_size is a newer caller (accepted).
  *   - Strings are UTF-8 with explicit lengths; the caller owns every buffer it passes in.
- *   - Calling convention (ENGINE_CALL) and symbol visibility (ENGINE_API) are pinned.
  *   - Component payloads are validated by ABI record (type id, abi version, size, alignment,
  *     layout hash) before any memcpy.
- *   - Not thread-safe per world: one caller thread (the editor's model thread) per EngineWorld.
+ *   - Not thread-safe per world: one caller thread (the editor's model thread) per WorldHandle.
  * ============================================================================= */
-#ifndef ENGINE_C_ABI_BRIDGE_H
-#define ENGINE_C_ABI_BRIDGE_H
-
+#pragma once
 #include <stddef.h>
 #include <stdint.h>
-
-/* ---- BEGIN platform block (move to engine/platform/include/engine/platform/api_export.h) ---- */
-#ifndef ENGINE_API
-#if defined(ENGINE_CAPI_STATIC)
-#define ENGINE_API
-#elif defined(_WIN32)
-#if defined(ENGINE_CAPI_BUILD)
-#define ENGINE_API __declspec(dllexport)
-#else
-#define ENGINE_API __declspec(dllimport)
-#endif
-#elif defined(__GNUC__) || defined(__clang__)
-#define ENGINE_API __attribute__((visibility("default")))
-#else
-#define ENGINE_API
-#endif
-#endif
-#ifndef ENGINE_CALL
-#if defined(_WIN32)
-#define ENGINE_CALL __cdecl
-#else
-#define ENGINE_CALL
-#endif
-#endif
-/* ---- END platform block ---- */
-
+#include "engine/platform/export.h"
 #ifdef __cplusplus
-#define ENGINE_NOEXCEPT noexcept
 extern "C" {
-#else
-#define ENGINE_NOEXCEPT
 #endif
 
-/* Bump on any breaking change; additive changes append struct fields and keep the version. */
-#define ENGINE_API_VERSION 1u
+typedef uint32_t EngineStatus; /* fixed width; never a C enum type across the ABI */
+enum { ENGINE_OK = 0, ENGINE_INVALID_ARGUMENT = 1, ENGINE_ABI_MISMATCH = 2, ENGINE_INTERNAL_ERROR = 3,
+       ENGINE_INVALID_HANDLE = 4, ENGINE_OUT_OF_MEMORY = 5, ENGINE_BUFFER_TOO_SMALL = 6 };
 
-typedef uint32_t EngineStatus;
-#define ENGINE_OK 0u
-#define ENGINE_OUT_OF_MEMORY 1u
-#define ENGINE_INVALID_HANDLE 2u
-#define ENGINE_INVALID_ARGUMENT 3u
-#define ENGINE_INVALID_STATE 4u
-#define ENGINE_ALREADY_INITIALIZED 5u
-#define ENGINE_NOT_INITIALIZED 6u
-#define ENGINE_IO_ERROR 7u
-#define ENGINE_UNSUPPORTED 8u
-#define ENGINE_VERSION_MISMATCH 9u
-#define ENGINE_BUFFER_TOO_SMALL 10u
-#define ENGINE_CAPACITY_EXCEEDED 11u
-#define ENGINE_INTERNAL_ERROR 0xFFFFFFFFu
+/* ---- Gameplay module boundary (exported by the module, never by engine_capi) ---------------- */
+enum { GAMEPLAY_MODULE_API_VERSION = 1 };
+typedef struct GameplayModuleApi {
+  uint32_t struct_size;       /* sizeof as compiled by the module; fields are append-only */
+  uint32_t api_version;       /* GAMEPLAY_MODULE_API_VERSION */
+  uint64_t state_schema_hash; /* combined ComponentTraits layout hash of the module's components */
+  EngineStatus (ENGINE_CALL *register_systems)(void* registrar);
+  EngineStatus (ENGINE_CALL *unregister_systems)(void* registrar);
+  EngineStatus (ENGINE_CALL *save_transient)(uint8_t* out, size_t capacity, size_t* out_written);
+  EngineStatus (ENGINE_CALL *load_transient)(const uint8_t* data, size_t size);
+} GameplayModuleApi;
+/* The single exported symbol; NULL when host_api_version is unsupported. */
+ENGINE_EXPORT const GameplayModuleApi* ENGINE_CALL gameplay_get_api(uint32_t host_api_version) ENGINE_NOEXCEPT;
 
-typedef struct EngineHandle EngineHandle; /* opaque */
-typedef struct EngineWorld EngineWorld;   /* opaque; destroy before its EngineHandle */
-typedef uint64_t EngineEntityId;          /* (generation << 32) | (index + 1); 0 = invalid */
+/* ---- Editor bridge, implemented in engine/editor (target engine_capi) ------------------------- */
+enum { ENGINE_API_VERSION = 1 };
+typedef struct EngineHandle EngineHandle; /* opaque; never dereferenced by callers */
+typedef struct WorldHandle WorldHandle;   /* opaque; destroy every world before its engine */
+typedef uint64_t EngineEntityId;          /* runtime id (generation << 32) | index, 0 = null; persist GUIDs, never this */
+typedef struct EngineConfig { uint32_t struct_size, api_version, flags, reserved; } EngineConfig;
+typedef struct EngineComponentAbi { uint32_t struct_size, component_type_id, abi_version, alignment; uint64_t size, layout_hash; } EngineComponentAbi;
 
-typedef struct EngineConfig {
-  uint32_t struct_size; /* sizeof(EngineConfig) as compiled by the caller */
-  uint32_t api_version; /* ENGINE_API_VERSION as compiled by the caller */
-  uint32_t max_worlds;  /* >= 1 */
-  uint32_t max_entities_per_world; /* >= 1 */
-} EngineConfig;
-
-typedef struct EngineComponentAbi {
-  uint32_t struct_size; /* in: caller's sizeof; out: bytes written */
-  uint32_t component_type_id;
-  uint32_t abi_version;
-  uint32_t reserved0; /* explicit padding: always 0 */
-  size_t size;
-  size_t alignment;
-  uint64_t layout_hash; /* FNV-1a 64 of the canonical field list (see EngineTransform) */
-} EngineComponentAbi;
-
-/* Example component exposed to tools. Layout string hashed into ENGINE_TRANSFORM_LAYOUT_HASH:
- * "EngineTransform;position:f32x3@0;rotation:f32x4@12;scale:f32x3@28;size=40;align=4" */
-#define ENGINE_COMPONENT_TRANSFORM 1u
-#define ENGINE_TRANSFORM_ABI_VERSION 1u
-#define ENGINE_TRANSFORM_LAYOUT_HASH 0xcced8b569bc2d5f5ull
-typedef struct EngineTransform {
-  float position[3];
-  float rotation[4]; /* quaternion x, y, z, w */
-  float scale[3];
-} EngineTransform;
-
-ENGINE_API uint32_t ENGINE_CALL engine_get_api_version(void) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_create(const EngineConfig* config, EngineHandle** out_engine) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_destroy(EngineHandle* engine) ENGINE_NOEXCEPT; /* NULL accepted */
-ENGINE_API EngineStatus ENGINE_CALL engine_world_create(EngineHandle* engine, EngineWorld** out_world) ENGINE_NOEXCEPT;
-ENGINE_API EngineStatus ENGINE_CALL engine_world_destroy(EngineWorld* world) ENGINE_NOEXCEPT; /* NULL accepted */
-ENGINE_API EngineStatus ENGINE_CALL engine_entity_spawn(EngineWorld* world, EngineEntityId* out_entity) ENGINE_NOEXCEPT;
-ENGINE_API EngineStatus ENGINE_CALL engine_entity_destroy(EngineWorld* world, EngineEntityId entity) ENGINE_NOEXCEPT;
+/* name: UTF-8 bytes; name_length excludes any trailing NUL. */
+ENGINE_API EngineStatus ENGINE_CALL engine_world_create(EngineHandle* engine, const char* name, size_t name_length, WorldHandle** out_world) ENGINE_NOEXCEPT;
+ENGINE_API EngineStatus ENGINE_CALL engine_world_destroy(WorldHandle* world) ENGINE_NOEXCEPT; /* NULL accepted */
+/* dt_seconds >= 0 (0 = paused step), > 0.25 clamped like FixedTimestep; NaN, +-inf or negative => InvalidArgument, world untouched. */
+ENGINE_API EngineStatus ENGINE_CALL engine_world_tick(WorldHandle* world, double dt_seconds) ENGINE_NOEXCEPT;
+ENGINE_API EngineStatus ENGINE_CALL engine_entity_spawn(WorldHandle* world, EngineEntityId* out_entity) ENGINE_NOEXCEPT;
 ENGINE_API EngineStatus ENGINE_CALL engine_component_get_abi(uint32_t type_id, EngineComponentAbi* out_abi) ENGINE_NOEXCEPT;
-ENGINE_API EngineStatus ENGINE_CALL engine_component_set(EngineWorld* world, EngineEntityId entity, uint32_t type_id,
-                                                         const void* data, size_t byte_count) ENGINE_NOEXCEPT;
-ENGINE_API EngineStatus ENGINE_CALL engine_component_get(EngineWorld* world, EngineEntityId entity, uint32_t type_id,
-                                                         void* out_data, size_t byte_count) ENGINE_NOEXCEPT;
-/* Last error message of the calling thread, UTF-8, not NUL-terminated unless room allows.
- * out_length receives the full length; ENGINE_BUFFER_TOO_SMALL when capacity < length. */
+ENGINE_API EngineStatus ENGINE_CALL engine_component_set(WorldHandle* world, EngineEntityId entity, uint32_t type_id, const void* data, size_t byte_count) ENGINE_NOEXCEPT;
+/* Thread's last error as UTF-8, always NUL-terminated when capacity > 0; *out_length is the full length
+   (without the NUL). ENGINE_OK only when the whole message and its NUL fit (capacity > length). */
 ENGINE_API EngineStatus ENGINE_CALL engine_last_error(char* buffer, size_t capacity, size_t* out_length) ENGINE_NOEXCEPT;
+
+/* ---- Additive exports (append-only, same ENGINE_API_VERSION): the inspector reads values back
+ *      and undo destroys what it spawned. Removing or reordering anything above is a break. ---- */
+ENGINE_API EngineStatus ENGINE_CALL engine_entity_destroy(WorldHandle* world, EngineEntityId entity) ENGINE_NOEXCEPT;
+ENGINE_API EngineStatus ENGINE_CALL engine_component_get(WorldHandle* world, EngineEntityId entity, uint32_t type_id, void* out_data, size_t byte_count) ENGINE_NOEXCEPT;
+
+/* ---- Example component exposed to tools: the ABI view of M0 engine::ecs::Transform ------------
+ * Fixed layout whatever ENGINE_LARGE_WORLD selects for SimScalar (positions cross as double).
+ * Layout string hashed (FNV-1a 64) into ENGINE_TRANSFORM_LAYOUT_HASH:
+ * "EngineTransform;position:f64x3@0;scale:f32@24;reserved:u32@28;size=32;align=8" */
+enum { ENGINE_COMPONENT_TRANSFORM = 1, ENGINE_TRANSFORM_ABI_VERSION = 1 };
+#define ENGINE_TRANSFORM_LAYOUT_HASH UINT64_C(0x70fcf155a888017c)
+typedef struct EngineTransform {
+  double position[3]; /* metres, absolute (large-world coordinates) */
+  float scale;        /* edge length in metres, finite and > 0 */
+  uint32_t reserved;  /* explicit padding: always 0 */
+} EngineTransform;
 
 #ifdef __cplusplus
 } /* extern "C" */
 #endif
 
-/* ===== Reference implementation (exactly one TU: #define ENGINE_CAPI_IMPLEMENTATION) ===== */
+/* ===== Reference implementation: exactly one TU (engine_capi.cpp) defines ENGINE_CAPI_IMPLEMENTATION ===== */
 #if defined(ENGINE_CAPI_IMPLEMENTATION) && defined(__cplusplus)
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -143,205 +109,240 @@ ENGINE_API EngineStatus ENGINE_CALL engine_last_error(char* buffer, size_t capac
 #include <string_view>
 #include <type_traits>
 
-static_assert(sizeof(EngineTransform) == 40 && alignof(EngineTransform) == 4, "EngineTransform ABI drift");
-static_assert(offsetof(EngineTransform, rotation) == 12 && offsetof(EngineTransform, scale) == 28);
+#include <engine/core/hash.h>
+#include <engine/core/result.h>
+#include <engine/ecs/world.h>
+#include <engine/sim/fixed_timestep.h>
+
+static_assert(sizeof(EngineTransform) == 32 && alignof(EngineTransform) == 8, "EngineTransform ABI drift");
+static_assert(offsetof(EngineTransform, scale) == 24 && offsetof(EngineTransform, reserved) == 28);
+static_assert(sizeof(EngineConfig) == 16 && sizeof(EngineComponentAbi) == 32 && offsetof(EngineComponentAbi, size) == 16);
 static_assert(std::is_trivially_copyable_v<EngineTransform> && std::is_standard_layout_v<EngineTransform>);
-static_assert(std::is_trivially_copyable_v<EngineConfig> && std::is_trivially_copyable_v<EngineComponentAbi>);
-static_assert(sizeof(uint32_t) == 4 && sizeof(EngineEntityId) == 8);
-
-namespace engine::capi {
-
-constexpr std::uint64_t fnv1a64(std::string_view s) noexcept {
-  std::uint64_t h = 14695981039346656037ull;
-  for (const char c : s) {
-    h ^= static_cast<std::uint64_t>(static_cast<unsigned char>(c));
-    h *= 1099511628211ull;
-  }
-  return h;
-}
-static_assert(fnv1a64("EngineTransform;position:f32x3@0;rotation:f32x4@12;scale:f32x3@28;size=40;align=4") ==
+static_assert(engine::core::fnv1a64(std::string_view{
+                  "EngineTransform;position:f64x3@0;scale:f32@24;reserved:u32@28;size=32;align=8"}) ==
                   ENGINE_TRANSFORM_LAYOUT_HASH,
               "layout string changed: bump ENGINE_TRANSFORM_ABI_VERSION and the hash, update managed mirrors");
 
-thread_local char t_last_error[256] = {};
-thread_local std::size_t t_last_error_length = 0;
+struct EngineHandle {
+  std::uint32_t flags = 0;
+  std::uint32_t live_worlds = 0;
+};
+
+struct WorldHandle {
+  WorldHandle(EngineHandle* e, const engine::sim::FixedTimestep& step) noexcept : owner(e), stepper(step) {}
+  EngineHandle* owner;
+  engine::sim::FixedTimestep stepper;  // M0 accumulator: clamps dt > 0.25 s, never spirals
+  engine::ecs::World world;            // M0 world: HandlePool entities + SoA columns
+  char name[64] = {};
+  std::size_t name_length = 0;
+};
+
+namespace engine::capi {
+
+inline thread_local char t_last_error[256] = {};
+inline thread_local std::size_t t_last_error_length = 0;
 
 inline EngineStatus fail(EngineStatus status, std::string_view message) noexcept {
   const std::size_t n = message.size() < sizeof(t_last_error) ? message.size() : sizeof(t_last_error) - 1;
   std::memcpy(t_last_error, message.data(), n);
-  t_last_error[n] = '\0';
   t_last_error_length = n;
   return status;
 }
 
-struct Entity {
-  std::uint32_t generation = 1;
-  bool alive = false;
-  bool has_transform = false;
-  EngineTransform transform{};
-};
-
-}  // namespace engine::capi
-
-struct EngineHandle {
-  std::uint32_t max_worlds = 0;
-  std::uint32_t max_entities = 0;
-  std::uint32_t live_worlds = 0;
-};
-
-struct EngineWorld {
-  EngineHandle* engine = nullptr;
-  engine::capi::Entity* entities = nullptr;
-  std::uint32_t capacity = 0;
-};
-
-namespace engine::capi {
-inline Entity* resolve(EngineWorld* w, EngineEntityId id) noexcept {
-  const auto index_plus_one = static_cast<std::uint32_t>(id & 0xFFFFFFFFu);
-  const auto generation = static_cast<std::uint32_t>(id >> 32);
-  if (w == nullptr || index_plus_one == 0 || index_plus_one > w->capacity) {
-    return nullptr;
+// core::Error -> EngineStatus at the boundary; the message (a string literal) becomes the last error.
+inline EngineStatus fail(const core::Error& e) noexcept {
+  switch (e.code) {
+    case core::ErrorCode::OutOfMemory:
+    case core::ErrorCode::CapacityExceeded: return fail(ENGINE_OUT_OF_MEMORY, e.what);
+    case core::ErrorCode::StaleHandle:
+    case core::ErrorCode::DoubleRelease: return fail(ENGINE_INVALID_HANDLE, e.what);
+    case core::ErrorCode::InvalidArgument:
+    case core::ErrorCode::OutOfRange: return fail(ENGINE_INVALID_ARGUMENT, e.what);
+    default: return fail(ENGINE_INTERNAL_ERROR, e.what);
   }
-  Entity& e = w->entities[index_plus_one - 1];
-  return e.alive && e.generation == generation ? &e : nullptr;
 }
+
+[[nodiscard]] constexpr EngineEntityId to_id(ecs::Entity e) noexcept {
+  return (static_cast<EngineEntityId>(e.generation) << 32) | e.index;
+}
+[[nodiscard]] constexpr ecs::Entity to_entity(EngineEntityId id) noexcept {
+  return ecs::Entity{static_cast<std::uint32_t>(id & 0xFFFFFFFFu), static_cast<std::uint32_t>(id >> 32)};
+}
+static_assert(to_id(ecs::Entity{}) == 0 && to_entity(to_id(ecs::Entity{5, 7})) == ecs::Entity{5, 7});
+
+// Shared by set/get: world, type id and byte count are checked before the entity is resolved.
+[[nodiscard]] inline EngineStatus check_component_call(const WorldHandle* world, const void* data, std::uint32_t type_id,
+                                                       std::size_t byte_count, const char* fn) noexcept {
+  if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, fn);
+  if (data == nullptr) return fail(ENGINE_INVALID_ARGUMENT, fn);
+  if (type_id != ENGINE_COMPONENT_TRANSFORM) return fail(ENGINE_INVALID_ARGUMENT, "unknown component type id");
+  if (byte_count != sizeof(EngineTransform)) return fail(ENGINE_ABI_MISMATCH, "component byte_count != native size");
+  return ENGINE_OK;
+}
+
 }  // namespace engine::capi
 
 extern "C" {
 
-ENGINE_API uint32_t ENGINE_CALL engine_get_api_version(void) noexcept { return ENGINE_API_VERSION; }
-
 ENGINE_API EngineStatus ENGINE_CALL engine_create(const EngineConfig* config, EngineHandle** out_engine) noexcept {
   using engine::capi::fail;
   if (out_engine == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_create: out_engine is NULL");
-  *out_engine = nullptr;
+  *out_engine = nullptr;  // every out handle nulled before any work
   if (config == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_create: config is NULL");
-  if (config->struct_size < sizeof(EngineConfig)) return fail(ENGINE_VERSION_MISMATCH, "engine_create: EngineConfig too small");
-  if (config->api_version != ENGINE_API_VERSION) return fail(ENGINE_VERSION_MISMATCH, "engine_create: api_version mismatch");
-  if (config->max_worlds == 0 || config->max_entities_per_world == 0) {
-    return fail(ENGINE_INVALID_ARGUMENT, "engine_create: zero capacity");
+  if (config->struct_size < sizeof(EngineConfig) || config->api_version != ENGINE_API_VERSION) {
+    return fail(ENGINE_ABI_MISMATCH, "engine_create: struct_size or api_version");  // larger struct_size: accepted
   }
-  auto* e = new (std::nothrow) EngineHandle{config->max_worlds, config->max_entities_per_world, 0};
+  if (config->reserved != 0) return fail(ENGINE_INVALID_ARGUMENT, "engine_create: reserved must be 0");
+  auto* e = new (std::nothrow) EngineHandle{config->flags, 0};  // cold path; persistent allocator in-repo
   if (e == nullptr) return fail(ENGINE_OUT_OF_MEMORY, "engine_create: out of memory");
   *out_engine = e;
   return ENGINE_OK;
 }
 
 ENGINE_API EngineStatus ENGINE_CALL engine_destroy(EngineHandle* engine) noexcept {
-  if (engine == nullptr) return ENGINE_OK;
-  if (engine->live_worlds != 0) return engine::capi::fail(ENGINE_INVALID_STATE, "engine_destroy: worlds still alive");
+  if (engine == nullptr) return ENGINE_OK;  // NULL is a no-op by contract
+  if (engine->live_worlds != 0) return engine::capi::fail(ENGINE_INVALID_ARGUMENT, "engine_destroy: worlds still alive");
   delete engine;
   return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_world_create(EngineHandle* engine, EngineWorld** out_world) noexcept {
+ENGINE_API EngineStatus ENGINE_CALL engine_world_create(EngineHandle* engine, const char* name, size_t name_length,
+                                                        WorldHandle** out_world) noexcept {
   using engine::capi::fail;
   if (out_world == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_world_create: out_world is NULL");
   *out_world = nullptr;
   if (engine == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_world_create: engine is NULL");
-  if (engine->live_worlds >= engine->max_worlds) return fail(ENGINE_CAPACITY_EXCEEDED, "engine_world_create: max_worlds");
-  auto* entities = new (std::nothrow) engine::capi::Entity[engine->max_entities];
-  auto* w = entities != nullptr ? new (std::nothrow) EngineWorld{engine, entities, engine->max_entities} : nullptr;
-  if (w == nullptr) {
-    delete[] entities;
-    return fail(ENGINE_OUT_OF_MEMORY, "engine_world_create: out of memory");
-  }
+  if (name == nullptr && name_length != 0) return fail(ENGINE_INVALID_ARGUMENT, "engine_world_create: name is NULL");
+  if (name_length >= sizeof(WorldHandle::name)) return fail(ENGINE_INVALID_ARGUMENT, "engine_world_create: name longer than 63 bytes");
+  auto stepper = engine::sim::FixedTimestep::create();  // M0 defaults: 1/60 s step, 0.25 s clamp
+  if (!stepper) return fail(stepper.error());
+  auto* w = new (std::nothrow) WorldHandle(engine, *stepper);
+  if (w == nullptr) return fail(ENGINE_OUT_OF_MEMORY, "engine_world_create: out of memory");
+  if (name_length != 0) std::memcpy(w->name, name, name_length);
+  w->name_length = name_length;
   ++engine->live_worlds;
   *out_world = w;
   return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_world_destroy(EngineWorld* world) noexcept {
+ENGINE_API EngineStatus ENGINE_CALL engine_world_destroy(WorldHandle* world) noexcept {
   if (world == nullptr) return ENGINE_OK;
-  --world->engine->live_worlds;
-  delete[] world->entities;
+  --world->owner->live_worlds;
   delete world;
   return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_entity_spawn(EngineWorld* world, EngineEntityId* out_entity) noexcept {
+ENGINE_API EngineStatus ENGINE_CALL engine_world_tick(WorldHandle* world, double dt_seconds) noexcept {
+  using engine::capi::fail;
+  if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_world_tick: world is NULL");
+  if (!std::isfinite(dt_seconds) || dt_seconds < 0.0) return fail(ENGINE_INVALID_ARGUMENT, "engine_world_tick: dt NaN, inf or negative");
+  const std::uint32_t steps = world->stepper.advance(dt_seconds);  // clamps > 0.25 s
+  const auto step = static_cast<engine::ecs::SimScalar>(world->stepper.step_seconds());
+  for (std::uint32_t i = 0; i < steps; ++i) {
+    // Stand-in for the registered system DAG (GameplayModuleApi::register_systems): integrate velocity.
+    world->world.begin_step();
+    world->world.for_each([&](engine::ecs::Entity, engine::ecs::Transform& t, engine::ecs::Velocity& v, engine::ecs::Renderable&) {
+      t.position.x += static_cast<engine::ecs::SimScalar>(v.x) * step;
+      t.position.y += static_cast<engine::ecs::SimScalar>(v.y) * step;
+      t.position.z += static_cast<engine::ecs::SimScalar>(v.z) * step;
+    });
+  }
+  return ENGINE_OK;
+}
+
+ENGINE_API EngineStatus ENGINE_CALL engine_entity_spawn(WorldHandle* world, EngineEntityId* out_entity) noexcept {
   using engine::capi::fail;
   if (out_entity == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_entity_spawn: out_entity is NULL");
   *out_entity = 0;
   if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_entity_spawn: world is NULL");
-  for (std::uint32_t i = 0; i < world->capacity; ++i) {
-    engine::capi::Entity& e = world->entities[i];
-    if (!e.alive && e.generation != 0) {  // generation 0 = retired after wrap
-      e.alive = true;
-      e.has_transform = false;
-      *out_entity = (static_cast<EngineEntityId>(e.generation) << 32) | (i + 1u);
-      return ENGINE_OK;
-    }
-  }
-  return fail(ENGINE_CAPACITY_EXCEEDED, "engine_entity_spawn: world full");
+  auto e = world->world.create(engine::ecs::Transform{}, engine::ecs::Velocity{}, engine::ecs::Renderable{});
+  if (!e) return fail(e.error());
+  *out_entity = engine::capi::to_id(*e);
+  return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_entity_destroy(EngineWorld* world, EngineEntityId entity) noexcept {
+ENGINE_API EngineStatus ENGINE_CALL engine_entity_destroy(WorldHandle* world, EngineEntityId entity) noexcept {
   using engine::capi::fail;
   if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_entity_destroy: world is NULL");
-  engine::capi::Entity* e = engine::capi::resolve(world, entity);
-  if (e == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_entity_destroy: stale or invalid entity");
-  e->alive = false;
-  e->generation = e->generation == 0xFFFFFFFFu ? 0u : e->generation + 1u;
+  if (auto r = world->world.destroy(engine::capi::to_entity(entity)); !r) {
+    // Any id that does not name a live entity (out-of-range index, stale generation) is a bad handle.
+    const auto code = r.error().code;
+    return code == engine::core::ErrorCode::InvalidArgument || code == engine::core::ErrorCode::OutOfRange
+               ? fail(ENGINE_INVALID_HANDLE, r.error().what)
+               : fail(r.error());
+  }
   return ENGINE_OK;
 }
 
 ENGINE_API EngineStatus ENGINE_CALL engine_component_get_abi(uint32_t type_id, EngineComponentAbi* out_abi) noexcept {
   using engine::capi::fail;
   if (out_abi == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_get_abi: out_abi is NULL");
-  if (out_abi->struct_size < offsetof(EngineComponentAbi, layout_hash) + sizeof(uint64_t)) {
-    return fail(ENGINE_VERSION_MISMATCH, "engine_component_get_abi: EngineComponentAbi too small");
-  }
+  if (out_abi->struct_size < sizeof(EngineComponentAbi)) return fail(ENGINE_ABI_MISMATCH, "engine_component_get_abi: struct_size");
   if (type_id != ENGINE_COMPONENT_TRANSFORM) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_get_abi: unknown type id");
   EngineComponentAbi abi{};
   abi.struct_size = static_cast<uint32_t>(sizeof(EngineComponentAbi));
   abi.component_type_id = ENGINE_COMPONENT_TRANSFORM;
   abi.abi_version = ENGINE_TRANSFORM_ABI_VERSION;
+  abi.alignment = static_cast<uint32_t>(alignof(EngineTransform));
   abi.size = sizeof(EngineTransform);
-  abi.alignment = alignof(EngineTransform);
   abi.layout_hash = ENGINE_TRANSFORM_LAYOUT_HASH;
-  std::memcpy(out_abi, &abi, sizeof(abi));  // caller's struct is at least this version (checked above)
+  std::memcpy(out_abi, &abi, sizeof(abi));  // writes only this version's bytes of a possibly larger struct
   return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_component_set(EngineWorld* world, EngineEntityId entity, uint32_t type_id,
+ENGINE_API EngineStatus ENGINE_CALL engine_component_set(WorldHandle* world, EngineEntityId entity, uint32_t type_id,
                                                          const void* data, size_t byte_count) noexcept {
   using engine::capi::fail;
-  if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_component_set: world is NULL");
-  if (data == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_set: data is NULL");
-  if (type_id != ENGINE_COMPONENT_TRANSFORM) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_set: unknown type id");
-  if (byte_count != sizeof(EngineTransform)) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_set: size mismatch");
-  engine::capi::Entity* e = engine::capi::resolve(world, entity);
-  if (e == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_component_set: stale or invalid entity");
-  std::memcpy(&e->transform, data, sizeof(EngineTransform));
-  e->has_transform = true;
+  if (const EngineStatus s = engine::capi::check_component_call(world, data, type_id, byte_count, "engine_component_set");
+      s != ENGINE_OK) {
+    return s;
+  }
+  EngineTransform in{};
+  std::memcpy(&in, data, sizeof(in));
+  const bool finite = std::isfinite(in.position[0]) && std::isfinite(in.position[1]) && std::isfinite(in.position[2]);
+  if (!finite || !std::isfinite(in.scale) || in.scale <= 0.0f || in.reserved != 0) {
+    return fail(ENGINE_INVALID_ARGUMENT, "engine_component_set: non-finite position, scale <= 0 or reserved != 0");
+  }
+  auto t = world->world.transform(engine::capi::to_entity(entity));
+  if (!t) return fail(ENGINE_INVALID_HANDLE, "engine_component_set: stale or invalid entity");
+  (*t)->position = engine::ecs::SimVec3{static_cast<engine::ecs::SimScalar>(in.position[0]),
+                                        static_cast<engine::ecs::SimScalar>(in.position[1]),
+                                        static_cast<engine::ecs::SimScalar>(in.position[2])};
+  (*t)->scale = in.scale;
   return ENGINE_OK;
 }
 
-ENGINE_API EngineStatus ENGINE_CALL engine_component_get(EngineWorld* world, EngineEntityId entity, uint32_t type_id,
+ENGINE_API EngineStatus ENGINE_CALL engine_component_get(WorldHandle* world, EngineEntityId entity, uint32_t type_id,
                                                          void* out_data, size_t byte_count) noexcept {
   using engine::capi::fail;
-  if (world == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_component_get: world is NULL");
-  if (out_data == nullptr) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_get: out_data is NULL");
-  if (type_id != ENGINE_COMPONENT_TRANSFORM) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_get: unknown type id");
-  if (byte_count != sizeof(EngineTransform)) return fail(ENGINE_INVALID_ARGUMENT, "engine_component_get: size mismatch");
-  engine::capi::Entity* e = engine::capi::resolve(world, entity);
-  if (e == nullptr) return fail(ENGINE_INVALID_HANDLE, "engine_component_get: stale or invalid entity");
-  if (!e->has_transform) return fail(ENGINE_INVALID_STATE, "engine_component_get: entity has no such component");
-  std::memcpy(out_data, &e->transform, sizeof(EngineTransform));
+  if (const EngineStatus s = engine::capi::check_component_call(world, out_data, type_id, byte_count, "engine_component_get");
+      s != ENGINE_OK) {
+    return s;
+  }
+  auto t = static_cast<const engine::ecs::World&>(world->world).transform(engine::capi::to_entity(entity));
+  if (!t) return fail(ENGINE_INVALID_HANDLE, "engine_component_get: stale or invalid entity");
+  EngineTransform out{};
+  out.position[0] = static_cast<double>((*t)->position.x);
+  out.position[1] = static_cast<double>((*t)->position.y);
+  out.position[2] = static_cast<double>((*t)->position.z);
+  out.scale = (*t)->scale;
+  std::memcpy(out_data, &out, sizeof(out));
   return ENGINE_OK;
 }
 
 ENGINE_API EngineStatus ENGINE_CALL engine_last_error(char* buffer, size_t capacity, size_t* out_length) noexcept {
   if (out_length == nullptr) return ENGINE_INVALID_ARGUMENT;
-  *out_length = engine::capi::t_last_error_length;
-  if (buffer == nullptr || capacity < engine::capi::t_last_error_length) return ENGINE_BUFFER_TOO_SMALL;
-  std::memcpy(buffer, engine::capi::t_last_error, engine::capi::t_last_error_length);
-  if (capacity > engine::capi::t_last_error_length) buffer[engine::capi::t_last_error_length] = '\0';
-  return ENGINE_OK;
+  const std::size_t n = engine::capi::t_last_error_length;
+  *out_length = n;
+  if (buffer == nullptr && capacity != 0) return ENGINE_INVALID_ARGUMENT;
+  if (capacity == 0) return n == 0 ? EngineStatus{ENGINE_OK} : EngineStatus{ENGINE_BUFFER_TOO_SMALL};
+  std::size_t copy = n < capacity ? n : capacity - 1;  // one byte is always kept for the NUL
+  // Truncate on a code-point boundary: never hand out half a UTF-8 sequence.
+  while (copy < n && copy > 0 && (static_cast<unsigned char>(engine::capi::t_last_error[copy]) & 0xC0u) == 0x80u) --copy;
+  if (copy != 0) std::memcpy(buffer, engine::capi::t_last_error, copy);
+  buffer[copy] = '\0';
+  return copy == n ? EngineStatus{ENGINE_OK} : EngineStatus{ENGINE_BUFFER_TOO_SMALL};
 }
 
 }  // extern "C"
 #endif /* ENGINE_CAPI_IMPLEMENTATION */
-
-#endif /* ENGINE_C_ABI_BRIDGE_H */

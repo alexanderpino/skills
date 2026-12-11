@@ -2,6 +2,11 @@
 #   ENGINE_SANITIZE=address,undefined   (preset asan)
 #   ENGINE_SANITIZE=thread              (preset tsan)
 # ASAN and TSAN cannot share one binary, so they are separate presets and build trees.
+# Runtime suppressions (empty files at M0) are wired in CMakePresets.json test presets, appended to the
+# ASAN_OPTIONS / LSAN_OPTIONS / TSAN_OPTIONS strings with an absolute path:
+#   suppressions=${sourceDir}/tests/sanitizers/<asan|lsan|tsan>.supp
+# CTest runs tests inside the build tree, so a relative path (or a path to a file that does not exist)
+# aborts every sanitized test: never delete a wired file.
 include_guard(GLOBAL)
 
 function(engine_enable_sanitizers target)

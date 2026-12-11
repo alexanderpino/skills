@@ -41,9 +41,7 @@ creation into `GpuCaps`; the renderer holds 2–3 implementations per key featur
 namespace engine::rhi {
 using core::Result;
 struct BufferTag; struct TextureTag; struct PipelineTag;
-using BufferHandle = core::Handle<BufferTag>;
-using TextureHandle = core::Handle<TextureTag>;
-using PipelineHandle = core::Handle<PipelineTag>;
+using BufferHandle = core::Handle<BufferTag>; using TextureHandle = core::Handle<TextureTag>; using PipelineHandle = core::Handle<PipelineTag>;
 enum class Backend : std::uint8_t { Null, SdlGpu, Vulkan, D3D12, Metal };
 enum class QueueKind : std::uint8_t { Graphics, AsyncCompute, Copy, Count };
 enum class Format : std::uint16_t { Unknown, RGBA8_UNORM, RGBA8_SRGB, RGBA16_FLOAT, R32_FLOAT, D32_FLOAT, BC5_UNORM, BC7_SRGB, ASTC_4x4_SRGB };
@@ -65,21 +63,18 @@ inline constexpr std::uint32_t kAccessNone = 0, kAccessVertexIndex = 1u << 0, kA
 inline constexpr std::uint32_t kInvalidBindless = 0xFFFF'FFFFu;
 
 struct GpuCaps {                          // filled once by the backend probe (§2); immutable afterwards
-  Backend backend = Backend::Null;
-  std::uint16_t shader_model = 0;         // D3D12 encoding (0x66 == D3D_SHADER_MODEL_6_6); 0 on other backends
+  Backend backend = Backend::Null; std::uint16_t shader_model = 0;   // D3D12 encoding (0x66 == SM 6.6); 0 elsewhere
   bool bindless = false, explicit_barriers = false, async_compute_queue = false, timeline_fences = false;
   bool indirect_count = false, mesh_shaders = false, ray_tracing = false, work_graphs = false;
   bool wave_ops = false, atomic64 = false, vrs_image = false, multiview = false;
   std::uint32_t wave_lane_min = 0, wave_lane_max = 0, max_bindless_resources = 0, max_bindless_samplers = 0;
-  std::uint32_t max_push_constant_bytes = 0;
+  std::uint32_t max_push_constant_bytes = 0;   // engine budget 32 on every backend (D3D12 b0 = 8 root constants)
   std::uint64_t vram_budget_bytes = 0;
 };
 struct SubresourceRange { std::uint16_t first_mip = 0, mip_count = 1, first_layer = 0, layer_count = 1; };
 struct Barrier {                          // produced by the frame graph, lowered per backend (§4 table)
-  BarrierKind kind = BarrierKind::Transition;
-  BufferHandle buffer{};                  // exactly one of buffer / texture is non-null
-  TextureHandle texture{};
-  SubresourceRange range{};
+  BarrierKind kind = BarrierKind::Transition; SubresourceRange range{};
+  BufferHandle buffer{}; TextureHandle texture{};   // exactly one of buffer / texture is non-null
   std::uint32_t sync_before = kSyncNone, sync_after = kSyncNone, access_before = kAccessNone, access_after = kAccessNone;
   Layout layout_before = Layout::Undefined, layout_after = Layout::Undefined;
 };
@@ -97,7 +92,7 @@ class ICommandList {
   virtual void barriers(std::span<const Barrier> b) noexcept = 0;   // SDL_GPU backend: no-op, driver-tracked
   virtual void begin_render(std::span<const TextureHandle> color, TextureHandle depth, float depth_clear) noexcept = 0;
   virtual void end_render() noexcept = 0; virtual void set_pipeline(PipelineHandle p) noexcept = 0;
-  virtual void push_constants(std::span<const std::byte> bytes) noexcept = 0;   // <= 128 bytes
+  [[nodiscard]] virtual Result<void> push_constants(std::span<const std::byte> bytes) noexcept = 0;   // > max ⇒ InvalidArgument
   virtual void draw_indexed(std::uint32_t index_count, std::uint32_t instance_count, std::uint32_t first_index,
                             std::int32_t vertex_offset, std::uint32_t first_instance) noexcept = 0;
   // count null => max_draws draws; non-null count without caps().indirect_count => Unsupported
@@ -117,8 +112,9 @@ class IDevice {
   [[nodiscard]] virtual Result<PipelineHandle> create_compute_pipeline(const ShaderBlob& cs) noexcept = 0;
   // Hot reload (dev): new PSO takes effect at the next frame boundary; the old one retires after its fence.
   [[nodiscard]] virtual Result<void> replace_pipeline(PipelineHandle p, const GraphicsPipelineDesc& d) noexcept = 0;
-  // destroy is deferred until every queue passed the current frame's value; bindless_index: kInvalidBindless if !bindless
-  virtual void destroy(BufferHandle h) noexcept = 0; virtual void destroy(TextureHandle h) noexcept = 0;
+  // destroy is deferred until every queue passed the current frame's value (stale ⇒ StaleHandle, twice ⇒ DoubleRelease);
+  [[nodiscard]] virtual Result<void> destroy(BufferHandle h) noexcept = 0;   // bindless_index: kInvalidBindless if !bindless
+  [[nodiscard]] virtual Result<void> destroy(TextureHandle h) noexcept = 0;
   [[nodiscard]] virtual std::uint32_t bindless_index(TextureHandle h) const noexcept = 0;
   [[nodiscard]] virtual std::uint32_t bindless_index(BufferHandle h) const noexcept = 0;
   [[nodiscard]] virtual Result<ICommandList*> begin_commands(QueueKind q) noexcept = 0;   // per-frame pool, no heap
@@ -135,8 +131,8 @@ struct DeviceConfig { Backend backend = Backend::Null; bool validation = false, 
 ```
 
 Invariants: no exception crosses `rhi`; every fallible call returns `Result<T>`; handles are `Handle<Tag>` (generation +
-index), never API pointers; `destroy` never frees memory a queue may still read; `create_device` is the only allocation
-site that may use the heap outside `Persistent` tagged memory (`AllocTag::Render`).
+index), never API pointers; `destroy` never frees memory a queue may still read; only `create_device` may heap-allocate
+outside `Persistent` tagged memory (`AllocTag::Render`).
 
 ## 2. Capability probe per backend
 
@@ -153,9 +149,8 @@ site that may use the heap outside `Persistent` tagged memory (`AllocTag::Render
 | `wave_lane_*` | `OPTIONS1.WaveLaneCountMin/Max` | `minSubgroupSize/maxSubgroupSize` | `threadExecutionWidth` per pipeline | 0 |
 | `vrs_image` | `OPTIONS6.VariableShadingRateTier == TIER_2` | `VK_KHR_fragment_shading_rate` attachment | rasterization rate maps | false |
 
-Wave width differs per vendor (fixed 32; 32 or 64; 8/16/32): never hardcode it in shader logic. Never branch on a
-capability inside a hot shader: select the permutation at PSO creation. If compute or indirect draw is missing, fail
-device creation (`Unsupported`) and let `create_device` try the next backend in the profile's order.
+Wave width differs per vendor (fixed 32; 32 or 64; 8/16/32): never hardcode it. Never branch on a capability in a hot
+shader: pick the permutation at PSO creation. No compute or indirect draw ⇒ `Unsupported`; `create_device` tries the next backend.
 
 ## 3. SDL_GPU path (tier1/tier2) and its limits
 
@@ -172,25 +167,31 @@ buffer, offset, draw_count)` takes a CPU count: GPU culling writes `num_instance
 | fragment | `set 2` / `set 3` | `t,s space2` / `b space3` | same |
 | compute | read-only `set 0`, read-write `set 1`, uniforms `set 2` | `t,s space0`, `u space1`, `b space2` | same |
 
-Slang source targeting SDL_GPU declares these explicitly (`[[vk::binding(n, set)]]`, `register(tN, spaceM)`).
+Slang source targeting SDL_GPU declares these explicitly (`[[vk::binding(n, set)]]`, `register(tN, spaceM)`). `float3` in a
+storage buffer needs `scalarBlockLayout` (§8 rule 3): probe that SDL_GPU's Vulkan device enables it, else use vertex input.
 
 ## 4. D3D12 backend (tier3 own HAL; tier2 opt-in)
 
 - Agility SDK: export the SDK version from the executable (`engine/rhi/src/d3d12/agility.cpp`, compiled only on Windows):
   `extern "C" { __declspec(dllexport) extern const unsigned int D3D12SDKVersion = 619; __declspec(dllexport) extern
   const char* D3D12SDKPath = ".\\D3D12\\"; }` — 619 is the SM 6.9 retail SDK; a newer pin is an ADR plus probe.
-- Queues: DIRECT, COMPUTE, COPY; one `ID3D12Fence` per queue whose value only increases (never reset while frames
-  are in flight). Root signature: 64 DWORD limit; flags `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | SAMPLER_HEAP_DIRECTLY_INDEXED`;
-  `b0` = 4 root constants (`PushConstants`), `b1` = per-frame root CBV. One shader-visible CBV/SRV/UAV heap (1,000,000
-  descriptors on Tier 1/2; Tier 3 may exceed) ring-partitioned per frame in flight; the shader-visible sampler heap is
-  capped at **2048**: a small static sampler table, never a bindless sampler array.
+- Queues: DIRECT, COMPUTE, COPY; one `ID3D12Fence` per queue whose value only increases (never reset while frames are in
+  flight). ONE root signature for every graphics and compute PSO (an embedded `[RootSignature]` must equal it): flags
+  `ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT | CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED | SAMPLER_HEAP_DIRECTLY_INDEXED`; `b0` = 8 root
+  constants (32 B = `max_push_constant_bytes`: `PushConstants`, `BindlessDrawConstants`, `HzbReduceConstants`, cull
+  indices); `b1` = per-frame root CBV; no tables (64 DWORD limit): everything else is heap-indexed (§9). One shader-visible
+  CBV/SRV/UAV heap (1,000,000 descriptors on Tier 1/2; Tier 3 may exceed) ring-partitioned per frame in flight; the
+  shader-visible sampler heap is capped at **2048**: a small static sampler table, never a bindless sampler array.
 - Enhanced barriers when `explicit_barriers`: each `rhi::Barrier` lowers to one `D3D12_TEXTURE_BARRIER`/`_BUFFER_BARRIER`
   (`SyncBefore/After`, `AccessBefore/After`, `LayoutBefore/After`, `Subresources`) batched into `D3D12_BARRIER_GROUP`s for
   `ID3D12GraphicsCommandList7::Barrier`; legacy `ResourceBarrier` only on devices without enhanced barriers.
 `rhi::Layout` → D3D12 `D3D12_BARRIER_LAYOUT_*` / Vulkan `VkImageLayout`: Undefined → `UNDEFINED`/`UNDEFINED`; General →
-`UNORDERED_ACCESS`/`GENERAL`; ShaderRead → `SHADER_RESOURCE`/`SHADER_READ_ONLY_OPTIMAL`; ColorTarget → `RENDER_TARGET`/
-`COLOR_ATTACHMENT_OPTIMAL`; DepthWrite → `DEPTH_STENCIL_WRITE`/`DEPTH_ATTACHMENT_OPTIMAL`; DepthRead → `DEPTH_STENCIL_READ`/
-`DEPTH_READ_ONLY_OPTIMAL`; CopySrc/CopyDst → `COPY_SOURCE`/`COPY_DEST` and `TRANSFER_SRC/DST_OPTIMAL`; Present → `PRESENT`/`PRESENT_SRC_KHR`.
+`UNORDERED_ACCESS`/`GENERAL`; ShaderRead → `SHADER_RESOURCE`/`SHADER_READ_ONLY_OPTIMAL`; ColorTarget →
+`RENDER_TARGET`/`COLOR_ATTACHMENT_OPTIMAL`; DepthWrite → `DEPTH_STENCIL_WRITE`/`DEPTH_ATTACHMENT_OPTIMAL`; DepthRead →
+`DEPTH_STENCIL_READ`/`DEPTH_READ_ONLY_OPTIMAL`; CopySrc/CopyDst → `COPY_SOURCE`/`COPY_DEST` and `TRANSFER_SRC/DST_OPTIMAL`;
+Present → `PRESENT`/`PRESENT_SRC_KHR`. Buffers ignore layouts; a `Transition` with equal layouts is a memory barrier (legacy `ResourceBarrier`: none for RT/DSV,
+which D3D12 orders implicitly, a UAV barrier for UAVs; never a TRANSITION with StateBefore == StateAfter);
+`kAccessColorWrite`/`kAccessDepthWrite` lower to attachment READ|WRITE (`LOAD`, blend, depth test); `Aliasing`: frame-graph §2.
 
 - Debugging: `--d3d12-debug` = `ID3D12Debug` + `ID3D12InfoQueue` (gate counts `D3D12 ERROR`, `CORRUPTION`); `--warp` = WARP
   adapter. DRED (debug + internal, never retail): `ID3D12DeviceRemovedExtendedDataSettings1` from `D3D12GetDebugInterface`,
@@ -199,15 +200,17 @@ Slang source targeting SDL_GPU declares these explicitly (`[[vk::binding(n, set)
 ## 5. Vulkan backend (Windows, Linux, Android; lavapipe in CI)
 
 - Baseline: Vulkan 1.3 with `dynamicRendering`, `synchronization2`, `timelineSemaphore`, `bufferDeviceAddress`,
-  `drawIndirectCount`, `scalarBlockLayout` (required by `-fvk-use-dx-layout`), `runtimeDescriptorArray`,
-  `descriptorBindingPartiallyBound`, `descriptorBindingVariableDescriptorCount`, `descriptorBindingSampledImageUpdateAfterBind`,
+  `drawIndirectCount`, `shaderDrawParameters` (`DrawIndex`), `scalarBlockLayout` (DXC `-fvk-use-dx-layout`, Slang
+  `-fvk-use-scalar-layout`), `runtimeDescriptorArray`, `descriptorBindingPartiallyBound`,
+  `descriptorBindingVariableDescriptorCount`, `descriptorBindingSampledImageUpdateAfterBind`,
   `shaderSampledImageArrayNonUniformIndexing`, `shaderStorageBufferArrayNonUniformIndexing`, plus
-  `VK_EXT_mutable_descriptor_type` for the heap emulation. Missing any ⇒ `Unsupported` (SDL_GPU rung takes over).
-  Vulkan 1.4 features (push descriptors, dynamic rendering local read, maintenance5/6) are used only when queried.
-- Descriptors: one update-after-bind set 0 emulating the D3D12 heap exactly as DXC lowers `ResourceDescriptorHeap` (mutable
-  bindings: resources, samplers, UAV counters), pinned by `-fvk-bind-resource-heap 0 0 -fvk-bind-sampler-heap 1 0
-  -fvk-bind-counter-heap 2 0`; never a `VkDescriptorSet` per draw. Successor: `VK_EXT_descriptor_heap` (Vulkan 1.4.340, 2026)
-  + DXC `-fspv-use-descriptor-heap`: probe driver and DXC release at build time, adopt by ADR.
+  `VK_EXT_mutable_descriptor_type` for the heap emulation. Missing any ⇒ `Unsupported` (SDL_GPU rung takes over). Vulkan 1.4
+  features (push descriptors, dynamic rendering local read, maintenance5/6) are used only when queried.
+- Descriptors: one update-after-bind set 0 emulates the D3D12 heap for DXC (`ResourceDescriptorHeap`) and Slang
+  (`DescriptorHandle`, same heap index): binding 0 = samplers, 2 = mutable resources (Slang's default, verified on 2026.12;
+  probe), 3 = UAV counters. DXC is pinned to it (`-fvk-bind-sampler-heap 0 0 -fvk-bind-resource-heap 2 0` + counter heap `3 0`);
+  engine bindings use sets ≥ 1 (`PerFrameCB` = set 1, binding 0); never a `VkDescriptorSet` per draw. Successor:
+  `VK_EXT_descriptor_heap` (Vulkan 1.4.340) + DXC `-fspv-use-descriptor-heap`: probe driver and DXC at build time, ADR.
 - Queues: graphics(+present), async compute (compute-only family), transfer (DMA-only). Memory via VMA; dedicated
   pools for render targets (lazily allocated on TBDR), streaming textures, upload rings.
 - Timeline semaphores, one per queue; the value is persistent and globally monotonic: `signal = ++queue_value` into
@@ -241,16 +244,15 @@ D32_FLOAT, `GREATER_EQUAL`) so `visual` compares a GPU capture with the CPU gold
 ## 8. Shared CPU↔GPU interop header (one source of truth)
 
 HARD RULES for anything placed in a SHARED cbuffer / uniform block (verbatim, numbered as in the legacy header):
-1. 16-byte rule (HLSL cbuffer): a field never straddles a 16-byte boundary; cbuffers pack into 16-byte rows. Lay
-   fields out so this holds, or pad.
+1. 16-byte rule (HLSL cbuffer): a field never straddles a 16-byte boundary; cbuffers pack into 16-byte rows. Lay fields out so this holds, or pad.
 2. NEVER use `bool` in a shared struct. HLSL cbuffer bool = 4 bytes, C++ bool = 1 byte. Use `uint` (0/1) and convert in-shader.
-3. float3 / vec3 is the classic desync: HLSL packs vec3 as 12 bytes (the next scalar fills the slot), but GLSL
-   **std140** rounds vec3 up to 16. They DISAGREE. Either avoid vec3 in shared blocks, OR use scalar layout so it
-   matches HLSL/C++. For SPIR-V from DXC this means `-fvk-use-dx-layout` (needs `scalarBlockLayout`): DXC's default
-   vector-relaxed std430 moves `MeshVertex.Normal` 12→16 and `Tangent` 24→32 (straddles) and rounds the stride 48→64.
+3. float3 / vec3 is the classic desync: HLSL packs vec3 as 12 bytes (the next scalar fills the slot), but **std140**/
+   **std430** round it up to 16. They DISAGREE. Either avoid vec3 in shared blocks, OR use scalar layout so it matches
+   HLSL/C++: SPIR-V from DXC needs `-fvk-use-dx-layout`, from Slang `-fvk-use-scalar-layout` (both need `scalarBlockLayout`;
+   probe the pinned slangc). The defaults (DXC vector-relaxed std430, Slang std430) move `MeshVertex.Normal` 12→16 and
+   `Tangent` 24→32 and round the stride 48→64; C++ `static_assert`s cannot see it, `shader_compile_smoke` does.
 4. Matrices: this file declares every matrix row-major. Also compile DXC with `-Zpr` (including SPIR-V) and Slang with
-   `-matrix-layout-row-major`, and use row-major CPU uploads. A build without those settings is unsupported;
-   mismatched majorness transposes.
+   `-matrix-layout-row-major`, and upload row-major. A build without them is unsupported; mismatched majorness transposes.
 5. Vertex layouts are shared too, but under DIFFERENT rules: tightly packed (4-byte scalar alignment, no 16-byte rows),
    `packed_*` types + `SI_VERTEX`, never the alignas(16) `SI_STRUCT`. For the input-assembler path derive
    `D3D12_INPUT_ELEMENT_DESC` / `VkVertexInputAttributeDescription` offsets from `offsetof`.
@@ -273,13 +275,9 @@ handling on the pinned Slang). `__cplusplus` is a language macro, not a platform
 #include <type_traits>
 namespace engine::gpu {
 using uint = std::uint32_t;
-struct float2 { float x, y; };                 // scalar layout: align 4, independent of SIMD math types
-struct float3 { float x, y, z; };
-struct float4 { float x, y, z, w; };
+struct float2 { float x, y; }; struct float3 { float x, y, z; }; struct float4 { float x, y, z, w; };   // scalar: align 4
 struct float4x4 { float m[4][4]; };            // row-major m[row][col], 64 bytes
-using packed_float2 = float2;
-using packed_float3 = float3;
-using packed_float4 = float4;
+using packed_float2 = float2; using packed_float3 = float3; using packed_float4 = float4;   // no SIMD math types
 #define SI_STRUCT(name) struct alignas(16) name
 #define SI_VERTEX(name) struct name
 #define SI_CONST inline constexpr uint
@@ -311,8 +309,7 @@ SI_VERTEX(MeshVertex) {   // tight: Position @0, Normal @12, Tangent @24 (.w = b
 SI_CONST kMaterialBufferSlot = 1; SI_CONST kInstanceBufferSlot = 2; SI_CONST kMeshVertexSlotBase = 16;   // + MeshIndex
 SI_CONST kLinearWrapSampler = 0; SI_CONST kPointClampSampler = 1;
 #if defined(__cplusplus)
-static_assert(CHAR_BIT == 8 && sizeof(uint) == 4);
-static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559, "IEEE-754 binary32 required");
+static_assert(CHAR_BIT == 8 && sizeof(uint) == 4 && sizeof(float) == 4 && std::numeric_limits<float>::is_iec559, "IEEE-754");
 static_assert(std::endian::native == std::endian::little, "upload format is little-endian");
 static_assert(sizeof(float3) == 12 && alignof(float3) == 4 && sizeof(float4x4) == 64 && alignof(float4x4) == 4);
 static_assert(alignof(PushConstants) == 16 && alignof(PerFrameCB) == 16 && alignof(MaterialParams) == 16 && alignof(InstanceData) == 16);
@@ -356,14 +353,16 @@ Full vertex-pulling + normal-mapping template: `assets/shaders/bindless_template
 ## 10. Shader pipeline per tier (cooked into `assets/cooked/` by the DDC)
 
 ```
-tier1/2 (Slang):  slangc lit.slang -entry PSMain -stage fragment -target spirv -matrix-layout-row-major -warnings-as-errors all -o lit.ps.spv
+tier1/2 (Slang):  slangc lit.slang -entry PSMain -stage fragment -target spirv -matrix-layout-row-major -fvk-use-scalar-layout
+                      -warnings-as-errors all -o lit.ps.spv
                   slangc lit.slang -entry PSMain -stage fragment -target dxil -profile sm_6_6 -matrix-layout-row-major -o lit.ps.dxil
                   slangc lit.slang -entry PSMain -stage fragment -target metal -matrix-layout-row-major -o lit.ps.metal
 tier3 (HLSL 2021 + DXC):
                   dxc -HV 2021 -T ps_6_6 -E PSMain -Zpr -WX -I engine/shaders/include -Fo lit.ps.dxil lit.hlsl
                   dxc -HV 2021 -T ps_6_6 -E PSMain -Zpr -WX -spirv -fspv-target-env=vulkan1.3 -fvk-use-dx-layout
-                      -fvk-bind-resource-heap 0 0 -fvk-bind-sampler-heap 1 0 -I engine/shaders/include -Fo lit.ps.spv lit.hlsl
-                  spirv-val --target-env vulkan1.3 lit.ps.spv
+                      -fvk-bind-sampler-heap 0 0 -fvk-bind-resource-heap 2 0 -fvk-bind-counter-heap 3 0
+                      -I engine/shaders/include -Fo lit.ps.spv lit.hlsl
+                  spirv-val --target-env vulkan1.3 --scalar-block-layout lit.ps.spv   (scalar offsets are invalid without it)
 ```
 
 - Version facts: SM 6.9 is retail with Agility SDK 1.619 + DXC 1.9.2602 (2026-02-26): long vectors, 16-bit specials,
@@ -392,7 +391,7 @@ tier3 (HLSL 2021 + DXC):
 | --- | --- | --- |
 | `#if _WIN32` / `__APPLE__` in `engine/rhi/` or `engine/shaders/` | breaks the one-way platform seam | CMake-selected backend sources + `engine/platform/` |
 | `bool`, unpadded `float3` rows, implicit padding in shared structs | silent CPU/GPU layout desync on one API | `uint` 0/1, explicit `_padN`, `static_assert(offsetof` |
-| SPIR-V compiled without `-Zpr -fvk-use-dx-layout` | transposed matrices, vertex/cbuffer offset drift | the §10 command lines |
+| SPIR-V without `-Zpr -fvk-use-dx-layout` (DXC) / `-fvk-use-scalar-layout` (Slang) | transposed matrices, vertex/cbuffer offset drift | the §10 command lines |
 | Divergent heap index without `NonUniformResourceIndex` | undefined results on real hardware, passes on WARP | wrap every per-lane index |
 | Runtime capability branch inside a hot shader | dead ALU and registers for every pixel | permutation chosen at PSO creation |
 | Bindless sampler arrays on D3D12 | shader-visible sampler heap is 2048 entries | static sampler table |
@@ -413,30 +412,31 @@ own capability-queried HAL (D3D12 + Vulkan + Metal) → SDL_GPU → SDL_GPU with
 
 Unit tests (`tests/unit/rhi/`, labels `unit`, `degenerate`):
 - `interop_layout`: compiles the §8 header; a second TU includes it twice (guard) and checks every offset via `offsetof`.
-- `caps_probe_null`: `Backend::Null` ⇒ all caps false, zero limits; `create_device` with an absent backend ⇒ `Unsupported`.
-- `handle_lifetime`: create → destroy → use ⇒ `StaleHandle`; destroy twice ⇒ `DoubleRelease`; destroyed buffer memory
+- `caps_probe_null`: `Backend::Null` ⇒ all caps false, zero limits except `max_push_constant_bytes = 32` (engine budget); `create_device` with an absent backend ⇒ `Unsupported`.
+- `handle_lifetime`: create → destroy → use ⇒ `StaleHandle`; second `destroy` returns `DoubleRelease`; destroyed buffer memory
   is not reused before `completed_value(q) ≥` the frame's value (fake device with a controllable timeline).
 - `desc_degenerate`: `BufferDesc{size 0}`, texture `0×0`, `mips 0`, width `UINT32_MAX`, `layers 0`, `Format::Unknown`,
-  empty `ShaderBlob` bytes, push constants of 129 bytes ⇒ `InvalidArgument`, never a driver call.
+  empty `ShaderBlob` bytes, `push_constants` of 33 bytes ⇒ `InvalidArgument`, never a driver call.
 - `indirect_count_unsupported`: SDL_GPU/null device + non-null count buffer ⇒ `Unsupported`; `max_draws` 0 ⇒ no-op.
 - `permutation_manifest`: 20 independent booleans ⇒ 1,048,576 candidates counted, not compiled; constraint rules
   shrink the set; a stripped variant resolves to its fallback; an editor-only variant in a ship request fails the cook.
-- `shader_compile_smoke` (`unit`, needs the pinned compiler): §10 commands produce SPIR-V that passes `spirv-val`
-  and DXIL whose reflection reports `b0` with 16 bytes.
+- `shader_compile_smoke` (`unit`, needs the pinned compilers): §10 commands produce SPIR-V that passes `spirv-val` and DXIL
+  whose reflection reports `b0` with 16 bytes; on DXC and Slang SPIR-V of both bindless templates, `MeshVertex` has `ArrayStride
+  48` (Normal 12, Tangent 24), samplers sit at set 0 binding 0, resources at binding 2, `PerFrameCB` at set 1 binding 0.
 
 Integration and gates: `configure`, `build`, `unit`, `sanitizers`; `gpu_validation` (`engine_app --backend vulkan
 --headless --frames 120` on lavapipe with sync validation; Windows `--backend d3d12 --warp --d3d12-debug`): 0 matching
-lines; `visual`: `rhi_test_renderer` capture vs `tests/golden/m0_reference.ppm`, SSIM ≥ `tests/golden/thresholds.json`
+lines, and this milestone ships `engine_app --validation-canary --validation-log <path>` (one deliberate unbarriered write-after-write,
+must log `SYNC-HAZARD`, exit 0) that `verify.py` runs first to prove validation is live; `visual`: `rhi_test_renderer` capture vs `tests/golden/m0_reference.ppm`, SSIM ≥ `tests/golden/thresholds.json`
 (0.99 default); `perf`: p99 frame ≤ `profile.performance.frame_budget_ms` (normally `1000 / target_fps`), CPU submit
-time for the slice ≤ `0.10 × frame_budget_ms` (target), `hot_path_allocs == 0` inside `HOT_PATH_SCOPE()` submit code.
+time for the slice ≤ `0.10 × frame_budget_ms` (target), `hot_path_violations == 0` inside `HOT_PATH_SCOPE()` submit code.
 
 ## Host cooperation
 
-- `role_bindings["hal-rhi-and-shaders"]` names the host graphics/platform role; the builder delegates implementation to it
-  as a subagent with this file as the brief and runs `scripts/verify.py` (`gpu_validation`, `visual`) itself.
-- Before writing under `engine/platform/`, `engine/rhi/`, `engine/shaders/`, load every host path rule whose glob matches;
-  stricter wins; host Definition of Done joins this acceptance; bound architecture + performance roles review. No content
-  capability roles (no Asset Request Briefs): shaders are code; cooked blobs come from `assets-providers-and-cooker`.
+- The builder delegates to `role_bindings["hal-rhi-and-shaders"]` (this file as brief) and runs `scripts/verify.py` itself.
+  Before writing under `engine/platform/`, `engine/rhi/`, `engine/shaders/`, load matching host path rules (stricter wins);
+  host Definition of Done joins this acceptance; architecture + performance roles review. No Asset Request Briefs: shaders
+  are code; cooked blobs come from `assets-providers-and-cooker`.
 
 ## Sources (verified 2026-12)
 

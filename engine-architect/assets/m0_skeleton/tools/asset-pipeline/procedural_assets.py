@@ -12,7 +12,8 @@ external content exists:
   skinned_cylinder.glb         2 m cylinder along +Y, 3-joint chain, inverse bind matrices, 1 s bend loop.
   checker_base_color.png       64 x 64 sRGB checker (sRGB chunk) (+ .meta.json).
   checker_orm.png              64 x 64 linear occlusion/roughness/metalness (+ .meta.json).
-  font_atlas.png/.json         128 x 64 grayscale mask atlas of ASCII 32-126 from an embedded 5 x 7 font.
+  font_atlas.png/.atlas.json   128 x 64 grayscale mask atlas of ASCII 32-126 from an embedded 5 x 7 font
+                               (glyph rects in the asset_lint *.atlas.json format).
   tone_440hz.wav               0.5 s 440 Hz sine, 48 kHz 16-bit mono, 5 ms fades.
   noise_burst.wav              0.25 s white noise from PCG32 (seed 42, stream 54), linear decay.
   log_sweep.wav                1 s logarithmic sweep 20 Hz -> 20 kHz.
@@ -488,7 +489,7 @@ def generate() -> dict[str, bytes]:
         "checker_orm.png.meta.json": json_bytes({"color_space": "linear", "usage": "orm"}),
         "font_atlas.png": atlas_png,
         "font_atlas.png.meta.json": json_bytes({"color_space": "linear", "usage": "mask"}),
-        "font_atlas.json": atlas_json,
+        "font_atlas.atlas.json": atlas_json,
         "tone_440hz.wav": tone(),
         "noise_burst.wav": noise_burst(),
         "log_sweep.wav": log_sweep(),

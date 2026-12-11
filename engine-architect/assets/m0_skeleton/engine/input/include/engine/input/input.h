@@ -133,9 +133,12 @@ struct PackedQuat {
   std::uint8_t largest = 3;
   std::array<std::int16_t, 3> rest{};
 };
+// quantize_quat returns a canonical encoding: quantize_quat(dequantize_quat(p)) == p for every p
+// it produced, including near ties between the two largest components.
 [[nodiscard]] PackedQuat quantize_quat(const std::array<float, 4>& q) noexcept;
 [[nodiscard]] std::array<float, 4> dequantize_quat(const PackedQuat& p) noexcept;
-// Snaps q onto the decode grid: returns s with dequantize_quat(quantize_quat(s)) == s bit-exactly.
+// Snaps q onto the decode grid: returns s with dequantize_quat(quantize_quat(s)) == s bit-exactly,
+// so snap_quat(snap_quat(q)) == snap_quat(q) and a held pose re-snapped every tick never moves.
 [[nodiscard]] std::array<float, 4> snap_quat(const std::array<float, 4>& q) noexcept;
 
 // ---- bit stream -------------------------------------------------------------------------

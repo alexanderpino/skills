@@ -157,9 +157,8 @@ TEST_CASE("unit/extraction/interpolates and goes camera relative") {
   REQUIRE(e.has_value());
   w->begin_step();
   (*w->transform(*e))->position.x = 2;
-  w->set_camera(ecs::WorldPosition{1.0, 0.0, 0.0});
   auto snap = std::make_unique<render::RenderSnapshot>();
-  sim::extract_into(*w, 0.5, *snap);
+  sim::extract_into(*w, 0.5, ecs::WorldPosition{1.0, 0.0, 0.0}, *snap);
   REQUIRE(snap->item_count == 1u);
   const auto& item = snap->items[0];
   // centre = lerp(0, 2, 0.5) - camera 1 = 0; quad half extent 0.5
@@ -169,21 +168,56 @@ TEST_CASE("unit/extraction/interpolates and goes camera relative") {
   CHECK_EQ(snap->camera.pixels_per_metre, w->pixels_per_metre());
 }
 
+TEST_CASE("unit/extraction/follow camera interpolates with the followed entity") {
+  // Regression: extraction used the World's current-tick camera while lerping entities, so an
+  // entity the camera followed was drawn (1 - alpha) * v * dt off centre and juddered.
+  auto w = std::make_unique<ecs::World>();
+  auto player = w->create(at(10.f, -3.f), ecs::Velocity{4.f, 0.f, 0.f}, quad_renderable());
+  auto rock = w->create(at(12.f, -3.f), ecs::Velocity{}, quad_renderable());
+  REQUIRE(player.has_value() && rock.has_value());
+  w->begin_step();
+  (*w->transform(*player))->position.x = static_cast<ecs::SimScalar>(10.f + 4.f / 60.f);  // one 60 Hz step
+  auto snap = std::make_unique<render::RenderSnapshot>();
+  const std::uint64_t hash_before = w->state_hash();
+  for (double alpha : {0.0, 0.25, 0.5, 0.75, 1.0}) {
+    auto cam = sim::interpolated_position(*w, *player, alpha);
+    REQUIRE(cam.has_value());
+    sim::extract_into(*w, alpha, *cam, *snap);
+    REQUIRE(snap->item_count == 2u);
+    CHECK_EQ(snap->items[0].v[0].x, -0.5f);  // followed player: centred at every alpha
+    CHECK_EQ(snap->items[0].v[2].x, 0.5f);
+    CHECK_EQ(snap->items[0].v[0].y, -0.5f);
+    // The static rock moves against the camera by the interpolated player offset.
+    const double expected = 2.0 - 4.0 / 60.0 * alpha;
+    CHECK(std::fabs(static_cast<double>(snap->items[1].v[0].x) + 0.5 - expected) < 1e-5);
+  }
+  CHECK_EQ(w->state_hash(), hash_before);  // the render camera never touches sim state
+  const auto mid = sim::interpolated_position(*w, *player, 0.5);
+  REQUIRE(mid.has_value());
+  CHECK(std::fabs(mid->x - (10.0 + 2.0 / 60.0)) < 1e-6);
+  CHECK_EQ(sim::interpolated_position(*w, *player, std::numeric_limits<double>::quiet_NaN())->x,
+           sim::interpolated_position(*w, *player, 1.0)->x);  // NaN alpha -> latest, like extraction
+  REQUIRE(w->destroy(*rock).has_value());
+  const auto stale = sim::interpolated_position(*w, *rock, 0.5);
+  REQUIRE(!stale.has_value());
+  CHECK(stale.error().code == ErrorCode::StaleHandle);
+}
+
 TEST_CASE("degenerate/extraction/empty world and nan alpha") {
   auto w = std::make_unique<ecs::World>();
   auto snap = std::make_unique<render::RenderSnapshot>();
   snap->item_count = 7;
-  sim::extract_into(*w, 0.0, *snap);
+  sim::extract_into(*w, 0.0, ecs::WorldPosition{}, *snap);
   CHECK_EQ(snap->item_count, 0u);
   auto e = w->create(at(0.f, 0.f), ecs::Velocity{}, quad_renderable());
   REQUIRE(e.has_value());
   w->begin_step();
   (*w->transform(*e))->position.x = 4;
-  sim::extract_into(*w, std::numeric_limits<double>::quiet_NaN(), *snap);
+  sim::extract_into(*w, std::numeric_limits<double>::quiet_NaN(), ecs::WorldPosition{}, *snap);
   CHECK_EQ(snap->items[0].v[0].x, 3.5f);  // NaN alpha -> latest state
-  sim::extract_into(*w, -5.0, *snap);
+  sim::extract_into(*w, -5.0, ecs::WorldPosition{}, *snap);
   CHECK_EQ(snap->items[0].v[0].x, -0.5f);  // clamped to 0 -> previous state
-  sim::extract_into(*w, 1e9, *snap);
+  sim::extract_into(*w, 1e9, ecs::WorldPosition{}, *snap);
   CHECK_EQ(snap->items[0].v[0].x, 3.5f);
 }
 

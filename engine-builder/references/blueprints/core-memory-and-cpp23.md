@@ -44,9 +44,9 @@ LinearAllocator, ScopedMarker, HotPathScope, Handle<Tag>, HandlePool, StrongID<T
 - Σ tag budgets ≤ `profile.performance.memory_budget_mb × 2^20`; boot returns an error otherwise.
 - The seam is the M0 `engine::core::IAllocator` (`Result<void*> allocate(size, alignment, AllocTag) noexcept`,
   `deallocate(ptr, size, tag) noexcept`). Do not declare a second one. The seam is virtual (cold side): hot loops call the concrete type.
-- Raw allocators in `engine/memory/` return `engine::memory::AllocError` (the enum in `assets/cpp/tlsf_allocator.h`:
+- Raw allocators in `engine/memory/` return `engine::memory::AllocError` (the enum in `assets/cpp/alloc_error.h`, copied to `engine/memory/include/engine/memory/alloc_error.h`:
   `InvalidArgument, OutOfMemory, BudgetExceeded, InvalidPointer, DoubleFree, InvalidMarker`); adapters translate it to
-  `core::Error`. Engine code uses `core::AllocTag` only (the asset's `memory::AllocTag` mirror exists for standalone compiles).
+  `core::Error` with `to_core()`. Engine code uses `core::AllocTag` only.
 - Allocators never fall back to the heap on exhaustion: `OutOfMemory`, plus tag telemetry.
 
 ```cpp
@@ -101,7 +101,7 @@ private:
   `FATAL_ASSERT` on a foreign pointer or double free, then release the charge (size and tag as allocated).
 - `constexpr core::Error to_core(AllocError)`, exhaustive switch: InvalidArgument → `InvalidArgument`, OutOfMemory →
   `OutOfMemory`, BudgetExceeded → `CapacityExceeded`, InvalidPointer → `InvalidArgument`, DoubleFree → `DoubleRelease`,
-  InvalidMarker → `InvalidState`. `static_assert(kAllocTagCount == core::kAllocTagCount)` guards the asset's tag mirror.
+  InvalidMarker → `InvalidState`. `alloc_error.h` holds `to_core()` and its static_asserts.
 
 ## 3. Persistent tier: TLSF
 
@@ -243,8 +243,8 @@ M0 already ships the complete guard in `engine_core`: `engine/core/src/hot_path_
 `HOT_PATH_SCOPE()` expands to `const ::engine::core::HotPathScope`. Never add a second replacement TU or a second scope type
 (duplicate `::operator new` definitions fail the link). Extend it:
 - Keep the guard ON in presets `ci`/`dev`, OFF in `asan`/`tsan` (the sanitizers interpose `operator new` themselves).
-- `--bench` writes `"hot_path_allocs": engine::core::hot_path_violations()` (cumulative since start) into `build/perf.json`;
-  the `perf` gate fails unless it is 0. Dev builds `DEV_ASSERT(hot_path_violations() == 0, …)` at frame end;
+- `--bench` writes `"hot_path_violations"` (M0 `main.cpp` resets the counter before the bench, so it covers the bench only) into
+  `build/perf.json` (key never renamed: `verify.py` reads it); the `perf` gate fails unless it is 0. Dev builds `DEV_ASSERT(hot_path_violations() == 0, …)` at frame end;
   `set_hot_path_fatal(true)` under a debugger stops at the first offender.
 - Open `HOT_PATH_SCOPE()` around sim tick, extraction and render submission; scopes nest (per-thread depth).
 
@@ -319,7 +319,7 @@ Reserve = 2 × tag budget, commit on demand in 2 MiB steps; tier3 may back Persi
   is **retired** forever, never reused (no ABA resurrection of an ancient handle).
 - `HandlePool::get` → `Result<T*>`: `ErrorCode::InvalidArgument` (null), `OutOfRange`, `StaleHandle`; `release` adds
   `DoubleRelease`; `acquire` on a full pool → `CapacityExceeded`.
-- Dense variant: copy `assets/cpp/handle_pool.h` (`engine::memory::HandlePool`, `HandleError{Null, OutOfRange, Stale, Full}`)
+- Dense variant: copy `assets/cpp/handle_pool.h` (`engine::memory::DenseHandlePool` over `engine::core::Handle<Tag>`, `HandleError{Null, OutOfRange, Stale, Full}` + `to_core()`)
   where live values must iterate packed; same null/generation/retire rules. Keep both pools; pick one per use.
 - Resolved pointers never escape a sync interval in which destruction can occur. Handles do not survive save/load: persist
   `StrongID<Tag>` GUIDs and remap.
@@ -405,7 +405,7 @@ TLSF + linear frame + per-thread scratch → linear + scratch + `std::pmr` pools
 | Rung | Trigger (3 failed attempts on the same gate) | What is lost |
 | --- | --- | --- |
 | 0 → 1 | `sanitizers` (TLSF corruption/coalescing reports) or `unit` TLSF invariant tests | O(1) worst-case free; fragmentation bound becomes the pool's |
-| 1 → 2 | `sanitizers` or `perf` (pool overhead or `hot_path_allocs > 0` from pool refills) | deterministic timing and per-pool locality; budgets still enforced per tag |
+| 1 → 2 | `sanitizers` or `perf` (pool overhead or `hot_path_violations > 0` from pool refills) | deterministic timing and per-pool locality; budgets still enforced per tag |
 
 Ladder exhausted ⇒ milestone `blocked`; in `co_architect` mode hand it to the human.
 
@@ -430,7 +430,7 @@ Unit tests (`tests/unit/memory/`, `tests/unit/core/`, label `unit`; degenerate c
 - `assert_tiers`: a side-effect counter in `DEV_ASSERT` is not evaluated with `ENGINE_CONFIG_DEV=0`; `SHIP_ASSERT` returns; `FATAL_ASSERT` exe `WILL_FAIL TRUE`.
 
 Gates: `configure`, `build` (GCC + clang presets, proves the polyfill path), `unit`, `sanitizers`, `tsan` (frame arena,
-tag budgets), `perf`: `hot_path_allocs == 0` over `--bench 600`, allocator zones (`PROFILE_SCOPE("alloc")`) ≤
+tag budgets), `perf`: `hot_path_violations == 0` over `--bench 600`, allocator zones (`PROFILE_SCOPE("alloc")`) ≤
 `0.02 × frame_budget_ms` per frame as a target, and `max(Σ tag peaks) ≤ memory_budget_mb × 2^20`.
 
 ## Host cooperation

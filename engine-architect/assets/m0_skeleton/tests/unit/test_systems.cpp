@@ -187,6 +187,75 @@ TEST_CASE("unit/input/quantizers are idempotent on their grid") {
   CHECK(input::dequantize_quat(input::quantize_quat(s)) == s);
 }
 
+namespace {
+bool same_bits(const std::array<float, 4>& a, const std::array<float, 4>& b) {
+  for (std::size_t i = 0; i < 4; ++i) {
+    if (std::bit_cast<std::uint32_t>(a[i]) != std::bit_cast<std::uint32_t>(b[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
+TEST_CASE("unit/input/snap_quat is idempotent including near ties") {
+  // Regression: a near tie between the two largest components used to re-encode with the other
+  // index, so snap(snap(q)) != snap(q) and a held pose flipped every tick.
+  core::Pcg32 rng(77u);
+  auto r = [&] { return rng.next_float_range(-1.f, 1.f); };
+  std::size_t bad = 0;
+  auto check = [&](const std::array<float, 4>& q) {
+    const auto s = input::snap_quat(q);
+    const auto p = input::quantize_quat(s);
+    const auto back = input::quantize_quat(input::dequantize_quat(p));
+    if (!same_bits(input::dequantize_quat(p), s) || !same_bits(input::snap_quat(s), s) ||
+        back.largest != p.largest || back.rest != p.rest) {
+      ++bad;
+    }
+  };
+  check({-0.279156864f, 0.678529978f, -0.0354772657f, 0.678535044f});  // reviewer's 2-cycles
+  check({0.0148900934f, 0.0645668954f, 0.705553055f, 0.705552518f});
+  check({0.600005984f, 0.599995255f, 0.502680898f, 0.165258452f});  // three-way near tie
+  for (int i = 0; i < 500'000; ++i) {
+    check({r(), r(), r(), r()});
+  }
+  for (int i = 0; i < 500'000; ++i) {  // forced near ties: two components within 1e-4, any pair/sign
+    std::array<float, 4> q{r() * 0.3f, r() * 0.3f, r() * 0.3f, r() * 0.3f};
+    const std::uint32_t a = rng.next_u32() % 4u;
+    const std::uint32_t b = (a + 1u + rng.next_u32() % 3u) % 4u;
+    const float m = 0.5f + 0.25f * (r() + 1.f);
+    q[a] = r() < 0.f ? -m : m;
+    q[b] = (r() < 0.f ? -1.f : 1.f) * (m + r() * 1e-4f);
+    check(q);
+  }
+  CHECK_EQ(bad, std::size_t{0});
+}
+
+TEST_CASE("unit/input/held near-tie pose is identical live and replayed every tick") {
+  InputFixture f;
+  input::InputContext ctx("xr");
+  REQUIRE(ctx.bind(input::Device::XrHead, 1, f.head, 1).has_value());
+  input::InputSystem sys(f.map);
+  REQUIRE(sys.contexts().push(ctx).has_value());
+  REQUIRE(sys.push_event(ev(1, input::Device::XrHead, 1, 0.0148900934f, 0.0645668954f, 0.705553055f, 0.705552518f))
+              .has_value());
+  std::array<float, 4> first{};
+  for (std::uint64_t tick = 1; tick <= 4; ++tick) {
+    const input::InputSnapshot live = sys.sample(tick);
+    std::array<std::uint8_t, input::kSnapshotMaxBytes> buf{};
+    auto n = input::serialize(live, f.map, buf);
+    REQUIRE(n.has_value());
+    auto replay = input::deserialize(std::span<const std::uint8_t>(buf.data(), *n), f.map);
+    REQUIRE(replay.has_value());
+    const auto q = live.pose(f.head).orientation;
+    CHECK(same_bits(replay->pose(f.head).orientation, q));
+    if (tick == 1) {
+      first = q;
+    }
+    CHECK(same_bits(q, first));  // a held pose does not move when re-snapped
+  }
+}
+
 TEST_CASE("unit/input/bitstream round trip") {
   std::array<std::uint8_t, 16> buf{};
   input::BitWriter w(buf);

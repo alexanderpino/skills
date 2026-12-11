@@ -92,10 +92,10 @@ engine-builder's `brief` command writes `.engine/briefs/AB-NNNN.json`
 | --- | --- |
 | `schema_version`, `brief_id` | `1`, `AB-` + 4 digits |
 | `milestone`, `role`, `provider_id` | which milestone needs it, which role, which binding answered |
-| `target_path` | `assets/raw/<path>`: the only file the provider may write under `assets/raw/` |
+| `target_path` | `assets/raw/<path>`: the only file the provider may write under `assets/raw/` (a PNG also writes its `<file>.png.meta.json` sidecar); the suffix matches `format`: `*.openpbr.json`, `*.atlas.json`, reference formulas `.md`/`.txt`/`*.formula.json` |
 | `format` | `glb`, `gltf`, `mtlx`, `openpbr_json`, `png`, `exr`, `wav`, `ttf`, `otf`, `atlas_json`, `heightfield_exr` or `reference_formula` |
 | `source_project_dir` | optional `art_source/<dir>` for tool-native files the runtime never reads |
-| `conventions` | `up_axis +Y`, `forward_axis`, `handedness right`, `unit_meters 1.0`, `normal_map_y` (`+Y_opengl` canonical), `tangent_space mikktspace` |
+| `conventions` | `up_axis +Y`, `forward_axis` (the engine's runtime forward; providers always export glTF +Z front and the cook bakes `R_y(π)` when it is `-Z`), `handedness right`, `unit_meters 1.0`, `normal_map_y` (`+Y_opengl` canonical), `tangent_space mikktspace` |
 | `color_spaces` | per texture slot `srgb` or `linear` (albedo sRGB; normal, roughness, metallic, AO linear) |
 | `budgets` | `max_triangles`, `max_bones`, `max_influences` (4 default), `texel_density_px_per_m`, `resolution`, `sample_rate_hz`, `channels`, `duration_s` |
 | `acceptance` | human-readable checks the lint and the milestone test assert |

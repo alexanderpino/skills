@@ -537,7 +537,10 @@ int run(const Options& o) {
     {
       HOT_PATH_SCOPE();
       PROFILE_SCOPE("extract_and_render");
-      sim::extract_into(game->world, stepper->alpha(), *snapshot);
+      // Render-time camera, late-latched here and never stored in the World. A follow camera is
+      // sim::interpolated_position(world, target, alpha) so the target stays fixed on screen.
+      const ecs::WorldPosition view_camera{};
+      sim::extract_into(game->world, stepper->alpha(), view_camera, *snapshot);
       snapshot->camera.eye_offset_m = eye_offsets[0];
       if (auto r = renderer->begin_frame().and_then([&] { return renderer->submit(*snapshot); }).and_then([&] {
             return renderer->end_frame();

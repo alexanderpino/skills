@@ -94,14 +94,16 @@ with a reason**, never a skip.
 
 ## Scaffolds (`assets/`)
 
-`assets/cpp/`: `module_template.h/.cpp`, `linear_allocator.h`, `tlsf_allocator.h`, `handle_pool.h`,
-`job_system.h`, `shader_interop.h`, `c_abi_bridge.h` · `assets/shaders/`: `bindless_template.hlsl`,
-`bindless_template.slang`, `hzb_reduce.hlsl` · `assets/csharp/EditorBridge.cs` ·
-`assets/python/asset_cooker.py` · `assets/templates/asset-request-brief.example.json` · `assets/schemas/`.
+`assets/cpp/`: `module_template.h/.cpp`, `alloc_error.h`, `export.h`, `linear_allocator.h`,
+`tlsf_allocator.h`, `handle_pool.h`, `job_system.h`, `shader_interop.h`, `c_abi_bridge.h` ·
+`assets/shaders/`: `bindless_template.hlsl`, `bindless_template.slang`, `hzb_reduce.hlsl` ·
+`assets/csharp/EditorBridge.cs` · `assets/python/asset_cooker.py` ·
+`assets/templates/asset-request-brief.example.json` · `assets/schemas/`.
 Copy, then adapt to the module path the header comment names.
 
 ## CLI (`scripts/builder_ctl.py`, stdlib only; exit 0 ok, 1 check failed, 2 usage, 3 escalate)
 
+`scripts/` is this skill's own directory, not the target repo; `--root` names the target repo.
 `status` · `next` · `preflight` · `start` · `record-pass` · `record-fail` · `brief` · `log` · `validate`.
 
 ## Never

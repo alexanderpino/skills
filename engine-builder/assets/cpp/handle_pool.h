@@ -1,22 +1,24 @@
-#ifndef ENGINE_TEMPLATE_HANDLE_POOL_H
-#define ENGINE_TEMPLATE_HANDLE_POOL_H
+#pragma once
 // =============================================================================
-// handle_pool.h — generation + slot handles over a dense, packed pool
+// handle_pool.h — dense, packed pool keyed by the M0 generational handle
 // (blueprints: core-memory-and-cpp23 for Handle<Tag>, world-ecs-and-lwc for the slot-table pattern)
 //
-// COPY TO: engine/memory/include/engine/memory/handle_pool.h
-//   Green-field repos already have engine/core/include/engine/core/handle.h (sparse, fixed slots).
-//   This pool is the dense variant: live values are packed contiguously, so iteration touches only
-//   live data (resource tables, audio voices, physics bodies). Keep both; pick per use.
-// INCLUDE AS: #include <engine/memory/handle_pool.h>
-// TESTS GO TO: tests/unit/memory/handle_pool_test.cpp (labels: unit, degenerate)
+// COPY TO: engine/memory/include/engine/memory/dense_handle_pool.h
+// INCLUDE AS: #include <engine/memory/dense_handle_pool.h>
+// TESTS GO TO: tests/unit/memory/dense_handle_pool_test.cpp (labels: unit, degenerate)
+//
+// Extends M0, forks nothing: the handle type IS engine::core::Handle<Tag> from
+// <engine/core/handle.h>, so a handle from this pool passes anywhere a core handle is expected
+// (Entity = core::Handle<EntityTag>). M0's engine::core::HandlePool (sparse: values stay in their
+// slot) remains the default pool. DenseHandlePool packs live values contiguously, so iteration
+// touches only live data (resource tables, audio voices, physics bodies). Pick one per use.
 //
 // Why handles: a raw pointer or index into a pool dangles silently once the slot is reused. A
 // Handle{index, generation} is checked on every resolve, so a stale reference becomes a
 // HandleError::Stale value instead of a use-after-free. Handles replace std::shared_ptr for
 // gameplay references (no atomic refcount ping-pong, trivially copyable, serialisable as ids).
 //
-// Invariants
+// Invariants (the same null/generation/retire rules as core::HandlePool)
 //   - generation 0 is the null generation: a default Handle never resolves.
 //   - a slot's generation increments on every release; a slot whose generation would wrap past
 //     UINT32_MAX is RETIRED forever (never reused), so an ancient handle can never alias (ABA).
@@ -35,39 +37,20 @@
 #include <utility>
 #include <version>
 
-#ifndef ENGINE_TEMPLATE_EXPECTED_SHIM
-#define ENGINE_TEMPLATE_EXPECTED_SHIM
-#if __has_include(<engine/platform/expected.h>)
-#include <engine/platform/expected.h>  // engine repo: always this one
-#elif defined(__cpp_lib_expected) && __cpp_lib_expected >= 202211L
-#include <expected>
-namespace engine {
-using std::expected;
-using std::unexpected;
-}  // namespace engine
-#elif __has_include("expected_shim.h")
-#include "expected_shim.h"  // stand-alone compile of the skill's template folder only
-#else
-#error "std::expected unavailable (clang < 19 with libstdc++ 13): build inside the engine repo, which provides <engine/platform/expected.h>"
-#endif
-#endif  // ENGINE_TEMPLATE_EXPECTED_SHIM
+#include <engine/core/handle.h>
+#include <engine/platform/expected.h>
 
 namespace engine::memory {
 
+// 64-bit id for serialisation and the C ABI: (generation << 32) | index; 0 = null.
 template <class Tag>
-struct Handle {
-  std::uint32_t index = 0;
-  std::uint32_t generation = 0;  // 0 = null
-
-  [[nodiscard]] constexpr bool is_null() const noexcept { return generation == 0; }
-  [[nodiscard]] constexpr std::uint64_t packed() const noexcept {
-    return (std::uint64_t{generation} << 32) | index;
-  }
-  [[nodiscard]] static constexpr Handle unpack(std::uint64_t v) noexcept {
-    return Handle{static_cast<std::uint32_t>(v & 0xFFFF'FFFFu), static_cast<std::uint32_t>(v >> 32)};
-  }
-  friend constexpr bool operator==(Handle, Handle) noexcept = default;
-};
+[[nodiscard]] constexpr std::uint64_t pack(core::Handle<Tag> h) noexcept {
+  return (std::uint64_t{h.generation} << 32) | h.index;
+}
+template <class Tag>
+[[nodiscard]] constexpr core::Handle<Tag> unpack(std::uint64_t v) noexcept {
+  return core::Handle<Tag>{static_cast<std::uint32_t>(v & 0xFFFF'FFFFu), static_cast<std::uint32_t>(v >> 32)};
+}
 
 enum class HandleError : std::uint8_t {
   Null,        // generation 0
@@ -86,19 +69,30 @@ enum class HandleError : std::uint8_t {
   return "Unknown";
 }
 
+// Same codes core::HandlePool returns, for callers that surface the error as core::Error.
+[[nodiscard]] constexpr core::Error to_core(HandleError e) noexcept {
+  switch (e) {
+    case HandleError::Null: return core::Error{core::ErrorCode::InvalidArgument, "DenseHandlePool: null handle"};
+    case HandleError::OutOfRange: return core::Error{core::ErrorCode::OutOfRange, "DenseHandlePool: index out of range"};
+    case HandleError::Stale: return core::Error{core::ErrorCode::StaleHandle, "DenseHandlePool: stale handle"};
+    case HandleError::Full: return core::Error{core::ErrorCode::CapacityExceeded, "DenseHandlePool: no free slot"};
+  }
+  return core::Error{core::ErrorCode::InvalidState, "DenseHandlePool: unknown HandleError"};
+}
+
 template <class Tag, class T, std::uint32_t Capacity>
-class HandlePool {
-  static_assert(Capacity > 0, "HandlePool needs at least one slot");
+class DenseHandlePool {
+  static_assert(Capacity > 0, "DenseHandlePool needs at least one slot");
   static_assert(Capacity < std::numeric_limits<std::uint32_t>::max(), "kNone must not be a valid index");
   static_assert(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T> &&
                     std::is_nothrow_default_constructible_v<T>,
                 "values are swap-removed and reset with noexcept moves");
 
  public:
-  using HandleType = Handle<Tag>;
+  using HandleType = core::Handle<Tag>;
   static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
 
-  constexpr HandlePool() noexcept {
+  constexpr DenseHandlePool() noexcept {
     for (std::uint32_t i = 0; i < Capacity; ++i) {
       slots_[i].generation = 1;
       slots_[i].dense = kNone;
@@ -219,11 +213,12 @@ class HandlePool {
   std::uint32_t retired_ = 0;
 };
 
-static_assert(sizeof(Handle<struct HandlePoolSelfTestTag>) == 8);
-static_assert(std::is_trivially_copyable_v<Handle<struct HandlePoolSelfTestTag>>);
-static_assert(Handle<struct HandlePoolSelfTestTag>::unpack(Handle<struct HandlePoolSelfTestTag>{7, 9}.packed()) ==
-              Handle<struct HandlePoolSelfTestTag>{7, 9});
+struct DenseHandlePoolSelfTestTag;
+static_assert(std::is_same_v<DenseHandlePool<DenseHandlePoolSelfTestTag, int, 1>::HandleType,
+                             core::Handle<DenseHandlePoolSelfTestTag>>);
+static_assert(unpack<DenseHandlePoolSelfTestTag>(pack(core::Handle<DenseHandlePoolSelfTestTag>{7, 9})) ==
+              core::Handle<DenseHandlePoolSelfTestTag>{7, 9});
+static_assert(pack(core::Handle<DenseHandlePoolSelfTestTag>{}) == 0u, "null handle packs to 0");
 
 }  // namespace engine::memory
 
-#endif  // ENGINE_TEMPLATE_HANDLE_POOL_H
