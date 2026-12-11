@@ -1,13 +1,27 @@
 # Static analysis policy. bugprone/performance find real defects; modernize keeps C++23 idioms.
-# Trailing return types are a style choice, not a defect, and identifier naming is left to the
-# project's own conventions (brown-field repositories keep theirs).
+# Each exclusion below is a deliberate decision, not a silenced finding:
+#   modernize-use-trailing-return-type   style choice, not a defect
+#   modernize-use-auto                   style choice; explicit types document casts at seams
+#   modernize-use-std-print              <print> is missing from libstdc++ 13, a supported toolchain
+#   modernize-macro-to-enum              ENGINE_PAL_* and config macros must stay macros for #if
+#   modernize-avoid-c-arrays             const char (&)[N] is the idiom for consteval literal ids
+#   bugprone-easily-swappable-parameters seams take small typed configs; the check flags every
+#                                        (width, height) pair and drowns real findings
+#   bugprone-exception-escape            engine code never throws; a std:: allocation failure is
+#                                        fatal (std::terminate), which is what this check reports
+# Identifier naming is left to the project's own conventions (brown-field repositories keep theirs).
 Checks: >
   -*,
   bugprone-*,
   performance-*,
   modernize-*,
   -modernize-use-trailing-return-type,
-  -readability-identifier-naming
+  -modernize-use-auto,
+  -modernize-use-std-print,
+  -modernize-macro-to-enum,
+  -modernize-avoid-c-arrays,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-exception-escape
 WarningsAsErrors: 'bugprone-*,performance-*'
 HeaderFilterRegex: '(engine|game|tests|tools)/.*'
 FormatStyle: none

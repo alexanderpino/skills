@@ -1,7 +1,8 @@
 # Co-architect protocol
 
 Co-architect mode is a design conversation with a human, ending in an accepted `.engine/profile.json`.
-Enter it when the user asks to design, review or sanity-check; when `infer` reports `genre_guess: true`;
+Enter it when the user asks to design, review or sanity-check; when `infer`'s first rationale line says
+no genre keyword matched;
 when the scope verdict is not `proceed`; or when a fallback ladder is exhausted (milestone `blocked`).
 
 ## 1. Posture
@@ -41,10 +42,14 @@ Compute `team_months = team_size × timeline_months`, then the verdict (`scope_a
 | --- | --- |
 | (tier3 or genre `mmo_online_world`) and team < 10 | `use_existing_engine` |
 | requested features ⊇ {virtual geometry, ReSTIR, server meshing} and team_months < 120 | `use_existing_engine` |
-| tier3 and team < 30 | `reduce_scope` |
+| (tier3 or `mmo_online_world`) and team < 30 | `reduce_scope` |
 | otherwise | `proceed` |
 
-Red-flag features: detect them in the prompt and list each in `rationale`, whatever the verdict.
+`infer` detects the triple by "nanite", "virtual geometry", "virtualized geometry", "cluster lod",
+"restir", "server meshing", and only that triple: `rationale` is written by the CLI and holds no other
+red flag. The architect detects the rest of this table by reading the prompt and records each one, whatever
+the verdict, in the honest recommendation (§5) and in an ADR (Context: the flag; Decision: the default
+answer below or the human's override).
 
 | red flag | why it is flagged | default answer |
 | --- | --- | --- |
@@ -54,7 +59,7 @@ Red-flag features: detect them in the prompt and list each in `rationale`, whate
 | custom editor at tier1 | an editor is a product of its own | data files + hot reload (bottom rung of the editor ladder) |
 | motion matching, virtual shadow maps, cross-platform 3D physics determinism | tier3 cost, narrow benefit outside its genre | blend trees, cascaded shadows, same-binary replay |
 
-## 4. "Use an existing engine": concrete criteria
+## 4. Use-an-existing-engine criteria (concrete)
 
 Recommend it when **any** holds:
 1. The verdict rule above says `use_existing_engine`.
@@ -83,37 +88,42 @@ Recommendation: <A|B|C> because <one sentence tied to the arithmetic>
 ## 6. How a session ends
 
 1. During the conversation use `infer` only: it writes nothing.
-2. When the human accepts option A or C: `init --root . --prompt "<accepted scope>" --mode co_architect
-   --team-size N --months N [--genre ID] [--platforms a,b]`. `scope_assessment` carries team, months
-   and every rationale line, including assumptions and red flags. Option C adds an ADR "Proceed against
-   scope assessment" (`new-adr --status Accepted`) listing the accepted risks.
-3. Option B, or no acceptance yet: `init --root . --prompt "<request>" --mode co_architect --no-skeleton` at most, so the profile and its
-   `scope_assessment` are on record and nothing is scaffolded. Re-run `init` without `--no-skeleton`
-   (with `--force` to replace the draft) only after acceptance.
-4. A blocked milestone (ladder exhausted) ends with a human choice recorded as an ADR: cut the feature,
-   change the slice, or accept a debt ADR. Then `escalate` hands back to engine-builder.
+2. Stage 1: `init --root . --prompt "<request>" --mode co_architect [--team-size N] [--months N]`
+   writes `.engine/profile.json` (with `scope_assessment`: verdict, team, months, every rationale line
+   including assumptions and the red-flag triple if detected) and stops. No ADRs, no milestones, no skeleton.
+3. Put the gate questions and the recommendation (§5) to the human.
+4. Stage 2, only after acceptance: re-run `init --mode co_architect` with the confirmed flags
+   (`--prompt` with the accepted scope, `--team-size`, `--months`, `--genre`, `--platforms`). While
+   `.engine/milestones.json` is absent no `--force` is needed; this writes ADRs, milestones and the M0
+   skeleton. Option C also gets an ADR "Proceed against scope assessment" (`new-adr --status Accepted`)
+   listing the accepted risks; the computed verdict stays as it was.
+5. Option B (existing engine): stop after stage 1. The profile records why; nothing is scaffolded.
+6. A blocked milestone (ladder exhausted) ends with a human choice recorded as an ADR: cut the feature,
+   change the slice, or accept a debt ADR (`references/extend-and-escalation.md` §3).
 
 ## 7. Worked example: solo MMO
 
 Request: "I'm solo, 6 months. MMO with Nanite-style virtual geometry, ReSTIR GI and server meshing."
 
-`infer`: genre `mmo_online_world`, tier3, `large_world_64bit`, server-auth + interest management.
-Team months = 1 × 6 = 6. Rule 1 fires (mmo and team 1 < 10); rule 2 fires (all three features, 6 < 120).
+`infer` (real output): genre `mmo_online_world`, tier3, `large_world_64bit`, 20 Hz server-auth with
+interest management; verdict `use_existing_engine`; rationale "MMO scope with a team of 1 (< 10)" and
+"requested advanced features detected: restir, server_meshing, virtual_geometry". Team-months =
+1 × 6 = 6, so rule 2 (all three, 6 < 120) holds as well.
 
 Pushback, verbatim:
 
 ```
 Verdict: use_existing_engine
 Arithmetic: 1 × 6 = 6 team-months; tier 3; red flags: virtual geometry, ReSTIR GI, server meshing
-What breaks first: server meshing. Distributed entity authority alone is a multi-person, multi-year
-  system, and it is the one feature with no single-player fallback.
+What breaks first: server meshing. Distributed entity authority is a distributed-systems project of
+  its own, and it is the one feature with no single-server fallback inside the same design.
 Options:
   A. Reduce scope: online isometric action-RPG, one authoritative server, up to 8 players per session,
      meshoptimizer LODs + GPU culling, baked/probe GI. Genre 2_5d_isometric_arpg, tier 2, fp32 world.
   B. Use an existing engine that already ships virtual geometry and dynamic GI; spend the 6 months on
      the game and a single-server backend.
-  C. Proceed as asked: recorded as accepted risk. I expect M1 to stall on the renderer, before any
-     networking exists.
+  C. Proceed as asked: recorded as accepted risk. Expect the HAL and renderer milestones to use up
+     the timeline before any networking milestone starts.
 Recommendation: B, because 6 team-months does not cover any one of the three red flags, and the game
   is not differentiated by them.
 ```

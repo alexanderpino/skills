@@ -1,0 +1,2692 @@
+{
+  "schema_version": 1,
+  "catalog_version": "2026.12",
+  "verified_on": "2026-12-11",
+  "refresh_policy": {"max_age_days": 183, "volatile_max_age_days": 90},
+  "axes": [
+    {
+      "id": "determinism",
+      "profile_field": "determinism",
+      "derived": false,
+      "derivation": "read verbatim from profile.determinism",
+      "genre_defaults": {},
+      "choice_keywords": [],
+      "values": [
+        {
+          "value": "none",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "replay gate still runs the smoke script twice; no blessed hash comparison",
+            "no FP-flag restrictions beyond the warnings preset"
+          ]
+        },
+        {
+          "value": "replay_same_binary",
+          "ordinal": 1,
+          "forces_modules": ["sim", "input"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": ["replay"],
+          "constraints": [
+            "fixed-step sim (Gaffer accumulator); one InputSnapshot per tick",
+            "seeded PRNG only; no wall clock, thread timing or audio state as sim input",
+            "xxhash3 state hash with -0.0 and NaN canonicalised",
+            "parallel results merged in deterministic order (ECB merge at structural barriers)"
+          ]
+        },
+        {
+          "value": "lockstep_cross_platform",
+          "ordinal": 2,
+          "forces_modules": ["sim", "input", "math"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": ["replay"],
+          "constraints": [
+            "-ffp-contract=off and /fp:strict; no FMA contraction, no -ffast-math, fixed SIMD width, no x87",
+            "deterministic libm replacements for sin/cos/atan2/sqrt",
+            "Jolt built with CROSS_PLATFORM_DETERMINISTIC (cost ~8%) when physics is kept",
+            "fixed-point is permitted for 2D sims without a rigid-body solver",
+            "replay hashes compared across every target_platforms entry the host can build"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "world_scale",
+      "profile_field": "world_scale",
+      "derived": false,
+      "derivation": "read verbatim from profile.world_scale",
+      "genre_defaults": {},
+      "choice_keywords": [],
+      "values": [
+        {
+          "value": "bounded_fp32",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "float32 positions; float32 spacing at distance x is 2^(floor(log2 x) - 23) m: 0.98 mm at 10 km, so keep play areas inside the precision the slice needs"
+          ]
+        },
+        {
+          "value": "large_world_64bit",
+          "ordinal": 1,
+          "forces_modules": ["streaming", "ecs", "sim", "camera"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "engine::ecs::WorldPosition (double x/y/z, engine/ecs/include/engine/ecs/world_position.h since M0) with SimScalar = double via ENGINE_LARGE_WORLD; int64 cell + float offset only by ADR",
+            "camera-relative float32 upload via engine::ecs::to_camera_relative; never upload absolute positions",
+            "physics and navigation run in local frames rebased per cell",
+            "some milestone must require world-ecs-and-lwc (semantic check)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xr_mode",
+      "profile_field": "xr_mode",
+      "derived": false,
+      "derivation": "read verbatim from profile.xr_mode",
+      "genre_defaults": {},
+      "choice_keywords": [],
+      "values": [
+        {
+          "value": "none",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": ["xr"],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "xr_targets must be empty",
+            "green-field: the M0 xr seam (engine/xr/include/engine/xr/xr.h) stays as seam_only; brown-field or --no-skeleton: crossed off"
+          ]
+        },
+        {
+          "value": "pcvr_openxr",
+          "ordinal": 1,
+          "forces_modules": ["xr", "input"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": ["xr_stereo"],
+          "constraints": [
+            "Forward+ with MSAA 4x and multiview",
+            "frame budget = 1000 / target_fps (11.11 ms at 90 Hz)",
+            "late-latched render poses, motion-to-photon under 20 ms"
+          ]
+        },
+        {
+          "value": "standalone_mobile_openxr",
+          "ordinal": 2,
+          "forces_modules": ["xr", "input"],
+          "excludes_modules": ["gpu_driven_culling", "work_graphs", "virtual_geometry"],
+          "requires": [],
+          "adds_gates": ["xr_stereo"],
+          "constraints": [
+            "tile-based GPU discipline: keep work in tile memory, explicit load/store ops, no mid-pass resolves",
+            "ASTC textures",
+            "fixed or eye-tracked foveation"
+          ]
+        },
+        {
+          "value": "hybrid_flat_and_vr",
+          "ordinal": 3,
+          "forces_modules": ["xr", "input"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": ["xr_stereo", "visual"],
+          "constraints": ["flat and stereo paths share the renderer; both captured by gates"]
+        }
+      ]
+    },
+    {
+      "id": "net_model",
+      "profile_field": "subsystems.networking.choice",
+      "derived": true,
+      "derivation": "1) subsystems.networking.choice when it equals one of the values; 2) else the first choice_keywords entry whose 'contains' occurs in the lower-cased choice (architect_ctl writes descriptive text such as 'server-authoritative, client prediction + lag compensation'); 3) else genre_defaults[genre]; 4) else none. The derived value is recorded in the pruning ADR; the profile keeps the CLI's descriptive choice text.",
+      "choice_keywords": [
+        {"contains": "meshing", "value": "distributed"},
+        {"contains": "partition", "value": "distributed"},
+        {"contains": "rollback", "value": "rollback_p2p"},
+        {"contains": "lockstep", "value": "lockstep"},
+        {"contains": "server", "value": "server_authoritative"},
+        {"contains": "authoritative", "value": "server_authoritative"},
+        {"contains": "none", "value": "none"}
+      ],
+      "genre_defaults": {
+        "2d_platformer": "none",
+        "2d_bullet_hell_roguelike": "none",
+        "2d_rollback_fighter": "rollback_p2p",
+        "2_5d_isometric_arpg": "none",
+        "3d_rts_mass_units": "lockstep",
+        "3d_competitive_shooter": "server_authoritative",
+        "3d_open_world_rpg": "none",
+        "3d_action_adventure": "none",
+        "vr_physics_action": "none",
+        "racing_sim": "none",
+        "mmo_online_world": "server_authoritative",
+        "puzzle_casual": "none"
+      },
+      "values": [
+        {
+          "value": "none",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": ["net", "online", "server_meshing"],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "keep the sim input-driven (InputSnapshot) so extend can add a net model later"
+          ]
+        },
+        {
+          "value": "rollback_p2p",
+          "ordinal": 1,
+          "forces_modules": ["net", "online", "sim"],
+          "excludes_modules": [],
+          "requires": [{"field": "determinism", "op": "eq", "value": "lockstep_cross_platform"}],
+          "adds_gates": ["replay"],
+          "constraints": [
+            "snapshot ring of 8 frames at 60 Hz = 133.33 ms",
+            "save + load + resimulation of 8 frames fits inside one frame budget",
+            "desync detection by exchanged state hashes"
+          ]
+        },
+        {
+          "value": "lockstep",
+          "ordinal": 2,
+          "forces_modules": ["net", "sim", "jobs"],
+          "excludes_modules": [],
+          "requires": [{"field": "determinism", "op": "eq", "value": "lockstep_cross_platform"}],
+          "adds_gates": ["replay"],
+          "constraints": [
+            "commands scheduled for tick t + input delay",
+            "state hash exchange every N ticks"
+          ]
+        },
+        {
+          "value": "server_authoritative",
+          "ordinal": 3,
+          "forces_modules": ["net", "online"],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": ["replay"],
+          "constraints": [
+            "client prediction + reconciliation + smoothing",
+            "lag-compensated server rewind with a bounded history",
+            "headless dedicated-server build of game/src"
+          ]
+        },
+        {
+          "value": "distributed",
+          "ordinal": 4,
+          "forces_modules": ["net", "online", "server_meshing", "streaming"],
+          "excludes_modules": [],
+          "requires": [{"field": "scale_tier", "op": "eq", "value": "tier3_aaa"}],
+          "adds_gates": [],
+          "constraints": [
+            "co_architect pushback unless team >= 30",
+            "operations team named in the ADR before the networking milestone"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dimensionality",
+      "profile_field": "dimensionality",
+      "derived": false,
+      "derivation": "read verbatim from profile.dimensionality",
+      "genre_defaults": {},
+      "choice_keywords": [],
+      "values": [
+        {
+          "value": "2d",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": [
+            "gpu_driven_culling",
+            "work_graphs",
+            "virtual_geometry",
+            "motion_matching"
+          ],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "2D is a camera and content configuration of the same renderer",
+            "sprite batching and chunked tilemaps; Box2D v3.2 when physics is kept"
+          ]
+        },
+        {
+          "value": "2_5d",
+          "ordinal": 1,
+          "forces_modules": [],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "3D renderer with an orthographic or isometric camera",
+            "grid or navmesh navigation"
+          ]
+        },
+        {
+          "value": "3d",
+          "ordinal": 2,
+          "forces_modules": [],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "Reverse-Z depth (D32_FLOAT, clear 0.0, GREATER_EQUAL, near/far swapped)",
+            "Jolt 5.x when physics is kept"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scale_tier",
+      "profile_field": "scale_tier",
+      "derived": false,
+      "derivation": "read verbatim from profile.scale_tier",
+      "genre_defaults": {},
+      "choice_keywords": [],
+      "values": [
+        {
+          "value": "tier1_indie",
+          "ordinal": 0,
+          "forces_modules": [],
+          "excludes_modules": [
+            "work_graphs",
+            "virtual_geometry",
+            "motion_matching",
+            "server_meshing"
+          ],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "SDL_GPU, Slang, flat SoA or EnTT, miniaudio high-level engine",
+            "effective default (conditional_defaults, else tier_defaults.tier1_indie) for every kept module"
+          ]
+        },
+        {
+          "value": "tier2_aa",
+          "ordinal": 1,
+          "forces_modules": [],
+          "excludes_modules": [
+            "work_graphs",
+            "virtual_geometry",
+            "motion_matching",
+            "server_meshing"
+          ],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "SDL_GPU unless rhi conditional_defaults select the own HAL (RTS, competitive shooter, open world at tier2) or an ADR records a slice need for bindless, aliasing, async compute or mesh shaders; gpu_driven_culling is kept exactly where the own HAL is",
+            "effective default (conditional_defaults, else tier_defaults.tier2_aa) for every kept module"
+          ]
+        },
+        {
+          "value": "tier3_aaa",
+          "ordinal": 2,
+          "forces_modules": [],
+          "excludes_modules": [],
+          "requires": [],
+          "adds_gates": [],
+          "constraints": [
+            "own capability-queried HAL, HLSL + DXC, custom archetype ECS",
+            "scope_assessment reduce_scope when team < 30",
+            "effective default (conditional_defaults, else tier_defaults.tier3_aaa) for every kept module"
+          ]
+        }
+      ]
+    }
+  ],
+  "modules": [
+    {
+      "id": "platform",
+      "path": "engine/platform/",
+      "extra_paths": [],
+      "layer_rank": 0,
+      "cmake_layer_target": {"target": "engine_pal", "rank": 0},
+      "purpose": "Platform abstraction layer: window, OS events, threads, monotonic clock, native file handles, dynamic libraries, cache-line constant. The ONLY module allowed to test OS/compiler/arch macros; returns pal::PalError via std::expected and never depends on engine_core.",
+      "depends_on": [],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::pal free functions returning engine::expected<T, pal::PalError>: now_ns(), create_headless_surface(), read_file(), write_file(); SDL3-backed window and event functions are added behind the same headers",
+        "null_backend": "create_headless_surface() (no window) + the headless engine_app path",
+        "test_double": "engine::core::MockClock (IClock) for time; temp-directory read_file/write_file round trips in tests/unit/test_platform.cpp",
+        "m0_files": [
+          "engine/platform/include/engine/platform/clock.h",
+          "engine/platform/include/engine/platform/window.h",
+          "engine/platform/include/engine/platform/file.h",
+          "engine/platform/include/engine/platform/pal_error.h"
+        ]
+      },
+      "blueprint": "hal-rhi-and-shaders",
+      "profile_subsystem": "platform_layer",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "SDL3 window, events, threads, clock, dynamic libraries behind the engine::pal headers",
+          "library": "SDL3",
+          "version_pin": "3.4.x",
+          "alternative_when": "GLFW only for single-window tools that need no audio, haptics or GPU layer",
+          "fallback": "SDL3 core subset (window, input, timers) with audio and haptics stubbed behind engine_pal"
+        },
+        "tier2_aa": {
+          "choice": "SDL3 window, events, threads, clock, dynamic libraries behind the engine::pal headers",
+          "library": "SDL3",
+          "version_pin": "3.4.x",
+          "alternative_when": "GLFW only for single-window tools that need no audio, haptics or GPU layer",
+          "fallback": "SDL3 core subset (window, input, timers) with audio and haptics stubbed behind engine_pal"
+        },
+        "tier3_aaa": {
+          "choice": "SDL3 on desktop, native PAL per console behind the same engine::pal headers",
+          "library": "SDL3 + console SDKs (NDA; declared, verified only on devkits)",
+          "version_pin": "SDL3 3.4.x; console SDKs probe at build time",
+          "alternative_when": "native PAL on any platform where an SDL3 backend blocks a certification requirement, recorded in an ADR",
+          "fallback": "SDL3 core subset (window, input, timers) with audio and haptics stubbed behind engine_pal"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "own capability-queried HAL (D3D12 + Vulkan + Metal)",
+        "SDL_GPU",
+        "SDL_GPU with compute-free feature subset"
+      ],
+      "gates": ["configure", "build", "unit", "sanitizers"],
+      "milestone_hint": {"phase": "m0_skeleton", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://discourse.libsdl.org/t/announcing-sdl-3-4-0/65438",
+          "https://gamefromscratch.com/sdl-3-4-released/"
+        ],
+        "recheck": "Latest SDL 3.x minor and its SDL_GPU / SDL_GetGPUDeviceProperties changes; console SDK availability."
+      }
+    },
+    {
+      "id": "core",
+      "path": "engine/core/",
+      "extra_paths": [],
+      "layer_rank": 1,
+      "cmake_layer_target": {"target": "engine_core", "rank": 1},
+      "purpose": "Assertion tiers, error types (std::expected), generation+slot handles, strong ids, logging, hashing, string ids, profiling markers, crash-report seam.",
+      "depends_on": ["platform"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::core::IClock + engine::core::IRandom (time and randomness enter the sim only through these)",
+        "null_backend": "engine::core::SystemClock + engine::core::Pcg32 (seeded)",
+        "test_double": "engine::core::MockClock + engine::core::MockRandom",
+        "m0_files": [
+          "engine/core/include/engine/core/mock_clock.h",
+          "engine/core/include/engine/core/random.h",
+          "engine/core/include/engine/core/assert.h",
+          "engine/core/include/engine/core/result.h"
+        ]
+      },
+      "blueprint": "core-memory-and-cpp23",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "In-repo C++23 core: DEV_ASSERT / SHIP_ASSERT / FATAL_ASSERT, std::expected error backbone, Handle<Tag> and StrongID<Tag>, logging, PROFILE_SCOPE",
+          "library": "standard library only at M0; Tracy behind PROFILE_SCOPE from M1",
+          "version_pin": "C++23 (g++ 13 and clang 18 verified for M0); Tracy probe at build time",
+          "alternative_when": "engine::expected polyfill when probe-host reports clang below 19 with a libstdc++ lacking a usable std::expected"
+        },
+        "tier2_aa": {
+          "choice": "In-repo C++23 core: DEV_ASSERT / SHIP_ASSERT / FATAL_ASSERT, std::expected error backbone, Handle<Tag> and StrongID<Tag>, logging, PROFILE_SCOPE",
+          "library": "standard library only at M0; Tracy behind PROFILE_SCOPE from M1",
+          "version_pin": "C++23 (g++ 13 and clang 18 verified for M0); Tracy probe at build time",
+          "alternative_when": "engine::expected polyfill when probe-host reports clang below 19 with a libstdc++ lacking a usable std::expected"
+        },
+        "tier3_aaa": {
+          "choice": "In-repo C++23 core: DEV_ASSERT / SHIP_ASSERT / FATAL_ASSERT, std::expected error backbone, Handle<Tag> and StrongID<Tag>, logging, PROFILE_SCOPE",
+          "library": "standard library only at M0; Tracy behind PROFILE_SCOPE from M1",
+          "version_pin": "C++23 (g++ 13 and clang 18 verified for M0); Tracy probe at build time",
+          "alternative_when": "engine::expected polyfill when probe-host reports clang below 19 with a libstdc++ lacking a usable std::expected"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "TLSF + linear frame + per-thread scratch",
+        "linear + scratch + std::pmr pools",
+        "system allocator behind the tagged IAllocator seam"
+      ],
+      "gates": ["build", "unit", "sanitizers"],
+      "milestone_hint": {"phase": "m0_skeleton", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://en.cppreference.com/w/cpp/compiler_support/23",
+          "https://github.com/wolfpld/tracy"
+        ],
+        "recheck": "Compiler support for std::expected, std::stacktrace and C++26 feature macros on the probed toolchains."
+      }
+    },
+    {
+      "id": "memory",
+      "path": "engine/memory/",
+      "extra_paths": [],
+      "layer_rank": 1,
+      "cmake_layer_target": {"target": "engine_core", "rank": 1},
+      "purpose": "Three-tier allocation: Persistent (TLSF), Frame (linear, reset per frame), Scratch (per-thread). Allocation tags with per-tag budgets; HOT_PATH_SCOPE zero-allocation guard in debug.",
+      "depends_on": ["core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::core::IAllocator (tagged by AllocTag; declared in engine/core since M0, implemented further in engine/memory/)",
+        "null_backend": "engine::core::LinearAllocator (M0)",
+        "test_double": "engine::core::HotPathScope (debug builds fail on any heap allocation inside HOT_PATH_SCOPE)",
+        "m0_files": [
+          "engine/core/include/engine/core/allocator.h",
+          "engine/core/include/engine/core/hot_path_guard.h"
+        ]
+      },
+      "blueprint": "core-memory-and-cpp23",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Persistent TLSF + Frame linear + per-thread Scratch behind engine::core::IAllocator",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "std::pmr pools (rung 1) when TLSF fragmentation is not the measured bottleneck and the team prefers standard types"
+        },
+        "tier2_aa": {
+          "choice": "Persistent TLSF + Frame linear + per-thread Scratch; per-tag budgets enforced by the perf gate",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "std::pmr pools (rung 1) when TLSF fragmentation is not the measured bottleneck"
+        },
+        "tier3_aaa": {
+          "choice": "TLSF + Frame + Scratch, virtual-memory reserve/commit seam in engine/platform, per-tag budgets enforced",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "system allocator behind IAllocator (rung 2) only for sanitizer builds"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "TLSF + linear frame + per-thread scratch",
+        "linear + scratch + std::pmr pools",
+        "system allocator behind the tagged IAllocator seam"
+      ],
+      "gates": ["unit", "sanitizers", "perf"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://en.cppreference.com/w/cpp/compiler_support/23"],
+        "recheck": "Nothing version-bound; re-check only if std::pmr support changes on a probed toolchain."
+      }
+    },
+    {
+      "id": "math",
+      "path": "engine/math/",
+      "extra_paths": [],
+      "layer_rank": 1,
+      "cmake_layer_target": {"target": "engine_core", "rank": 1},
+      "purpose": "Vectors, quaternions, dual quaternions, matrices, curves, culling primitives and spatial structures (uniform grid / spatial hash broadphase, BVH). M0 types stay where the skeleton put them: engine::core::Pcg32 and StateHasher in engine/core, engine::ecs::WorldPosition in engine/ecs; math adds to them and never duplicates them.",
+      "depends_on": ["core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "header-only value types (math::Vec3, math::Quat, math::Mat4); no virtual seam",
+        "null_backend": "scalar reference build (ENGINE_SIMD=OFF)",
+        "test_double": "golden-value tables + scalar-vs-SIMD property tests",
+        "m0_files": []
+      },
+      "blueprint": "math-physics-and-determinism",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "In-repo SIMD math (SSE/NEON selected by engine_pal flags) with a scalar reference path; spatial structures (BVH SAH, uniform grid / spatial hash)",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed-point (Q16.16 or Q32.32) for 2D rollback when determinism = lockstep_cross_platform and the slice has no rigid-body solver"
+        },
+        "tier2_aa": {
+          "choice": "In-repo SIMD math (SSE/NEON selected by engine_pal flags) with a scalar reference path; spatial structures (BVH SAH, uniform grid / spatial hash)",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed-point (Q16.16 or Q32.32) for 2D rollback when determinism = lockstep_cross_platform and the slice has no rigid-body solver"
+        },
+        "tier3_aaa": {
+          "choice": "In-repo SIMD math (SSE/NEON selected by engine_pal flags) with a scalar reference path; spatial structures (BVH SAH, uniform grid / spatial hash); deterministic libm replacements when determinism = lockstep_cross_platform",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed-point (Q16.16 or Q32.32) for 2D rollback when determinism = lockstep_cross_platform and the slice has no rigid-body solver"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "Jolt / Box2D v3",
+        "custom spatial-hash collision scoped to the slice",
+        "kinematic-only"
+      ],
+      "gates": ["unit", "replay"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://raw.githubusercontent.com/jrouwe/JoltPhysics/master/Build/README.md",
+          "https://gafferongames.com/post/fix_your_timestep/"
+        ],
+        "recheck": "Nothing version-bound; re-check compiler FP flags (-ffp-contract=off, /fp:strict) if a new compiler is probed."
+      }
+    },
+    {
+      "id": "jobs",
+      "path": "engine/jobs/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Worker threads with affinity, work-stealing deques, atomic-counter dependency tokens (JobHandle), continuations, I/O pool, deterministic single-thread debug mode and order-perturbing stress mode.",
+      "depends_on": ["platform", "core", "memory"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "jobs::IJobSystem (Submit, JobHandle counters)",
+        "null_backend": "jobs::InlineJobSystem (caller thread, deterministic order)",
+        "test_double": "jobs::PerturbingJobSystem (seeded random steal order)",
+        "m0_files": []
+      },
+      "blueprint": "jobs-and-threading",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [{"field": "scale_tier", "op": "gte", "value": "tier2_aa"}],
+          [{"field": "dimensionality", "op": "in", "value": ["2_5d", "3d"]}]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Work-stealing pool (Chase-Lev deques) + continuations, dedicated I/O pool, no fibers",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "single-thread deterministic scheduler (rung 2) when replay hashes diverge between --threads 1 and N"
+        },
+        "tier2_aa": {
+          "choice": "Work-stealing pool (Chase-Lev deques) + continuations, dedicated I/O pool, no fibers",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "single-thread deterministic scheduler (rung 2) when replay hashes diverge between --threads 1 and N"
+        },
+        "tier3_aaa": {
+          "choice": "Work-stealing + continuations; fibers only by ADR when the profiler shows deep wait chains",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "work-stealing + blocking Wait() outside the render path (rung 1) when continuation rewrites stall the milestone"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "work-stealing + continuations",
+        "work-stealing + blocking Wait() (never in the render path)",
+        "single-thread deterministic scheduler"
+      ],
+      "gates": ["unit", "tsan", "replay"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://en.cppreference.com/w/cpp/compiler_support/23"],
+        "recheck": "Nothing version-bound; re-check std::hardware_destructive_interference_size availability on new toolchains."
+      }
+    },
+    {
+      "id": "io",
+      "path": "engine/io/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "VFS, mount points (raw, cooked, user), async read requests with priorities, memory-mapped cooked packs, save-game file access.",
+      "depends_on": ["platform", "core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "io::IFileSystem + io::IAsyncReader",
+        "null_backend": "io::MemoryFileSystem",
+        "test_double": "io::FaultInjectingFileSystem (short reads, missing files, injected latency)",
+        "m0_files": []
+      },
+      "blueprint": "assets-providers-and-cooker",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Virtual file system with mount points + async reads on the jobs I/O pool",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "synchronous reads on a loader thread when jobs is crossed off"
+        },
+        "tier2_aa": {
+          "choice": "Virtual file system with mount points + async reads on the jobs I/O pool",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "synchronous reads on a loader thread when jobs is crossed off"
+        },
+        "tier3_aaa": {
+          "choice": "VFS + async reads; DirectStorage 1.4 on Windows (GDeflate for latency, Zstd for ratio)",
+          "library": "DirectStorage",
+          "version_pin": "1.4 (GA 2026-12-01)",
+          "alternative_when": "plain async reads when the probed Windows SDK lacks DirectStorage 1.4 or the target is not Windows/Xbox"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "KTX2 BC7/ASTC via KTX-Software",
+        "uncompressed RGBA8 KTX2",
+        "raw PNG load (dev builds only)"
+      ],
+      "gates": ["unit", "sanitizers"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://devblogs.microsoft.com/directx/directstorage-1-4-release-adds-support-for-zstandard/"
+        ],
+        "recheck": "DirectStorage release notes (new codecs, GACL); platform async I/O APIs on new targets."
+      }
+    },
+    {
+      "id": "input",
+      "path": "engine/input/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Device events with timestamps, action mapping, rebinding, input buffering windows (fighters), InputSnapshot per tick, haptics, input recording for replays.",
+      "depends_on": ["platform", "core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::input::IInputBackend (poll into engine::input::InputSystem, apply_haptics)",
+        "null_backend": "engine::input::NullInput",
+        "test_double": "engine::input::parse_input_script (tests/replays/*.input) driving InputSystem",
+        "m0_files": ["engine/input/include/engine/input/input.h"]
+      },
+      "blueprint": "input-haptics-and-xr",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "SDL3 events → action sets and context stacks → one InputSnapshot per sim tick; gamepad haptics via SDL3",
+          "library": "SDL3",
+          "version_pin": "3.4.x",
+          "alternative_when": "raw HID path for devices above 1 kHz or force-feedback wheels, recorded in an ADR"
+        },
+        "tier2_aa": {
+          "choice": "SDL3 events → action sets and context stacks → one InputSnapshot per sim tick; gamepad haptics via SDL3",
+          "library": "SDL3",
+          "version_pin": "3.4.x",
+          "alternative_when": "raw HID path for devices above 1 kHz or force-feedback wheels, recorded in an ADR"
+        },
+        "tier3_aaa": {
+          "choice": "SDL3 events → action sets and context stacks → one InputSnapshot per sim tick; gamepad haptics via SDL3",
+          "library": "SDL3",
+          "version_pin": "3.4.x",
+          "alternative_when": "raw HID path for devices above 1 kHz or force-feedback wheels, recorded in an ADR"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "OpenXR 1.1 runtime",
+        "OpenXR 1.0 core subset",
+        "NullXRBackend flat preview (dev only, ships nothing)"
+      ],
+      "gates": ["unit", "replay"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://discourse.libsdl.org/t/announcing-sdl-3-4-0/65438"],
+        "recheck": "SDL3 gamepad/haptics API changes in new 3.x minors."
+      }
+    },
+    {
+      "id": "audio",
+      "path": "engine/audio/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Audio device, decoding, voice management (priority, virtualisation, stealing with de-click fades), buses, spatialization. Audio is presentation: never an input to simulation.",
+      "depends_on": ["platform", "core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "engine::audio::IAudio (voice commands to the audio thread)",
+        "null_backend": "engine::audio::NullAudio (consumes commands, renders silence)",
+        "test_double": "offline IAudio implementation rendering N frames to a buffer for golden comparison (added with the audio milestone)",
+        "m0_files": ["engine/audio/include/engine/audio/audio.h"]
+      },
+      "blueprint": "audio-and-spatial-dsp",
+      "profile_subsystem": "audio",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "miniaudio high-level engine",
+          "library": "miniaudio",
+          "version_pin": "0.11.x (0.11.25 confirmed 2026-03)",
+          "alternative_when": "miniaudio node graph (rung 1 upward) when buses or sidechain ducking are slice requirements",
+          "fallback": "NullAudio backend (silent; dev builds only): the high-level engine is already the last rung"
+        },
+        "tier2_aa": {
+          "choice": "miniaudio node graph + own DSP nodes (HRTF when XR)",
+          "library": "miniaudio",
+          "version_pin": "0.11.x (0.11.25 confirmed 2026-03)",
+          "alternative_when": "own DSP DAG (rung 0) when the node graph cannot express a required bus or effect",
+          "fallback": "miniaudio high-level engine (rung 2)"
+        },
+        "tier3_aaa": {
+          "choice": "Own DSP DAG (HRTF, ambisonics, occlusion) or a licensed middleware seam (FMOD/Wwise) behind engine::audio::IAudio",
+          "library": "miniaudio device layer; middleware only under licence",
+          "version_pin": "miniaudio 0.11.x; middleware probe at build time",
+          "alternative_when": "middleware only when the licence is budgeted and its null output runs in CI",
+          "fallback": "miniaudio node graph (rung 1)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": ["own DSP DAG", "miniaudio node graph", "miniaudio high-level engine"],
+      "gates": ["unit", "tsan"],
+      "milestone_hint": {"phase": "foundation", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": ["https://releasealert.dev/github/mackron/miniaudio"],
+        "recheck": "miniaudio 0.12 (split into .c/.h) release status and API changes."
+      }
+    },
+    {
+      "id": "rhi",
+      "path": "engine/rhi/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "GPU device abstraction: capability query (rhi::DeviceCaps), resources, descriptors/bindless, command lists, queues, barriers, timeline fences, swapchains.",
+      "depends_on": ["platform", "core", "memory"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "rhi::IDevice (capability-queried via rhi::DeviceCaps)",
+        "null_backend": "rhi::NullDevice (records commands, owns no GPU)",
+        "test_double": "rhi::RecordingDevice (asserts barrier and state sequences)",
+        "m0_files": []
+      },
+      "blueprint": "hal-rhi-and-shaders",
+      "profile_subsystem": "gpu_api",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "SDL_GPU (Vulkan / D3D12 / Metal backends)",
+          "library": "SDL3 SDL_GPU",
+          "version_pin": "3.4.x",
+          "alternative_when": "bgfx only when the team already ships on it",
+          "fallback": "SDL_GPU with compute-free feature subset (rung 2)"
+        },
+        "tier2_aa": {
+          "choice": "SDL_GPU (Vulkan / D3D12 / Metal backends); SDL_GPU exposes no aliasing control, no async queues and no indirect-count draws, so renderer and vfx stay inside that subset",
+          "library": "SDL3 SDL_GPU",
+          "version_pin": "3.4.x",
+          "alternative_when": "own capability-queried HAL by ADR when the slice requires SM 6.6 bindless, explicit aliasing barriers, async compute or mesh shaders; automatic for the genres in conditional_defaults",
+          "fallback": "SDL_GPU with compute-free feature subset (rung 2)"
+        },
+        "tier3_aaa": {
+          "choice": "Own capability-queried HAL over D3D12 (Agility SDK) + Vulkan 1.3/1.4 + Metal 3",
+          "library": "D3D12 Agility SDK, Vulkan SDK, Metal 3",
+          "version_pin": "Agility SDK 1.619 (SM 6.9 retail); newer SDKs probe at build time",
+          "alternative_when": "SDL_GPU (rung 1) when own-HAL gpu_validation fails three times",
+          "fallback": "SDL_GPU (rung 1)"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier2_aa"],
+          "when": [
+            [
+              {
+                "field": "genre",
+                "op": "in",
+                "value": [
+                  "3d_rts_mass_units",
+                  "3d_competitive_shooter",
+                  "3d_open_world_rpg"
+                ]
+              }
+            ]
+          ],
+          "choice": "Own capability-queried HAL over D3D12 (Agility SDK) + Vulkan 1.3/1.4 + Metal 3",
+          "library": "D3D12 Agility SDK, Vulkan SDK, Metal 3",
+          "version_pin": "Agility SDK 1.619 (SM 6.9 retail); newer SDKs probe at build time",
+          "alternative_when": "SDL_GPU (rung 1) when own-HAL gpu_validation fails three times",
+          "fallback": "SDL_GPU (rung 1)"
+        }
+      ],
+      "fallback_ladder": [
+        "own capability-queried HAL (D3D12 + Vulkan + Metal)",
+        "SDL_GPU",
+        "SDL_GPU with compute-free feature subset"
+      ],
+      "gates": ["build", "unit", "gpu_validation"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://discourse.libsdl.org/t/announcing-sdl-3-4-0/65438",
+          "https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/",
+          "https://devblogs.microsoft.com/directx/directx12agility"
+        ],
+        "recheck": "Agility SDK retail shader model (SM 6.10 listed as retail, probe); whether a new SDL_GPU release adds memory aliasing, async queues or indirect-count draws (that would widen the tier2 SDL_GPU subset); Vulkan 1.4 on lavapipe."
+      }
+    },
+    {
+      "id": "shaders",
+      "path": "engine/shaders/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Shader sources, shared CPU↔GPU interop headers (16-byte rows, no bool, float3 trap, static_assert offsetof), permutation keys, runtime shader library loading cooked blobs, hot-reload hook.",
+      "depends_on": ["rhi", "io", "core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "shaders::IShaderLibrary (permutation key → blob)",
+        "null_backend": "shaders::NullShaderLibrary (empty blobs for rhi::NullDevice)",
+        "test_double": "shaders::FakeShaderCompiler (blob = hash of source + defines)",
+        "m0_files": []
+      },
+      "blueprint": "hal-rhi-and-shaders",
+      "profile_subsystem": "shader_pipeline",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Slang → SPIR-V / DXIL / MSL",
+          "library": "Slang",
+          "version_pin": "v2026.x monthly release (probe exact tag)",
+          "alternative_when": "HLSL 2021 + DXC when Metal ships in production while Slang's Metal target is labelled experimental",
+          "fallback": "HLSL 2021 + DXC → DXIL + SPIR-V; MSL via SPIRV-Cross"
+        },
+        "tier2_aa": {
+          "choice": "Slang → SPIR-V / DXIL / MSL",
+          "library": "Slang",
+          "version_pin": "v2026.x monthly release (probe exact tag)",
+          "alternative_when": "HLSL 2021 + DXC when Metal ships in production while Slang's Metal target is labelled experimental",
+          "fallback": "HLSL 2021 + DXC → DXIL + SPIR-V; MSL via SPIRV-Cross"
+        },
+        "tier3_aaa": {
+          "choice": "HLSL 2021 + DXC (SM 6.6 bindless baseline, SM 6.8 Work Graphs optional) → DXIL + SPIR-V; MSL via Metal Shader Converter or SPIRV-Cross",
+          "library": "DXC",
+          "version_pin": "1.9.2602 (SM 6.9 retail)",
+          "alternative_when": "Slang permitted per ADR",
+          "fallback": "HLSL 2021 + DXC SM 6.6 bindless only (no Work Graphs) → DXIL + SPIR-V"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "own capability-queried HAL (D3D12 + Vulkan + Metal)",
+        "SDL_GPU",
+        "SDL_GPU with compute-free feature subset"
+      ],
+      "gates": ["build", "unit", "gpu_validation"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://www.khronos.org/news/permalink/khronos-group-launches-slang-initiative-hosting-open-source-compiler-contributed-by-nvidia",
+          "https://github.com/shader-slang/slang/releases",
+          "https://devblogs.microsoft.com/directx/standardizing-hlsl/",
+          "https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/"
+        ],
+        "recheck": "Slang Metal target status, DXC release and retail shader model."
+      }
+    },
+    {
+      "id": "renderer",
+      "path": "engine/renderer/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Frame graph (Setup → Compile → Execute), pass culling, automatic barriers, FRAMES_IN_FLIGHT ring; transient aliasing and async compute only on the own HAL; consumes the engine::render::RenderSnapshot extracted by engine/sim; hosts the CPU reference renderer used by M0 visual gates.",
+      "depends_on": ["rhi", "shaders", "core", "memory", "math"],
+      "soft_depends_on": ["jobs", "xr"],
+      "seam": {
+        "interface": "engine::render::IRenderer (consumes RenderSnapshot)",
+        "null_backend": "engine::render::NullRenderer",
+        "test_double": "engine::render::CpuReferenceRenderer (deterministic PPM capture, M0 visual gate)",
+        "m0_files": ["engine/renderer/include/engine/renderer/renderer.h"]
+      },
+      "blueprint": "frame-graph-and-gpu-driven",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Frame graph over SDL_GPU: pass culling, automatic barriers, no transient aliasing, no async compute; CPU culling + instanced draws",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "GPU-driven submission only after the rhi moves to the own HAL by ADR"
+        },
+        "tier2_aa": {
+          "choice": "Frame graph over SDL_GPU: pass culling, automatic barriers, no transient aliasing, no async compute; CPU culling + instanced draws",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "GPU-driven submission only after the rhi moves to the own HAL by ADR"
+        },
+        "tier3_aaa": {
+          "choice": "Frame graph on the own HAL: aliasing, multi-queue timeline fences, GPU-driven submission",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "ExecuteIndirect path (rung 1) wherever Work Graphs are absent"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier2_aa"],
+          "when": [
+            [
+              {
+                "field": "genre",
+                "op": "in",
+                "value": [
+                  "3d_rts_mass_units",
+                  "3d_competitive_shooter",
+                  "3d_open_world_rpg"
+                ]
+              }
+            ]
+          ],
+          "choice": "Frame graph on the own HAL: transient aliasing, automatic barriers, async compute; GPU-driven culling in gpu_driven_culling",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "CPU culling + instanced draws (rung 2) when GPU-driven culling fails gpu_validation three times"
+        }
+      ],
+      "fallback_ladder": [
+        "Work Graphs (SM 6.8)",
+        "ExecuteIndirect / multi-draw-indirect GPU culling",
+        "CPU culling + instanced draws"
+      ],
+      "gates": ["visual", "gpu_validation", "perf"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/",
+          "https://discourse.libsdl.org/t/announcing-sdl-3-4-0/65438"
+        ],
+        "recheck": "Nothing version-bound in the graph itself; GPU-driven features live in gpu_driven_culling and work_graphs."
+      }
+    },
+    {
+      "id": "renderer_features",
+      "path": "engine/renderer/features/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Render features registered into the frame graph: 2D sprite batching, chunked tilemaps, 2D lighting with 1D shadow maps; 3D Reverse-Z, Forward+ froxels, deferred, visibility buffer, CSM, post chain, AgX tonemap, HDR output; OpenPBR 1.1 material parameters.",
+      "depends_on": ["renderer", "assets", "math"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::render::IFeaturePass (registers passes into the frame graph)",
+        "null_backend": "engine::render::UnlitFeature (flat colour, CPU-reference compatible)",
+        "test_double": "golden-image comparison via tools/validators/verify_image_diff",
+        "m0_files": []
+      },
+      "blueprint": "rendering-2d-and-3d",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "2D: GPU sprite batching + chunked tilemaps; 3D: Forward+ with froxel light grid",
+          "library": "none (in-repo); OpenPBR 1.1 parameters",
+          "version_pin": "OpenPBR 1.1",
+          "alternative_when": "single-pass forward (rung 3) or CPU-batched quads (2D) when the GPU path fails visual or perf three times"
+        },
+        "tier2_aa": {
+          "choice": "Forward+ or deferred; CSM with 4 cascades; AgX tonemap; HDR output",
+          "library": "none (in-repo); OpenPBR 1.1 / MaterialX 1.39",
+          "version_pin": "OpenPBR 1.1; MaterialX 1.39",
+          "alternative_when": "Forward+ when MSAA or many material models are required"
+        },
+        "tier3_aaa": {
+          "choice": "Visibility buffer + deferred material passes; VSM; GI tier ladder",
+          "library": "none (in-repo); MaterialX 1.39 graphs + OpenPBR 1.1",
+          "version_pin": "OpenPBR 1.1; MaterialX 1.39",
+          "alternative_when": "deferred (rung 1) when visibility-buffer material resolve misses its budget"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "visibility buffer",
+        "deferred",
+        "Forward+",
+        "single-pass forward (2D: GPU sprite batching → CPU-batched quads)"
+      ],
+      "gates": ["visual", "gpu_validation", "perf"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://arxiv.org/abs/2512.23696v1",
+          "https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/documents/Specification/MaterialX.PBRSpec.md"
+        ],
+        "recheck": "OpenPBR and MaterialX releases."
+      }
+    },
+    {
+      "id": "gpu_driven_culling",
+      "path": "engine/renderer/gpu_driven/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Instance culling compute → compaction → ExecuteIndirect / vkCmdDrawIndexedIndirectCount; two-phase occlusion culling against a Reverse-Z HZB built by min reduction. Needs the own HAL (indirect-count draws, aliasing): kept only where rhi resolves to it.",
+      "depends_on": ["renderer", "rhi", "shaders"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::render::ICullingPass",
+        "null_backend": "engine::render::CpuFrustumCuller (rung 2)",
+        "test_double": "engine::render::CullingOracle (CPU visibility set compared with GPU readback)",
+        "m0_files": []
+      },
+      "blueprint": "frame-graph-and-gpu-driven",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "dimensionality", "op": "eq", "value": "3d"},
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"}
+          ],
+          [
+            {"field": "dimensionality", "op": "eq", "value": "3d"},
+            {"field": "scale_tier", "op": "eq", "value": "tier2_aa"},
+            {
+              "field": "genre",
+              "op": "in",
+              "value": [
+                "3d_rts_mass_units",
+                "3d_competitive_shooter",
+                "3d_open_world_rpg"
+              ]
+            }
+          ]
+        ]
+      },
+      "exclude_when": [
+        [{"field": "dimensionality", "op": "eq", "value": "2d"}],
+        [{"field": "xr_mode", "op": "eq", "value": "standalone_mobile_openxr"}]
+      ],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": {
+          "choice": "GPU instance culling + ExecuteIndirect / multi-draw-indirect, two-phase HZB occlusion",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "CPU culling + instanced draws (rung 2) when gpu_validation or visual fails three times"
+        },
+        "tier3_aaa": {
+          "choice": "GPU instance + meshlet culling, two-phase HZB occlusion",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "instance-level culling only when meshlet culling misses its budget"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "Work Graphs (SM 6.8)",
+        "ExecuteIndirect / multi-draw-indirect GPU culling",
+        "CPU culling + instanced draws"
+      ],
+      "gates": ["gpu_validation", "visual", "perf"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/"],
+        "recheck": "Indirect-count support on target APIs (core in Vulkan 1.2+, D3D12 ExecuteIndirect)."
+      }
+    },
+    {
+      "id": "work_graphs",
+      "path": "engine/renderer/work_graphs/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "D3D12 Work Graphs (SM 6.8) GPU-driven submission path; mesh nodes are preview-only and stay behind a capability probe.",
+      "depends_on": ["renderer", "rhi", "shaders", "gpu_driven_culling"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::render::IGpuWorkScheduler",
+        "null_backend": "ExecuteIndirect path from gpu_driven_culling (rung 1)",
+        "test_double": "engine::render::CullingOracle shared with gpu_driven_culling",
+        "m0_files": []
+      },
+      "blueprint": "frame-graph-and-gpu-driven",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"},
+            {"field": "dimensionality", "op": "eq", "value": "3d"},
+            {
+              "field": "target_platforms",
+              "op": "in",
+              "value": ["windows_x64", "xbox_series"]
+            }
+          ]
+        ]
+      },
+      "exclude_when": [[{"field": "xr_mode", "op": "eq", "value": "standalone_mobile_openxr"}]],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": null,
+        "tier3_aaa": {
+          "choice": "Work Graphs (SM 6.8) where rhi::DeviceCaps reports them; mesh nodes preview, probe",
+          "library": "D3D12 Agility SDK + DXC",
+          "version_pin": "Agility SDK 1.619 / DXC 1.9.2602; device support probe at build time",
+          "alternative_when": "ExecuteIndirect / multi-draw-indirect (rung 1) on any device or platform without Work Graphs"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "Work Graphs (SM 6.8)",
+        "ExecuteIndirect / multi-draw-indirect GPU culling",
+        "CPU culling + instanced draws"
+      ],
+      "gates": ["gpu_validation", "visual", "perf"],
+      "milestone_hint": {"phase": "tier3_extensions", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://devblogs.microsoft.com/directx/d3d12-mesh-nodes-in-work-graphs/",
+          "https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/",
+          "https://devblogs.microsoft.com/directx/directx12agility"
+        ],
+        "recheck": "Mesh nodes retail status, WARP support for Work Graphs in the gpu_validation gate, Vulkan equivalents."
+      }
+    },
+    {
+      "id": "virtual_geometry",
+      "path": "engine/renderer/features/virtual_geometry/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Cluster-LOD virtual geometry: meshoptimizer clusterlod.h cluster DAG cooked offline, GPU cluster selection and culling, visibility-buffer rasterization.",
+      "depends_on": ["renderer_features", "gpu_driven_culling", "assets"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::render::IClusterGeometry",
+        "null_backend": "discrete LOD chain from meshopt_simplify",
+        "test_double": "engine::render::ClusterSelectionOracle (CPU DAG cut compared with GPU readback)",
+        "m0_files": []
+      },
+      "blueprint": "rendering-2d-and-3d",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"},
+            {"field": "dimensionality", "op": "eq", "value": "3d"}
+          ]
+        ]
+      },
+      "exclude_when": [
+        [{"field": "xr_mode", "op": "eq", "value": "standalone_mobile_openxr"}],
+        [{"field": "scale_tier", "op": "lte", "value": "tier2_aa"}]
+      ],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": null,
+        "tier3_aaa": {
+          "choice": "meshoptimizer cluster DAG + visibility buffer + GPU cluster culling",
+          "library": "meshoptimizer (clusterlod.h)",
+          "version_pin": "1.0",
+          "alternative_when": "discrete LODs when mesh shaders or 64-bit atomics are absent from rhi::DeviceCaps"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "visibility buffer",
+        "deferred",
+        "Forward+",
+        "single-pass forward (2D: GPU sprite batching → CPU-batched quads)"
+      ],
+      "gates": ["gpu_validation", "visual", "perf"],
+      "milestone_hint": {"phase": "tier3_extensions", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://zeux.io/2025/12/09/meshoptimizer-v1/"],
+        "recheck": "meshoptimizer releases after 1.0 (clusterlod.h API)."
+      }
+    },
+    {
+      "id": "vfx",
+      "path": "engine/vfx/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Particles and effects: emitters with seeded PRNG, simulation, sorting, sprite/mesh particle rendering, froxel volumetrics at tier3.",
+      "depends_on": ["renderer_features", "math"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "vfx::IParticleSystem",
+        "null_backend": "vfx::NullParticleSystem",
+        "test_double": "vfx::CpuReferenceParticleSim (oracle for GPU readback)",
+        "m0_files": []
+      },
+      "blueprint": "rendering-2d-and-3d",
+      "profile_subsystem": null,
+      "include": {"always": false, "when": [[{"field": "genre", "op": "ne", "value": "puzzle_casual"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "CPU particle simulation drawn through the sprite batch",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "GPU compute particles when live particle count exceeds what the CPU share of the frame budget simulates"
+        },
+        "tier2_aa": {
+          "choice": "GPU compute particles (emit → simulate → compact → indirect draw with a CPU-known max count; works on SDL_GPU compute)",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "CPU particles when compute is unavailable (SDL_GPU compute-free rung)"
+        },
+        "tier3_aaa": {
+          "choice": "GPU particles + froxel volumetrics",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "GPU particles without volumetrics when the post budget is exceeded"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "visibility buffer",
+        "deferred",
+        "Forward+",
+        "single-pass forward (2D: GPU sprite batching → CPU-batched quads)"
+      ],
+      "gates": ["visual", "gpu_validation", "perf"],
+      "milestone_hint": {"phase": "rendering", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://devblogs.microsoft.com/directx/shader-model-6-9-retail-and-more/"],
+        "recheck": "Nothing version-bound."
+      }
+    },
+    {
+      "id": "xr",
+      "path": "engine/xr/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "OpenXR session and frame loop ownership, stereo views, swapchains, Pose6DoF tracking, hand/controller input, haptics, foveation; NullXRBackend for headless stereo verification.",
+      "depends_on": ["platform", "input", "rhi", "math"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "engine::xr::IXRBackend",
+        "null_backend": "engine::xr::NullXRBackend (simulated stereo, IPD 0.064 m, scripted head pose)",
+        "test_double": "Monado XR_MND_headless + XR_EXT_conformance_automation when probe-host finds Monado",
+        "m0_files": ["engine/xr/include/engine/xr/xr.h"]
+      },
+      "blueprint": "input-haptics-and-xr",
+      "profile_subsystem": null,
+      "include": {"always": false, "when": [[{"field": "xr_mode", "op": "ne", "value": "none"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "OpenXR 1.1: frame loop (xrWaitFrame / xrBeginFrame / xrEndFrame), swapchains, multiview, late-latched poses",
+          "library": "OpenXR loader",
+          "version_pin": "OpenXR 1.1",
+          "alternative_when": "OpenXR 1.0 core subset (rung 1) when the runtime lacks 1.1"
+        },
+        "tier2_aa": {
+          "choice": "OpenXR 1.1: frame loop (xrWaitFrame / xrBeginFrame / xrEndFrame), swapchains, multiview, late-latched poses",
+          "library": "OpenXR loader",
+          "version_pin": "OpenXR 1.1",
+          "alternative_when": "OpenXR 1.0 core subset (rung 1) when the runtime lacks 1.1"
+        },
+        "tier3_aaa": {
+          "choice": "OpenXR 1.1: frame loop (xrWaitFrame / xrBeginFrame / xrEndFrame), swapchains, multiview, late-latched poses",
+          "library": "OpenXR loader",
+          "version_pin": "OpenXR 1.1",
+          "alternative_when": "OpenXR 1.0 core subset (rung 1) when the runtime lacks 1.1"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "OpenXR 1.1 runtime",
+        "OpenXR 1.0 core subset",
+        "NullXRBackend flat preview (dev only, ships nothing)"
+      ],
+      "gates": ["xr_stereo", "unit", "perf"],
+      "milestone_hint": {"phase": "xr", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://registry.khronos.org/OpenXR/specs/1.1-khr/html/xrspec.html",
+          "https://monado.freedesktop.org/",
+          "https://registry.khronos.org/OpenXR/conformance/cts_usage.html"
+        ],
+        "recheck": "OpenXR spec revision, runtime extension support (multiview, foveation), Monado headless status."
+      }
+    },
+    {
+      "id": "assets",
+      "path": "engine/assets/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Runtime asset registry with stable GUIDs and handles, glTF 2.0 ingestion, KTX2 texture loading, OpenPBR 1.1 / MaterialX material ingestion, fence-gated hot-reload.",
+      "depends_on": ["io", "core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "assets::IAssetSource",
+        "null_backend": "assets::ProceduralAssetSource (reads build/procedural from tools/asset-pipeline/procedural_assets.py)",
+        "test_double": "assets::InMemoryAssetSource",
+        "m0_files": []
+      },
+      "blueprint": "assets-providers-and-cooker",
+      "profile_subsystem": "asset_pipeline",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "glTF 2.0 via cgltf, PNG (dev) / KTX2 textures, OpenPBR 1.1 JSON materials",
+          "library": "cgltf, KTX-Software (libktx)",
+          "version_pin": "cgltf probe at build time; KTX-Software 4.4",
+          "alternative_when": "raw PNG load in dev builds only (rung 2) when KTX2 tooling is missing on the host",
+          "fallback": "uncompressed RGBA8 KTX2 (rung 1)"
+        },
+        "tier2_aa": {
+          "choice": "glTF 2.0 via cgltf, KTX2, OpenPBR 1.1 / MaterialX 1.39 materials",
+          "library": "cgltf, KTX-Software (libktx)",
+          "version_pin": "cgltf probe at build time; KTX-Software 4.4; MaterialX 1.39",
+          "alternative_when": "uncompressed RGBA8 KTX2 (rung 1) when the encoder fails asset_lint three times",
+          "fallback": "uncompressed RGBA8 KTX2 (rung 1)"
+        },
+        "tier3_aaa": {
+          "choice": "Same + MaterialX 1.39 graphs and DirectStorage-backed packs (via io)",
+          "library": "cgltf, KTX-Software, MaterialX",
+          "version_pin": "KTX-Software 4.4; MaterialX 1.39",
+          "alternative_when": "uncompressed RGBA8 KTX2 (rung 1) when the encoder fails asset_lint three times",
+          "fallback": "uncompressed RGBA8 KTX2 (rung 1)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "KTX2 BC7/ASTC via KTX-Software",
+        "uncompressed RGBA8 KTX2",
+        "raw PNG load (dev builds only)"
+      ],
+      "gates": ["asset_lint", "unit"],
+      "milestone_hint": {"phase": "content", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html",
+          "https://github.com/jkuhlmann/cgltf",
+          "https://github.com/KhronosGroup/KTX-Software/discussions/1006",
+          "https://arxiv.org/abs/2512.23696v1",
+          "https://github.com/AcademySoftwareFoundation/MaterialX/blob/main/documents/Specification/MaterialX.PBRSpec.md"
+        ],
+        "recheck": "KTX-Software 4.5 (legacy tools removed), cgltf release, MaterialX release."
+      }
+    },
+    {
+      "id": "media",
+      "path": "engine/media/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Video playback for cutscenes and in-world screens: decode → texture upload through rhi, audio stream into an audio bus, A/V sync against the audio clock.",
+      "depends_on": ["rhi", "audio", "io"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "media::IVideoDecoder",
+        "null_backend": "media::NullVideoDecoder (solid frames, silent audio)",
+        "test_double": "media::FrameSequenceDecoder (PNG sequence + WAV for golden tests)",
+        "m0_files": []
+      },
+      "blueprint": "assets-providers-and-cooker",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"},
+            {"field": "dimensionality", "op": "ne", "value": "2d"}
+          ]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": null,
+        "tier3_aaa": {
+          "choice": "OS video decoders behind media::IVideoDecoder: H.264 is the portable baseline (Media Foundation H.264 decoder in-box since Windows 7); HEVC/AV1 only where the target reports a decoder",
+          "library": "Media Foundation Source Reader / AVFoundation / MediaCodec (OS APIs)",
+          "version_pin": "OS API; per-target codec list probe at build time",
+          "alternative_when": "pre-rendered PNG sequences for short sequences when an OS decoder is unavailable on a target; a portable software decoder for codecs a target lacks, chosen by ADR"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "KTX2 BC7/ASTC via KTX-Software",
+        "uncompressed RGBA8 KTX2",
+        "raw PNG load (dev builds only)"
+      ],
+      "gates": ["unit", "visual"],
+      "milestone_hint": {"phase": "content", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://learn.microsoft.com/windows/win32/medfound/processing-media-data-with-the-source-reader",
+          "https://learn.microsoft.com/windows/win32/medfound/supported-media-formats-in-media-foundation",
+          "https://developer.apple.com/documentation/avfoundation",
+          "https://developer.android.com/reference/android/media/MediaCodec"
+        ],
+        "recheck": "Per target: which codecs the OS decoder exposes (Media Foundation lists no in-box AV1 decoder), console media SDK support (NDA, devkit only), and the software decoder's licence."
+      }
+    },
+    {
+      "id": "physics",
+      "path": "engine/physics/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Rigid bodies, character controllers, queries (raycast, overlap, sweep), CCD, fixed-step integration behind physics::IPhysicsWorld on the job system.",
+      "depends_on": ["math", "core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "physics::IPhysicsWorld",
+        "null_backend": "physics::KinematicOnlyWorld (rung 2: integrates velocities, no contacts)",
+        "test_double": "physics::RecordingPhysicsWorld (xxhash3 state hash per step)",
+        "m0_files": []
+      },
+      "blueprint": "math-physics-and-determinism",
+      "profile_subsystem": "physics",
+      "include": {"always": false, "when": [[{"field": "genre", "op": "ne", "value": "puzzle_casual"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Box2D v3.2 (2D); Jolt 5.x (3D)",
+          "library": "Box2D / Jolt",
+          "version_pin": "Box2D 3.2; Jolt 5.x",
+          "alternative_when": "custom spatial-hash collision scoped to the slice (rung 1) for projectiles without response",
+          "fallback": "custom spatial-hash collision scoped to the slice (rung 1)"
+        },
+        "tier2_aa": {
+          "choice": "Box2D v3.2 (2D) or Jolt 5.x (3D)",
+          "library": "Box2D / Jolt",
+          "version_pin": "Box2D 3.2; Jolt 5.x",
+          "alternative_when": "custom spatial-hash collision (rung 1) when the library fails replay three times",
+          "fallback": "custom spatial-hash collision scoped to the slice (rung 1)"
+        },
+        "tier3_aaa": {
+          "choice": "Jolt 5.x, CROSS_PLATFORM_DETERMINISTIC when determinism = lockstep_cross_platform",
+          "library": "Jolt",
+          "version_pin": "5.x",
+          "alternative_when": "custom spatial-hash collision (rung 1)",
+          "fallback": "custom spatial-hash collision scoped to the slice (rung 1)"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [
+            [
+              {
+                "field": "genre",
+                "op": "eq",
+                "value": "2d_bullet_hell_roguelike"
+              }
+            ]
+          ],
+          "choice": "Custom uniform-grid broadphase for bullets (circle/AABB tests, no response) + Box2D v3.2 for bodies",
+          "library": "Box2D",
+          "version_pin": "3.2",
+          "alternative_when": "grid only when the slice has no rigid bodies",
+          "fallback": "kinematic-only bodies (rung 2); bullets stay on the grid"
+        },
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [
+            [
+              {
+                "field": "genre",
+                "op": "eq",
+                "value": "2d_rollback_fighter"
+              }
+            ]
+          ],
+          "choice": "Custom fixed-point hitbox/hurtbox collision, bit-exact across platforms, no solver",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "Box2D only for non-gameplay presentation bodies",
+          "fallback": "kinematic-only boxes with strict FP (-ffp-contract=off, /fp:strict)"
+        }
+      ],
+      "fallback_ladder": [
+        "Jolt / Box2D v3",
+        "custom spatial-hash collision scoped to the slice",
+        "kinematic-only"
+      ],
+      "gates": ["unit", "replay", "perf"],
+      "milestone_hint": {"phase": "simulation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://box2d.org/documentation",
+          "https://box2d.org/posts/2025/04/box2d-3.1",
+          "https://jrouwe.github.io/JoltPhysics/md__docs_2_release_notes.html",
+          "https://raw.githubusercontent.com/jrouwe/JoltPhysics/master/Build/README.md"
+        ],
+        "recheck": "Box2D 3.x and Jolt 5.x release notes (determinism flags, API breaks)."
+      }
+    },
+    {
+      "id": "animation",
+      "path": "engine/animation/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "2D flipbook and 2D skeletal; 3D pose evaluation, clip state machines, blend trees, two-bone analytic IK and FABRIK, GPU LBS / dual-quaternion skinning (64-thread groups, 4 influences), ACL compression, root motion.",
+      "depends_on": ["math", "assets", "core"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "animation::IAnimationGraph",
+        "null_backend": "animation::BindPoseGraph",
+        "test_double": "animation::FixedClipSampler (golden pose tests)",
+        "m0_files": []
+      },
+      "blueprint": "animation-2d-and-3d",
+      "profile_subsystem": "animation",
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "dimensionality", "op": "in", "value": ["2_5d", "3d"]},
+            {"field": "genre", "op": "ne", "value": "racing_sim"}
+          ],
+          [
+            {
+              "field": "genre",
+              "op": "in",
+              "value": [
+                "2d_platformer",
+                "2d_rollback_fighter",
+                "2d_bullet_hell_roguelike"
+              ]
+            }
+          ],
+          [
+            {
+              "field": "vertical_slice.assets_required",
+              "op": "eq",
+              "value": "skeletal_anim_3d"
+            }
+          ]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Clip state machine (3D) / 2D skeletal or flipbook (2D), GPU LBS skinning",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "flipbook only (2D rung 2) when skeletal 2D fails visual three times",
+          "fallback": "flipbook (2D); static poses (3D, the clip state machine is already the last rung)"
+        },
+        "tier2_aa": {
+          "choice": "Blend trees + two-bone IK + FABRIK, ACL compression",
+          "library": "ACL",
+          "version_pin": "probe at build time",
+          "alternative_when": "clip state machine (rung 2) when blend trees fail replay or perf three times",
+          "fallback": "clip state machine (rung 2)"
+        },
+        "tier3_aaa": {
+          "choice": "Blend trees + full-body IK; motion matching in module motion_matching",
+          "library": "ACL",
+          "version_pin": "probe at build time",
+          "alternative_when": "blend trees + two-bone IK when full-body IK misses its budget",
+          "fallback": "blend trees + two-bone IK (no full-body IK)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "motion matching",
+        "blend trees",
+        "clip state machine (2D: skeletal 2D → flipbook)"
+      ],
+      "gates": ["unit", "visual", "perf"],
+      "milestone_hint": {"phase": "simulation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://github.com/nfrechette/acl"],
+        "recheck": "ACL release and license; GPU skinning paths on new RHI backends."
+      }
+    },
+    {
+      "id": "motion_matching",
+      "path": "engine/animation/motion_matching/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Motion matching: feature-vector database cooked offline, per-frame search (brute force or KD tree) under a CPU budget, inertialized transitions.",
+      "depends_on": ["animation", "math"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "animation::IMotionDatabase",
+        "null_backend": "blend-tree graph from animation (rung 1)",
+        "test_double": "animation::MotionSearchOracle (brute-force reference for the accelerated search)",
+        "m0_files": []
+      },
+      "blueprint": "animation-2d-and-3d",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"},
+            {"field": "dimensionality", "op": "eq", "value": "3d"}
+          ]
+        ]
+      },
+      "exclude_when": [
+        [{"field": "genre", "op": "in", "value": ["3d_rts_mass_units", "racing_sim"]}],
+        [{"field": "scale_tier", "op": "lte", "value": "tier2_aa"}]
+      ],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": null,
+        "tier3_aaa": {
+          "choice": "Feature-vector database + KD/brute-force search under a fixed per-frame budget",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "blend trees (rung 1) when search exceeds its frame-budget share"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "motion matching",
+        "blend trees",
+        "clip state machine (2D: skeletal 2D → flipbook)"
+      ],
+      "gates": ["unit", "perf", "visual"],
+      "milestone_hint": {"phase": "tier3_extensions", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://theorangeduck.com/page/learned-motion-matching"],
+        "recheck": "Technique only; re-check when a learned variant is considered."
+      }
+    },
+    {
+      "id": "ui",
+      "path": "engine/ui/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Shipping HUD and menus (retained mode, layout, batching, binding to a read-only sim snapshot), text (UTF-8, glyph atlases), gamepad focus navigation, DPI, safe areas, HDR paper-white compositing; Dear ImGui dev overlay in dev builds only.",
+      "depends_on": ["renderer", "assets", "input", "core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "ui::IUiBackend",
+        "null_backend": "ui::NullUiBackend (layout only, no draw)",
+        "test_double": "ui::LayoutGoldenTests (rect dumps compared with fixtures)",
+        "m0_files": []
+      },
+      "blueprint": "ui-text-and-hud",
+      "profile_subsystem": "ui",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Small HUD with SDF text (bitmap atlas from procedural_fallback until fonts exist); Dear ImGui dev overlay",
+          "library": "Dear ImGui (dev only)",
+          "version_pin": "1.92.x",
+          "alternative_when": "MSDF text (rung 0) when text is scaled far beyond its atlas size",
+          "fallback": "bitmap atlas (rung 2)"
+        },
+        "tier2_aa": {
+          "choice": "Retained UI, MSDF text, gamepad focus graph, HDR paper-white compositing",
+          "library": "Dear ImGui (dev only)",
+          "version_pin": "1.92.x",
+          "alternative_when": "SDF text (rung 1) when MSDF atlas generation is unavailable",
+          "fallback": "SDF text (rung 1)"
+        },
+        "tier3_aaa": {
+          "choice": "Retained UI + MSDF text + HarfBuzz shaping for complex scripts, localisation pipeline",
+          "library": "Dear ImGui (dev only), HarfBuzz",
+          "version_pin": "Dear ImGui 1.92.x; HarfBuzz probe at build time",
+          "alternative_when": "SDF text (rung 1) when MSDF atlas generation is unavailable",
+          "fallback": "SDF text (rung 1)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": ["MSDF text", "SDF text", "bitmap atlas"],
+      "gates": ["unit", "visual"],
+      "milestone_hint": {"phase": "gameplay", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://sources.debian.org/src/imgui/1.92.2b%2Bds-1/docs/FONTS.md",
+          "https://github.com/harfbuzz/harfbuzz"
+        ],
+        "recheck": "Dear ImGui 1.92.x font/texture backend flags; HarfBuzz release."
+      }
+    },
+    {
+      "id": "online",
+      "path": "engine/online/",
+      "extra_paths": [],
+      "layer_rank": 2,
+      "cmake_layer_target": {"target": "engine_systems", "rank": 2},
+      "purpose": "Online services seam: identity, lobbies and matchmaking, NAT traversal (ICE), leaderboards; store and console services as NDA adapters.",
+      "depends_on": ["platform", "core", "io"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "online::IOnlineServices",
+        "null_backend": "online::OfflineServices (local profile, LAN lobby)",
+        "test_double": "online::FakeMatchmaker",
+        "m0_files": []
+      },
+      "blueprint": "networking-and-multiplayer",
+      "profile_subsystem": null,
+      "include": {"always": false, "when": [[{"field": "net_model", "op": "ne", "value": "none"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "IOnlineServices with LAN lobby + direct connect; store adapter per target",
+          "library": "platform SDKs (NDA; declared, verified only on devkits)",
+          "version_pin": "probe at build time",
+          "alternative_when": "direct-connect only for the slice"
+        },
+        "tier2_aa": {
+          "choice": "IOnlineServices + matchmaking + NAT traversal (ICE)",
+          "library": "platform SDKs (NDA)",
+          "version_pin": "probe at build time",
+          "alternative_when": "relay-only connectivity when NAT traversal fails on target networks"
+        },
+        "tier3_aaa": {
+          "choice": "IOnlineServices + matchmaking + NAT traversal + backend services",
+          "library": "platform SDKs (NDA), own backend",
+          "version_pin": "probe at build time",
+          "alternative_when": "relay-only connectivity"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "rollback 8 frames",
+        "rollback 4 frames + 2 frames input delay",
+        "delay-based lockstep (server model: prediction + lag compensation → prediction only → authoritative without prediction)"
+      ],
+      "gates": ["unit"],
+      "milestone_hint": {"phase": "networking", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://www.rfc-editor.org/rfc/rfc8445",
+          "https://www.rfc-editor.org/rfc/rfc8656"
+        ],
+        "recheck": "Store and console service SDKs are NDA and verified only on devkits: confirm each target's identity, lobby and entitlement APIs before the networking milestone. ICE (RFC 8445) and TURN relay (RFC 8656) are stable standards."
+      }
+    },
+    {
+      "id": "ecs",
+      "path": "engine/ecs/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "World storage: entities (generation+slot), components, typed cached queries, Entity Command Buffers merged deterministically at structural barriers, Changed<T> versioning, system access declarations for parallel scheduling.",
+      "depends_on": ["core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "engine::ecs::World (create/destroy, queries, ECB)",
+        "null_backend": "engine::ecs::World with the M0 fixed component set (Transform, Velocity, Renderable)",
+        "test_double": "world invariant tests in tests/unit/test_world.cpp (generation/slot, deterministic iteration)",
+        "m0_files": [
+          "engine/ecs/include/engine/ecs/world.h",
+          "engine/ecs/include/engine/ecs/world_position.h"
+        ]
+      },
+      "blueprint": "world-ecs-and-lwc",
+      "profile_subsystem": "ecs",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "EnTT 3.16 sparse sets (flat SoA arrays for bulk homogeneous entities such as bullets)",
+          "library": "EnTT",
+          "version_pin": "3.16",
+          "alternative_when": "flat SoA arrays only (rung 2) when there are at most 3 homogeneous entity kinds",
+          "fallback": "flat SoA arrays (rung 2)"
+        },
+        "tier2_aa": {
+          "choice": "EnTT 3.16 sparse sets with owning groups, or Flecs 4.1",
+          "library": "EnTT / Flecs",
+          "version_pin": "EnTT 3.16; Flecs 4.1",
+          "alternative_when": "Flecs when relationships or hierarchies are slice requirements",
+          "fallback": "flat SoA arrays (rung 2)"
+        },
+        "tier3_aaa": {
+          "choice": "Custom 16 KB-chunk archetype ECS (parallel scheduling + deterministic ECB merge)",
+          "library": "none (in-repo); Flecs as buy option",
+          "version_pin": "Flecs 4.1 (buy option)",
+          "alternative_when": "EnTT sparse sets (rung 1) when the archetype ECS fails tsan or replay three times",
+          "fallback": "EnTT sparse sets (rung 1)"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier2_aa"],
+          "when": [[{"field": "genre", "op": "eq", "value": "3d_rts_mass_units"}]],
+          "choice": "Custom 16 KB-chunk archetype ECS (parallel scheduling + deterministic ECB merge)",
+          "library": "none (in-repo); Flecs as buy option",
+          "version_pin": "Flecs 4.1 (buy option)",
+          "alternative_when": "EnTT sparse sets (rung 1) when the archetype ECS fails tsan or replay three times",
+          "fallback": "EnTT sparse sets (rung 1)"
+        }
+      ],
+      "fallback_ladder": ["16 KB-chunk archetype ECS", "EnTT sparse sets", "flat SoA arrays"],
+      "gates": ["unit", "tsan", "perf"],
+      "milestone_hint": {"phase": "m0_skeleton", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://www.github.com/skypjack/entt/releases",
+          "https://github.com/SanderMertens/flecs/releases"
+        ],
+        "recheck": "EnTT and Flecs releases."
+      }
+    },
+    {
+      "id": "sim",
+      "path": "engine/sim/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Fixed-step simulation (Gaffer accumulator) with render interpolation, one InputSnapshot per tick, system scheduling, render extraction to engine::render::RenderSnapshot, state hash (engine::core::StateHasher) for replays.",
+      "depends_on": ["ecs", "input", "math", "core"],
+      "soft_depends_on": ["jobs", "physics", "animation", "audio"],
+      "seam": {
+        "interface": "engine::sim::FixedTimestep + engine::sim::extract (World → RenderSnapshot)",
+        "null_backend": "fixed-step loop driven by engine::core::MockClock",
+        "test_double": "headless replay: engine_app --headless --frames --seed --input-script --print-hash (tests/integration/run_replay.cmake)",
+        "m0_files": [
+          "engine/sim/include/engine/sim/fixed_timestep.h",
+          "engine/sim/include/engine/sim/extraction.h"
+        ]
+      },
+      "blueprint": "world-ecs-and-lwc",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Fixed-step loop, extraction, state hash",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "variable step only for presentation-only systems, never for gameplay state"
+        },
+        "tier2_aa": {
+          "choice": "Fixed-step loop, extraction, state hash",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "variable step only for presentation-only systems, never for gameplay state"
+        },
+        "tier3_aaa": {
+          "choice": "Fixed-step loop, extraction, state hash",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "variable step only for presentation-only systems, never for gameplay state"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": ["16 KB-chunk archetype ECS", "EnTT sparse sets", "flat SoA arrays"],
+      "gates": ["unit", "replay"],
+      "milestone_hint": {"phase": "m0_skeleton", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://gafferongames.com/post/fix_your_timestep/"],
+        "recheck": "Nothing version-bound."
+      }
+    },
+    {
+      "id": "streaming",
+      "path": "engine/streaming/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Cell-based world streaming with per-frame I/O and upload budgets; Large-World Coordinates on the M0 engine::ecs::WorldPosition (double) with camera-relative float32 upload (engine::ecs::to_camera_relative).",
+      "depends_on": ["ecs", "io", "assets", "math"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "streaming::IWorldStreamer",
+        "null_backend": "streaming::LoadEverythingStreamer (bounded test worlds)",
+        "test_double": "streaming::ScriptedCameraPathStreamer (replays a camera path, asserts budgets)",
+        "m0_files": []
+      },
+      "blueprint": "world-ecs-and-lwc",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [{"field": "world_scale", "op": "eq", "value": "large_world_64bit"}],
+          [{"field": "scale_tier", "op": "eq", "value": "tier3_aaa"}],
+          [
+            {
+              "field": "genre",
+              "op": "in",
+              "value": ["3d_open_world_rpg", "mmo_online_world"]
+            }
+          ]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Cell streaming on the I/O pool with per-frame budgets",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "load-everything for worlds that fit the memory budget"
+        },
+        "tier2_aa": {
+          "choice": "Cell streaming on the I/O pool with per-frame budgets",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "load-everything for worlds that fit the memory budget"
+        },
+        "tier3_aaa": {
+          "choice": "Cell streaming + DirectStorage packs (via io), tiled navmesh streaming hooks",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "cell streaming on plain async reads"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": ["16 KB-chunk archetype ECS", "EnTT sparse sets", "flat SoA arrays"],
+      "gates": ["unit", "tsan", "perf"],
+      "milestone_hint": {"phase": "simulation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://devblogs.microsoft.com/directx/directstorage-1-4-release-adds-support-for-zstandard/"
+        ],
+        "recheck": "Nothing version-bound beyond io."
+      }
+    },
+    {
+      "id": "camera",
+      "path": "engine/camera/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "View and projection construction (Reverse-Z with infinite far for 3D, pixel-perfect orthographic for 2D), camera rigs as ECS systems, camera-relative origin for large worlds.",
+      "depends_on": ["ecs", "math"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "camera::ICameraRig",
+        "null_backend": "camera::FixedCamera",
+        "test_double": "camera::ProjectionTests (near maps to 1, far to 0 under Reverse-Z)",
+        "m0_files": []
+      },
+      "blueprint": "rendering-2d-and-3d",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Orthographic pixel-perfect (2D) or perspective Reverse-Z (3D) + follow rig",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed camera for puzzle layouts"
+        },
+        "tier2_aa": {
+          "choice": "Orthographic pixel-perfect (2D) or perspective Reverse-Z (3D) + follow rig",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed camera for puzzle layouts"
+        },
+        "tier3_aaa": {
+          "choice": "Orthographic pixel-perfect (2D) or perspective Reverse-Z (3D) + follow rig",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "fixed camera for puzzle layouts"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "visibility buffer",
+        "deferred",
+        "Forward+",
+        "single-pass forward (2D: GPU sprite batching → CPU-batched quads)"
+      ],
+      "gates": ["unit", "visual"],
+      "milestone_hint": {"phase": "simulation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://gafferongames.com/post/fix_your_timestep/"],
+        "recheck": "Nothing version-bound."
+      }
+    },
+    {
+      "id": "scripting",
+      "path": "engine/scripting/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Gameplay authoring boundary: hot-reloadable gameplay module behind a C ABI, optional embedded language, versioned save-game with migration chain.",
+      "depends_on": ["ecs", "sim", "core"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "scripting::IGameplayModule (C ABI, versioned struct sizes)",
+        "null_backend": "scripting::StaticGameplayModule (linked in, no reload)",
+        "test_double": "scripting::ReloadHarness (unload/reload with state round-trip)",
+        "m0_files": []
+      },
+      "blueprint": "gameplay-scripting-and-editor",
+      "profile_subsystem": "scripting",
+      "include": {"always": false, "when": [[{"field": "scale_tier", "op": "gte", "value": "tier2_aa"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": {
+          "choice": "Hot-reloadable C++ gameplay module over a C ABI",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "embedded Lua (probe version) when non-programmers author gameplay",
+          "fallback": "C++ gameplay linked statically + data files with hot-reload"
+        },
+        "tier3_aaa": {
+          "choice": "C++ gameplay module + hosted .NET (CoreCLR / NativeAOT) for designer-facing scripting",
+          "library": "hosted .NET",
+          "version_pin": "probe at build time",
+          "alternative_when": "C++ module only when the managed runtime breaks determinism or the platform forbids JIT",
+          "fallback": "hot-reloadable C++ gameplay module only (no managed runtime)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "out-of-process managed editor over the C ABI",
+        "in-engine Dear ImGui editor",
+        "data files + hot-reload only"
+      ],
+      "gates": ["unit", "sanitizers"],
+      "milestone_hint": {"phase": "gameplay", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://www.lua.org/manual/",
+          "https://learn.microsoft.com/en-us/dotnet/core/tutorials/netcore-hosting"
+        ],
+        "recheck": "Embedded language versions and NativeAOT platform support."
+      }
+    },
+    {
+      "id": "ai",
+      "path": "engine/ai/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Navigation (grid A*, flow fields, Recast/Detour navmesh), local avoidance (ORCA), spatial-hash neighbour queries, decision making (behavior trees, utility AI), AI LOD and tick budgets.",
+      "depends_on": ["ecs", "math"],
+      "soft_depends_on": ["jobs", "physics"],
+      "seam": {
+        "interface": "ai::INavigation + ai::IDecisionSystem",
+        "null_backend": "ai::StraightLineNavigation (no obstacles)",
+        "test_double": "ai::NavQueryOracle (Dijkstra reference paths on small fixtures)",
+        "m0_files": []
+      },
+      "blueprint": "navigation-ai-and-crowds",
+      "profile_subsystem": "navigation",
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {
+              "field": "genre",
+              "op": "in",
+              "value": [
+                "2d_platformer",
+                "2d_bullet_hell_roguelike",
+                "2_5d_isometric_arpg",
+                "3d_rts_mass_units",
+                "3d_competitive_shooter",
+                "3d_open_world_rpg",
+                "3d_action_adventure",
+                "mmo_online_world"
+              ]
+            }
+          ]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Grid A* (octile) or one flow field toward the player + steering",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "per-unit A* at reduced unit count (rung 2)",
+          "fallback": "per-unit grid A* at reduced unit count (rung 2)"
+        },
+        "tier2_aa": {
+          "choice": "Recast/Detour navmesh (3D arbitrary geometry); flow fields + ORCA for mass units",
+          "library": "Recast/Detour",
+          "version_pin": "probe at build time",
+          "alternative_when": "per-group A* + steering (rung 1)",
+          "fallback": "per-group A* + steering on a coarse grid (rung 1)"
+        },
+        "tier3_aaa": {
+          "choice": "Recast/Detour tiled navmesh with streaming + behavior trees / utility AI",
+          "library": "Recast/Detour",
+          "version_pin": "probe at build time",
+          "alternative_when": "per-group A* + steering (rung 1)",
+          "fallback": "per-group A* + steering on a coarse grid (rung 1)"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier2_aa", "tier3_aaa"],
+          "when": [[{"field": "genre", "op": "eq", "value": "3d_rts_mass_units"}]],
+          "choice": "Flow fields + ORCA for mass units, spatial-hash neighbour queries",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "per-group A* + steering (rung 1) when flow fields miss the tick budget",
+          "fallback": "per-group A* + steering (rung 1)"
+        }
+      ],
+      "fallback_ladder": [
+        "flow fields + ORCA",
+        "per-group A* + steering",
+        "per-unit A* at reduced unit count"
+      ],
+      "gates": ["unit", "replay", "perf"],
+      "milestone_hint": {"phase": "simulation", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": ["https://github.com/recastnavigation/recastnavigation"],
+        "recheck": "Recast/Detour release tag and API."
+      }
+    },
+    {
+      "id": "net",
+      "path": "engine/net/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Transport (UDP reliability classes, fragmentation, congestion, DTLS 1.3 or QUIC), and the model chosen by net_model: rollback snapshots + resimulation + desync detection, lockstep, or server-authoritative prediction, reconciliation, lag compensation, quantized delta replication, interest management with hysteresis.",
+      "depends_on": ["ecs", "sim", "core", "platform"],
+      "soft_depends_on": ["online", "jobs"],
+      "seam": {
+        "interface": "net::ITransport + net::IReplication",
+        "null_backend": "net::LoopbackTransport (in-process, configurable latency and loss)",
+        "test_double": "net::LinkConditioner (seeded loss, jitter, duplication)",
+        "m0_files": []
+      },
+      "blueprint": "networking-and-multiplayer",
+      "profile_subsystem": "networking",
+      "include": {"always": false, "when": [[{"field": "net_model", "op": "ne", "value": "none"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Model per net_model (conditional_defaults) over an own UDP reliability layer",
+          "library": "none (in-repo); DTLS 1.3 library",
+          "version_pin": "probe at build time",
+          "alternative_when": "next rung of the model's ladder when replay or perf fails three times",
+          "fallback": "the next rung of the derived net_model's ladder, as the matching conditional_defaults entry states"
+        },
+        "tier2_aa": {
+          "choice": "Model per net_model (conditional_defaults) over an own UDP layer with DTLS 1.3 or QUIC",
+          "library": "DTLS 1.3 or QUIC library",
+          "version_pin": "probe at build time",
+          "alternative_when": "next rung of the model's ladder when replay or perf fails three times",
+          "fallback": "the next rung of the derived net_model's ladder, as the matching conditional_defaults entry states"
+        },
+        "tier3_aaa": {
+          "choice": "Model per net_model (conditional_defaults); server meshing only in module server_meshing",
+          "library": "DTLS 1.3 or QUIC library",
+          "version_pin": "probe at build time",
+          "alternative_when": "next rung of the model's ladder when replay or perf fails three times",
+          "fallback": "the next rung of the derived net_model's ladder, as the matching conditional_defaults entry states"
+        }
+      },
+      "conditional_defaults": [
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [[{"field": "net_model", "op": "eq", "value": "rollback_p2p"}]],
+          "choice": "Rollback 8 frames (snapshot + resimulation), P2P over UDP, desync detection by exchanged state hashes",
+          "library": "none (in-repo); DTLS 1.3 library",
+          "version_pin": "probe at build time",
+          "alternative_when": "rollback 4 frames + 2 frames input delay (rung 1) when save + load + resimulation misses the frame budget",
+          "fallback": "rollback 4 frames + 2 frames input delay (rung 1)"
+        },
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [[{"field": "net_model", "op": "eq", "value": "lockstep"}]],
+          "choice": "Deterministic lockstep with input delay, state hash exchange every N ticks",
+          "library": "none (in-repo); DTLS 1.3 library",
+          "version_pin": "probe at build time",
+          "alternative_when": "longer turn length when command latency exceeds the input-delay budget",
+          "fallback": "delay-based lockstep with a longer turn length"
+        },
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [
+            [
+              {
+                "field": "net_model",
+                "op": "eq",
+                "value": "server_authoritative"
+              }
+            ]
+          ],
+          "choice": "Server-authoritative: client prediction + reconciliation + lag compensation, quantized delta replication, interest management",
+          "library": "DTLS 1.3 or QUIC library",
+          "version_pin": "probe at build time",
+          "alternative_when": "prediction only (server rung 1) when lag compensation fails replay three times",
+          "fallback": "prediction only (server rung 1)"
+        },
+        {
+          "tiers": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "when": [[{"field": "net_model", "op": "eq", "value": "distributed"}]],
+          "choice": "Server-authoritative per partition + interest management; authority hand-off in server_meshing",
+          "library": "DTLS 1.3 or QUIC library",
+          "version_pin": "probe at build time",
+          "alternative_when": "single authoritative server with interest management when the team has no operations staff",
+          "fallback": "single authoritative server with interest management"
+        }
+      ],
+      "fallback_ladder": [
+        "rollback 8 frames",
+        "rollback 4 frames + 2 frames input delay",
+        "delay-based lockstep (server model: prediction + lag compensation → prediction only → authoritative without prediction)"
+      ],
+      "gates": ["unit", "replay", "sanitizers"],
+      "milestone_hint": {"phase": "networking", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://www.rfc-editor.org/rfc/rfc9147",
+          "https://www.rfc-editor.org/rfc/rfc9000"
+        ],
+        "recheck": "TLS/QUIC library choice and versions."
+      }
+    },
+    {
+      "id": "server_meshing",
+      "path": "engine/net/meshing/",
+      "extra_paths": [],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_world", "rank": 3},
+      "purpose": "Spatially partitioned simulation servers with entity authority hand-off at partition borders; requires an operations team.",
+      "depends_on": ["net", "streaming", "ecs"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "net::IAuthorityPartitioner",
+        "null_backend": "net::SingleServerPartitioner (one partition owns everything)",
+        "test_double": "net::PartitionBorderHarness (scripted entity crossings, asserts single authority)",
+        "m0_files": []
+      },
+      "blueprint": "networking-and-multiplayer",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [
+            {"field": "net_model", "op": "eq", "value": "distributed"},
+            {"field": "scale_tier", "op": "eq", "value": "tier3_aaa"}
+          ]
+        ]
+      },
+      "exclude_when": [[{"field": "scale_tier", "op": "lte", "value": "tier2_aa"}]],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": null,
+        "tier3_aaa": {
+          "choice": "Partitioned servers with authority hand-off",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "single authoritative server with interest management when the team has no operations staff"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "rollback 8 frames",
+        "rollback 4 frames + 2 frames input delay",
+        "delay-based lockstep (server model: prediction + lag compensation → prediction only → authoritative without prediction)"
+      ],
+      "gates": ["unit", "perf"],
+      "milestone_hint": {"phase": "tier3_extensions", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://celte-team.github.io/dev/server-meshing.html",
+          "https://www.rfc-editor.org/rfc/rfc9000"
+        ],
+        "recheck": "Technique only, no pinned library; the 2026-12 source was confirmed through a search-result summary (spatial authority: an entity's chunk owns it; ownership change is scheduled, not immediate, so peers see the notice first). Re-read the source page and current practice before including."
+      }
+    },
+    {
+      "id": "tools",
+      "path": "engine/tools/",
+      "extra_paths": ["tools/asset-pipeline/"],
+      "layer_rank": 3,
+      "cmake_layer_target": {"target": "engine_tools", "rank": 3},
+      "purpose": "Offline cook library + CLI: BLAKE3-keyed DDC (input bytes + cook params + tool versions + platform), meshoptimizer LODs and meshlets, KTX2 BC7/ASTC encode, shader compilation; driven by tools/asset-pipeline/ (Python). Never linked by the shipping executable.",
+      "depends_on": ["assets", "io", "shaders", "core", "memory"],
+      "soft_depends_on": ["jobs"],
+      "seam": {
+        "interface": "tools::ICookStep (input bytes + params + tool version → blob)",
+        "null_backend": "tools::CopyCookStep (pass-through)",
+        "test_double": "tools::DdcKeyTests (same input ⇒ same BLAKE3 key; changed param ⇒ new key)",
+        "m0_files": []
+      },
+      "blueprint": "assets-providers-and-cooker",
+      "profile_subsystem": null,
+      "include": {
+        "always": false,
+        "when": [
+          [{"field": "scale_tier", "op": "gte", "value": "tier2_aa"}],
+          [
+            {
+              "field": "vertical_slice.assets_required",
+              "op": "in",
+              "value": [
+                "mesh_3d",
+                "skeletal_anim_3d",
+                "texture_paint_3d",
+                "material_pbr",
+                "sprite_2d",
+                "audio_sfx",
+                "terrain_world",
+                "pbr_math"
+              ]
+            }
+          ]
+        ]
+      },
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Python driver + native cook CLI: KTX2 BC7/ASTC, meshoptimizer LODs",
+          "library": "KTX-Software, Basis Universal, meshoptimizer, BLAKE3",
+          "version_pin": "KTX-Software 4.4; Basis Universal 2.x; meshoptimizer 1.0",
+          "alternative_when": "uncompressed RGBA8 KTX2 (rung 1)"
+        },
+        "tier2_aa": {
+          "choice": "Same + incremental DAG cooker, meshlets",
+          "library": "KTX-Software, Basis Universal, meshoptimizer, BLAKE3",
+          "version_pin": "KTX-Software 4.4; Basis Universal 2.x; meshoptimizer 1.0",
+          "alternative_when": "uncompressed RGBA8 KTX2 (rung 1)"
+        },
+        "tier3_aaa": {
+          "choice": "Same + clusterlod.h cluster DAG, shared DDC cache, DirectStorage pack output",
+          "library": "KTX-Software, Basis Universal, meshoptimizer, BLAKE3, DirectStorage",
+          "version_pin": "KTX-Software 4.4; Basis Universal 2.x; meshoptimizer 1.0; DirectStorage 1.4",
+          "alternative_when": "local DDC only"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "KTX2 BC7/ASTC via KTX-Software",
+        "uncompressed RGBA8 KTX2",
+        "raw PNG load (dev builds only)"
+      ],
+      "gates": ["asset_lint", "unit"],
+      "milestone_hint": {"phase": "content", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": true,
+        "sources": [
+          "https://github.com/KhronosGroup/KTX-Software/discussions/1006",
+          "https://sources.debian.org/src/basis-universal/2.0.2-3/README.md",
+          "https://zeux.io/2025/12/09/meshoptimizer-v1/",
+          "https://github.com/BLAKE3-team/BLAKE3",
+          "https://devblogs.microsoft.com/directx/directstorage-1-4-release-adds-support-for-zstandard/"
+        ],
+        "recheck": "KTX-Software 4.5 (legacy tools removed), Basis Universal, meshoptimizer, DirectStorage releases."
+      }
+    },
+    {
+      "id": "editor",
+      "path": "engine/editor/",
+      "extra_paths": [],
+      "layer_rank": 4,
+      "cmake_layer_target": {"target": "engine_editor", "rank": 4},
+      "purpose": "Editor bridge and panels: C ABI (ENGINE_API, extern \"C\", noexcept, opaque handles), ComponentTraits<T> reflection for the inspector, transactional undo/redo (CompoundCommand), gizmos, prefabs with stable GUIDs, live editing at ECS barriers. Dev builds only; never a dependency of game/src.",
+      "depends_on": ["ecs", "sim", "ui", "assets", "core"],
+      "soft_depends_on": ["scripting", "tools"],
+      "seam": {
+        "interface": "engine_editor C ABI (ENGINE_API exports)",
+        "null_backend": "headless editor host (commands over the C ABI, no UI)",
+        "test_double": "editor::UndoStackTests (CompoundCommand merge window)",
+        "m0_files": []
+      },
+      "blueprint": "gameplay-scripting-and-editor",
+      "profile_subsystem": null,
+      "include": {"always": false, "when": [[{"field": "scale_tier", "op": "gte", "value": "tier2_aa"}]]},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": null,
+        "tier2_aa": {
+          "choice": "In-engine Dear ImGui editor + ImGuizmo",
+          "library": "Dear ImGui, ImGuizmo",
+          "version_pin": "Dear ImGui 1.92.x; ImGuizmo probe at build time",
+          "alternative_when": "data files + hot-reload only (rung 2)"
+        },
+        "tier3_aaa": {
+          "choice": "Out-of-process managed editor over the C ABI",
+          "library": "hosted .NET (editor process)",
+          "version_pin": "probe at build time",
+          "alternative_when": "in-engine Dear ImGui editor (rung 1)"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "out-of-process managed editor over the C ABI",
+        "in-engine Dear ImGui editor",
+        "data files + hot-reload only"
+      ],
+      "gates": ["build", "unit"],
+      "milestone_hint": {"phase": "gameplay", "m0_seam": false},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://sources.debian.org/src/imgui/1.92.2b%2Bds-1/docs/FONTS.md",
+          "https://github.com/CedricGuillemet/ImGuizmo"
+        ],
+        "recheck": "Dear ImGui and ImGuizmo releases."
+      }
+    },
+    {
+      "id": "game",
+      "path": "game/src/",
+      "extra_paths": [],
+      "layer_rank": 4,
+      "cmake_layer_target": {"target": "engine_app", "rank": 4},
+      "purpose": "Vertical-slice executable and headless host: --headless, --frames, --seed, --input-script, --capture, --capture-stereo, --bench, --backend; gameplay systems for the slice.",
+      "depends_on": [
+        "sim",
+        "ecs",
+        "renderer",
+        "renderer_features",
+        "input",
+        "audio",
+        "ui",
+        "camera",
+        "assets",
+        "core",
+        "platform"
+      ],
+      "soft_depends_on": [
+        "physics",
+        "animation",
+        "ai",
+        "net",
+        "online",
+        "xr",
+        "scripting",
+        "vfx",
+        "streaming",
+        "media",
+        "jobs"
+      ],
+      "seam": {
+        "interface": "engine_app executable (game/src/main.cpp): --headless --frames --seed --input-script --print-hash --capture --capture-stereo --xr --bench --backend",
+        "null_backend": "engine_app --headless with the null and CPU reference backends (M0)",
+        "test_double": "headless smoke replay tests/replays/smoke.input against tests/replays/smoke.hash",
+        "m0_files": ["game/src/main.cpp"]
+      },
+      "blueprint": "gameplay-scripting-and-editor",
+      "profile_subsystem": null,
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "Gameplay in C++ inside game/src",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "gameplay module through engine/scripting when it is kept"
+        },
+        "tier2_aa": {
+          "choice": "Gameplay in C++ inside game/src",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "gameplay module through engine/scripting when it is kept"
+        },
+        "tier3_aaa": {
+          "choice": "Gameplay in C++ inside game/src",
+          "library": "none (in-repo)",
+          "version_pin": "in-repo",
+          "alternative_when": "gameplay module through engine/scripting when it is kept"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "out-of-process managed editor over the C ABI",
+        "in-engine Dear ImGui editor",
+        "data files + hot-reload only"
+      ],
+      "gates": ["replay", "visual", "perf"],
+      "milestone_hint": {"phase": "vertical_slice", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://anthropic.com/engineering/effective-harnesses-for-long-running-agents"
+        ],
+        "recheck": "Nothing version-bound."
+      }
+    },
+    {
+      "id": "verification",
+      "path": "tests/",
+      "extra_paths": ["tools/validators/", "scripts/"],
+      "layer_rank": 5,
+      "cmake_layer_target": {"target": "engine_tests", "rank": 5},
+      "purpose": "Test harness, unit/integration/golden/replay suites, perf baselines, tools/validators/ (verify_image_diff, asset_lint.py, layering_lint.py) and scripts/verify.py gate runner.",
+      "depends_on": ["core", "game"],
+      "soft_depends_on": [],
+      "seam": {
+        "interface": "scripts/verify.py gate contract",
+        "null_backend": "CPU reference renderer + null backends (no GPU)",
+        "test_double": "in-repo zero-dependency harness tests/harness/engine_test.h (M0), GoogleTest from M1 by ADR",
+        "m0_files": [
+          "tests/harness/engine_test.h",
+          "scripts/verify.py",
+          "tools/validators/layering_lint.py"
+        ]
+      },
+      "blueprint": "verification-profiling-and-ci",
+      "profile_subsystem": "test_framework",
+      "include": {"always": true, "when": []},
+      "exclude_when": [],
+      "tier_defaults": {
+        "tier1_indie": {
+          "choice": "In-repo harness at M0 → GoogleTest via vcpkg from M1 (ADR); lavapipe + VK_LAYER_KHRONOS_validation with sync validation; SSIM goldens",
+          "library": "GoogleTest, Mesa lavapipe, Vulkan validation layers",
+          "version_pin": "GoogleTest probe at build time; Mesa 26.x",
+          "alternative_when": "lavapipe core validation (rung 1) when sync validation is unavailable on the host",
+          "fallback": "in-repo harness only (no external test framework); GPU gates step down the verification ladder separately"
+        },
+        "tier2_aa": {
+          "choice": "Same + WARP with ID3D12Debug / ID3D12InfoQueue on Windows, Tracy captures, Mann-Whitney U perf gate",
+          "library": "GoogleTest, Mesa lavapipe, WARP, Tracy",
+          "version_pin": "GoogleTest probe; Mesa 26.x; Tracy probe",
+          "alternative_when": "lavapipe core validation (rung 1)",
+          "fallback": "in-repo harness only (no external test framework); GPU gates step down the verification ladder separately"
+        },
+        "tier3_aaa": {
+          "choice": "Same + nightly hardware runners + FLIP",
+          "library": "GoogleTest, Mesa lavapipe, WARP, Tracy, FLIP",
+          "version_pin": "probe at build time",
+          "alternative_when": "lavapipe core validation (rung 1)",
+          "fallback": "in-repo harness only (no external test framework); GPU gates step down the verification ladder separately"
+        }
+      },
+      "conditional_defaults": [],
+      "fallback_ladder": [
+        "lavapipe + sync validation",
+        "lavapipe core validation (sync gap recorded as a debt ADR)",
+        "CPU reference renderer only (GPU gate must be restored before M_FINAL)"
+      ],
+      "gates": ["configure", "build", "unit", "sanitizers", "tsan", "ratchet"],
+      "milestone_hint": {"phase": "m0_skeleton", "m0_seam": true},
+      "research": {
+        "verified_on": "2026-12-11",
+        "volatile": false,
+        "sources": [
+          "https://docs.mesa3d.org/relnotes/26.0.0.html",
+          "https://sources.debian.org/src/vulkan-validationlayers/1.4.341.0-1/docs/syncval_usage.md",
+          "https://github.com/google/googletest",
+          "https://devblogs.microsoft.com/cppblog/whats-new-in-vcpkg-june-2025/",
+          "https://cmake.org/cmake/help/v4.2/release/4.2.html"
+        ],
+        "recheck": "Mesa lavapipe release, validation-layer settings keys, vcpkg binary cache providers, CMake minor."
+      }
+    }
+  ]
+}

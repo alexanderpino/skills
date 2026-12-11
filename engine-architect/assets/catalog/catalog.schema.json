@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "engine-catalog/catalog.schema.json",
+  "title": "Engine reference architecture catalog",
+  "description": "Read-only module catalog that engine-architect prunes per profile instead of re-researching. Axes reshape the architecture; modules are kept, seam_only or crossed_off by include/exclude rules. Rule semantics: include.when and exclude_when are lists of rule groups; a list matches when ANY group matches; a group matches when ALL its conditions match. op eq/ne compare a scalar field to a string (for array fields eq = contains, ne = does not contain); op in: scalar field is one of value, array field shares at least one element with value; op gte/lte compare ordinals, where the ordinal of a value is its 'ordinal' in the axis with the same id (only axis fields may use gte/lte). Field net_model is derived as the net_model axis describes (exact value, then choice_keywords substring match, then genre_defaults). Effective default of a kept module = the first conditional_defaults entry whose tiers contain the profile tier and whose when matches, else tier_defaults[tier]. Semantic checks beyond this schema: module ids unique; the six axis ids unique; axis values unique per axis with ordinals 0..n-1; choice_keywords and genre_defaults values are values of their axis; depends_on and soft_depends_on resolve; every edge goes to a module whose layer_rank is lower, or equal with the same cmake_layer_target; graph acyclic; fallback_ladder joined with ' → ' equals the blueprint's shared ladder row; a tier_defaults entry is null only where the include/exclude rules can never keep the module at that tier; a module with a profile_subsystem has a fallback in every non-null tier default and conditional default; m0_seam is true exactly when seam.m0_files is non-empty, and every m0_files path exists under assets/m0_skeleton/ and declares the first identifier of seam.interface; every research entry has verified_on and at least one source.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "catalog_version", "verified_on", "refresh_policy", "axes", "modules"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "catalog_version": { "type": "string", "pattern": "^20[0-9]{2}\\.(0[1-9]|1[0-2])$" },
+    "verified_on": { "$ref": "#/$defs/date" },
+    "refresh_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_age_days", "volatile_max_age_days"],
+      "properties": {
+        "max_age_days": { "type": "integer", "minimum": 1, "maximum": 730 },
+        "volatile_max_age_days": { "type": "integer", "minimum": 1, "maximum": 365 }
+      }
+    },
+    "axes": { "type": "array", "items": { "$ref": "#/$defs/axis" }, "minItems": 6, "maxItems": 6 },
+    "modules": { "type": "array", "items": { "$ref": "#/$defs/module" }, "minItems": 1 }
+  },
+  "$defs": {
+    "date": { "type": "string", "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$" },
+    "module_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,40}$" },
+    "module_id_list": { "type": "array", "items": { "$ref": "#/$defs/module_id" }, "uniqueItems": true },
+    "gate": {
+      "enum": ["configure", "build", "unit", "sanitizers", "tsan", "replay", "asset_lint", "visual", "gpu_validation", "xr_stereo", "perf", "ratchet"]
+    },
+    "gate_list": { "type": "array", "items": { "$ref": "#/$defs/gate" }, "uniqueItems": true },
+    "blueprint": {
+      "enum": [
+        "core-memory-and-cpp23", "jobs-and-threading", "world-ecs-and-lwc", "hal-rhi-and-shaders",
+        "frame-graph-and-gpu-driven", "rendering-2d-and-3d", "math-physics-and-determinism", "input-haptics-and-xr",
+        "networking-and-multiplayer", "navigation-ai-and-crowds", "animation-2d-and-3d", "audio-and-spatial-dsp",
+        "ui-text-and-hud", "assets-providers-and-cooker", "gameplay-scripting-and-editor", "verification-profiling-and-ci"
+      ]
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "op", "value"],
+      "properties": {
+        "field": {
+          "enum": [
+            "genre", "dimensionality", "scale_tier", "world_scale", "xr_mode", "determinism", "target_platforms",
+            "net_model", "subsystems.networking.choice", "vertical_slice.assets_required", "origin"
+          ]
+        },
+        "op": { "enum": ["eq", "ne", "in", "gte", "lte"] },
+        "value": { "type": ["string", "array"], "minLength": 1, "items": { "type": "string", "minLength": 1 }, "minItems": 1, "uniqueItems": true }
+      }
+    },
+    "rule_group": { "type": "array", "items": { "$ref": "#/$defs/condition" }, "minItems": 1 },
+    "rule_set": { "type": "array", "items": { "$ref": "#/$defs/rule_group" } },
+    "axis_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "ordinal", "forces_modules", "excludes_modules", "requires", "adds_gates", "constraints"],
+      "properties": {
+        "value": { "type": "string", "minLength": 1 },
+        "ordinal": { "type": "integer", "minimum": 0, "maximum": 9 },
+        "forces_modules": { "$ref": "#/$defs/module_id_list" },
+        "excludes_modules": { "$ref": "#/$defs/module_id_list" },
+        "requires": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+        "adds_gates": { "$ref": "#/$defs/gate_list" },
+        "constraints": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+      }
+    },
+    "axis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "profile_field", "derived", "derivation", "choice_keywords", "genre_defaults", "values"],
+      "properties": {
+        "id": { "enum": ["determinism", "world_scale", "xr_mode", "net_model", "dimensionality", "scale_tier"] },
+        "profile_field": { "type": "string", "minLength": 1 },
+        "derived": { "type": "boolean" },
+        "derivation": { "type": "string", "minLength": 1 },
+        "choice_keywords": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["contains", "value"],
+            "properties": {
+              "contains": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9_ -]+$" },
+              "value": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "genre_defaults": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+        "values": { "type": "array", "items": { "$ref": "#/$defs/axis_value" }, "minItems": 2 }
+      }
+    },
+    "tier_default": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["choice", "library", "version_pin", "alternative_when"],
+      "properties": {
+        "choice": { "type": "string", "minLength": 1 },
+        "library": { "type": "string", "minLength": 1 },
+        "version_pin": { "type": "string", "minLength": 1 },
+        "alternative_when": { "type": "string", "minLength": 1 },
+        "fallback": { "type": "string", "minLength": 1 }
+      }
+    },
+    "tier_id": { "enum": ["tier1_indie", "tier2_aa", "tier3_aaa"] },
+    "conditional_default": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tiers", "when", "choice", "library", "version_pin", "alternative_when"],
+      "properties": {
+        "tiers": { "type": "array", "items": { "$ref": "#/$defs/tier_id" }, "minItems": 1, "uniqueItems": true },
+        "when": { "type": "array", "items": { "$ref": "#/$defs/rule_group" }, "minItems": 1 },
+        "choice": { "type": "string", "minLength": 1 },
+        "library": { "type": "string", "minLength": 1 },
+        "version_pin": { "type": "string", "minLength": 1 },
+        "alternative_when": { "type": "string", "minLength": 1 },
+        "fallback": { "type": "string", "minLength": 1 }
+      }
+    },
+    "module": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id", "path", "extra_paths", "layer_rank", "cmake_layer_target", "purpose", "depends_on", "soft_depends_on",
+        "seam", "blueprint", "profile_subsystem", "include", "exclude_when", "tier_defaults", "conditional_defaults", "fallback_ladder",
+        "gates", "milestone_hint", "research"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/module_id" },
+        "path": { "type": "string", "pattern": "^(engine/[a-z0-9_/]+/|game/src/|tests/|tools/[a-z0-9_/-]+/)$" },
+        "extra_paths": { "type": "array", "items": { "type": "string", "pattern": "^(tools/[a-z0-9_/-]+/|scripts/)$" }, "uniqueItems": true },
+        "layer_rank": { "type": "integer", "minimum": 0, "maximum": 5 },
+        "cmake_layer_target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["target", "rank"],
+          "properties": {
+            "target": { "enum": ["engine_pal", "engine_core", "engine_systems", "engine_world", "engine_app", "engine_tools", "engine_editor", "engine_tests"] },
+            "rank": { "type": "integer", "minimum": 0, "maximum": 5 }
+          }
+        },
+        "purpose": { "type": "string", "minLength": 1 },
+        "depends_on": { "$ref": "#/$defs/module_id_list" },
+        "soft_depends_on": { "$ref": "#/$defs/module_id_list" },
+        "seam": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["interface", "null_backend", "test_double", "m0_files"],
+          "properties": {
+            "interface": { "type": "string", "minLength": 1 },
+            "null_backend": { "type": "string", "minLength": 1 },
+            "test_double": { "type": "string", "minLength": 1 },
+            "m0_files": {
+              "type": "array",
+              "items": { "type": "string", "pattern": "^(engine|game|tests|scripts|tools)/[A-Za-z0-9_./-]+$" },
+              "uniqueItems": true
+            }
+          }
+        },
+        "blueprint": { "$ref": "#/$defs/blueprint" },
+        "profile_subsystem": {
+          "enum": [
+            "platform_layer", "gpu_api", "shader_pipeline", "ecs", "physics", "navigation", "animation", "audio", "ui",
+            "networking", "scripting", "asset_pipeline", "package_manager", "test_framework", null
+          ]
+        },
+        "include": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["always", "when"],
+          "properties": {
+            "always": { "type": "boolean" },
+            "when": { "$ref": "#/$defs/rule_set" }
+          }
+        },
+        "exclude_when": { "$ref": "#/$defs/rule_set" },
+        "tier_defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tier1_indie", "tier2_aa", "tier3_aaa"],
+          "properties": {
+            "tier1_indie": { "$ref": "#/$defs/tier_default" },
+            "tier2_aa": { "$ref": "#/$defs/tier_default" },
+            "tier3_aaa": { "$ref": "#/$defs/tier_default" }
+          }
+        },
+        "conditional_defaults": { "type": "array", "items": { "$ref": "#/$defs/conditional_default" } },
+        "fallback_ladder": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 2, "maxItems": 5 },
+        "gates": { "type": "array", "items": { "$ref": "#/$defs/gate" }, "minItems": 1, "uniqueItems": true },
+        "milestone_hint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["phase", "m0_seam"],
+          "properties": {
+            "phase": {
+              "enum": ["m0_skeleton", "foundation", "rendering", "content", "simulation", "gameplay", "networking", "xr", "tier3_extensions", "vertical_slice"]
+            },
+            "m0_seam": { "type": "boolean" }
+          }
+        },
+        "research": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["verified_on", "volatile", "sources", "recheck"],
+          "properties": {
+            "verified_on": { "$ref": "#/$defs/date" },
+            "volatile": { "type": "boolean" },
+            "sources": { "type": "array", "items": { "type": "string", "pattern": "^https://" }, "minItems": 1, "uniqueItems": true },
+            "recheck": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    }
+  }
+}

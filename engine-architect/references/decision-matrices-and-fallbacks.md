@@ -16,29 +16,33 @@ time".
 | | native PAL per platform behind `engine/platform/` | console targets (NDA SDKs), or a probed SDL3 gap the slice needs, recorded in an ADR |
 | | GLFW | tools only (no audio/haptics/GPU layer, so runtime would need a second library) |
 | GPU API / HAL | SDL_GPU | tier1, and tier2 when the slice needs neither bindless nor GPU-driven culling nor async compute |
-| | own capability-queried HAL (D3D12 Agility SDK + Vulkan 1.3/1.4 + Metal 3) | tier3; or tier2 when the slice requires SM 6.6 bindless (`ResourceDescriptorHeap`), explicit aliasing barriers, async compute queues or mesh shaders; or measured CPU submit > 25% of `frame_budget_ms` with instancing already applied |
+| | own capability-queried HAL (D3D12 Agility SDK + Vulkan 1.3/1.4 + Metal 3) | tier3; tier2 genres whose slice needs the frame graph (`infer` picks it for RTS and competitive shooter); or tier2 when the slice requires SM 6.6 bindless (`ResourceDescriptorHeap`), explicit aliasing barriers, async compute or mesh shaders; or measured CPU submit > 25% of `frame_budget_ms` with instancing already applied |
 | | bgfx | tier1 alternative only, when the team already ships on it |
 | shaders | Slang → SPIR-V / DXIL / MSL | tier1/tier2: one compiler, one module system |
 | | HLSL 2021 + DXC (SM 6.6 baseline) | tier3, or any tier needing Metal in production while Slang's Metal target is labelled experimental (probe the release notes) |
 | ECS / world | flat SoA arrays | ≤ 3 homogeneous entity kinds (bullets, particles, tiles) with fixed component sets |
 | | EnTT 3.16 sparse sets | tier1/tier2 with heterogeneous entities and frequent add/remove; groups for hot pairs |
 | | Flecs 4.1 | tier2/tier3 needing relationships, hierarchies or a query DSL without writing them |
-| | custom 16 KB-chunk archetype ECS | tier3 with parallel system scheduling over > 100k entities (heuristic), or deterministic ECB merge EnTT/Flecs cannot give |
+| | custom 16 KB-chunk archetype ECS | tier3, and the 10000-unit lockstep RTS at tier2 (parallel scheduling plus deterministic ECB merge); generally > 100k entities with parallel systems (heuristic) |
 | physics 2D | Box2D v3.2 | rigid bodies, joints, character contacts |
-| | custom uniform-grid broadphase, no solver | projectiles with circle/AABB tests and no response (bullet hell: thousands of bullets) |
+| | custom uniform-grid broadphase, no solver | projectiles with circle/AABB tests and no response (bullet hell: thousands of bullets; Box2D keeps the bodies) |
+| | custom fixed-point hitbox/hurtbox collision | rollback fighter: bit-exact across platforms, no solver needed |
 | physics 3D | Jolt 5.x | default 3D; `CROSS_PLATFORM_DETERMINISTIC` when determinism is `lockstep_cross_platform` (cost ~8%, accept it) |
-| | kinematic-only | no dynamic bodies in the slice |
+| | kinematic-only | no dynamic bodies in the slice (puzzle/casual) |
 | navigation | grid A* / flow field | 2D tile worlds |
 | | flow fields + ORCA | many units sharing few goals (RTS: ≥ 100 units per goal, heuristic) |
 | | Recast/Detour (tiled when streaming) | 3D arbitrary geometry |
-| audio | miniaudio 0.11.x | tier1, and tier2 without custom propagation |
-| | own DSP DAG (push-based) | custom spatialization, occlusion/propagation, multi-listener |
+| audio | miniaudio 0.11.x high-level engine | tier1 |
+| | miniaudio node graph + own DSP nodes | tier2 (HRTF nodes when XR) |
+| | own DSP DAG (push-based) | tier3, or any tier needing occlusion/propagation or multi-listener |
 | | licensed middleware seam | tier3 with a sound-design team already on that middleware; never at M0 (licence + CI friction) |
 | UI | Dear ImGui 1.92.x | dev tools and debug overlays only, never the shipping HUD |
-| | own retained UI + MSDF text | every shipping HUD (focus navigation, DPI, HDR paper-white) |
+| | SDF text + small immediate-mode HUD of your own | tier1 shipping HUD |
+| | own retained UI + MSDF text | tier2/tier3 shipping HUD (focus navigation, DPI, HDR paper-white) |
 | package manager | none | M0 (hermetic first build, zero third-party deps) |
 | | vcpkg manifest + `builtin-baseline` | M1 onward, default |
 | | Conan 2 | only when the organisation mandates its binary remote |
+| | CMake `FetchContent` pinned to exact commits | fallback when vcpkg is unusable on the host (no binary cache) |
 | test framework | in-repo zero-dependency harness | M0 |
 | | GoogleTest via vcpkg | from M1, by ADR; keep the in-repo harness when the host probe finds no vcpkg |
 
@@ -48,12 +52,12 @@ time".
 | --- | --- | --- | --- |
 | platform | buy (SDL3) | buy | buy desktop, build console PAL |
 | GPU | buy (SDL_GPU) | buy, build HAL on slice need | build HAL |
-| ECS | buy or flat arrays | buy | build (buy Flecs as fallback) |
+| ECS | buy (EnTT) or flat arrays | buy (EnTT); build for the lockstep RTS | build (buy Flecs as the buy option) |
 | physics | buy | buy | buy (Jolt), build scoped collision only on ladder |
 | navigation | build grid | buy Recast/Detour or build flow fields | buy + build streaming tiles |
 | animation | build clip state machine | build blend trees | build motion matching (capability-gated) |
 | audio | buy | buy + build DSP nodes | build DAG or licensed seam |
-| UI | build small retained UI | build | build |
+| UI | build small immediate-mode HUD + SDF text | build retained UI + MSDF | build |
 | assets/cooker | build, buy codecs (cgltf, meshoptimizer, KTX-Software) | same | same + build distributed cache |
 | editor | none (data files + hot reload) | in-engine Dear ImGui | out-of-process editor over the C ABI |
 
@@ -86,23 +90,28 @@ Rung 0 is the default. `escalate` steps one rung down and writes a superseding A
 
 Starting rung: a profile that already chose a lower rung (tier1 SDL_GPU, EnTT, Forward+) starts its
 ladder at that rung; the remaining rungs below it are its fallbacks. `profile.subsystems.<x>.fallback`
-always names the **next** rung, never "none".
+names the next rung of that ladder, with three exceptions `infer` really writes: a subsystem the slice
+does not use (no physics in a puzzle game, no navigation in a 2D fighter) has `fallback: "none needed"`;
+a design already on the last rung names a rung below the shared table (tier1 audio on the miniaudio
+high-level engine falls back to the dev-only `NullAudio` backend, which `escalate` appends as an extra
+rung); and a last rung with nothing below reads "none below this rung; escalate to co_architect mode".
 
 ## 4. Escalation rule
 
 1. engine-builder gets 3 attempts per milestone (`max_attempts == 3`). Each `record-fail` stashes the
    attempt (`git stash push --include-untracked`) and resets to `base_commit`.
 2. Strike 3 ⇒ status `escalated`, `.engine/escalations/<ID>.json`, exit 3. The builder stops.
-3. `architect_ctl.py escalate --root R --milestone ID` reads the escalation, picks the failing blueprint's
-   ladder, moves **exactly one rung**, writes a superseding ADR (`new-adr --supersedes ADR-NNNN`), appends
-   `{adr, from, to, utc}` to `fallback_history`, resets `attempts` to 0 and status to `pending`.
+3. `architect_ctl.py escalate --root R --milestone ID` reads the escalation, takes the ladder of the
+   milestone's first required blueprint, moves **exactly one rung**, writes the superseding ADR itself,
+   updates `profile.subsystems`, appends `{adr, from, to, utc}` to `fallback_history`, resets `attempts`
+   to 0 and status to `pending`.
 4. Never skip rungs, never change two blueprints in one escalation, never loosen a gate threshold instead
    of stepping the ladder.
-5. Ladder exhausted (already on the last rung) ⇒ status `blocked`; switch to `co_architect` and put the
+5. Ladder exhausted (already on the last rung) ⇒ status `blocked`, exit 3; switch to `co_architect` and put the
    evidence, the three failure reasons and the options (cut the feature, change the slice, accept a
    debt ADR) to the human. Procedure: `references/extend-and-escalation.md`.
-6. Rungs marked "dev only" or "must be restored before M_FINAL" create a debt ADR; `M_FINAL` cannot pass
-   while one is open.
+6. Stepping onto a rung marked "dev only" or "must be restored before M_FINAL" also needs a debt ADR
+   (`new-adr`). Review rule, not a CLI check: do not accept `M_FINAL` evidence while one is open.
 
 ## 5. ADR content for a choice
 

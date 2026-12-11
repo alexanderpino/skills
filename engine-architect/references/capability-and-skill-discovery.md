@@ -12,27 +12,28 @@ pbr_math`.
 
 ```
 python3 scripts/architect_ctl.py discover-providers --root . \
-    --skills-dir <dir-with-skills> [--skills-dir <another>] \
+    [--skills-dir <dir-with-skills>] [--skills-dir <another>] \
     --mcp-manifest .engine/mcp-tools.json \
-    --cli-candidates .engine/cli-candidates.txt
+    --cli-candidates .engine/cli-candidates.json
 ```
 
-1. **Sibling skills.** For each `--skills-dir`, read every `*/SKILL.md` frontmatter (`name`,
-   `description`). Match the description against the keyword table (§2). `kind: sibling_skill`,
-   `locator` = path of that `SKILL.md`, `evidence` = matched keywords.
-2. **MCP tools.** The CLI cannot see your session's tools, so you write the manifest first: list the
-   live MCP tools available to you right now and write `.engine/mcp-tools.json` as a JSON array of
-   `{server, tool, description, input_schema}`, copied from the live tool list, not from memory.
-   `kind: mcp_tool`, `locator` = `<server>/<tool>`.
-3. **CLIs.** Write candidate executables (one name or absolute path per line) to a candidates file; the
-   CLI resolves each on `PATH`, runs `<exe> --help` with a timeout and classifies the help text by the
-   same keyword table. A candidate that is missing or exits non-zero without help text is dropped.
-   `kind: cli`, `locator` = resolved path.
-4. **Host agent roles.** Roles in `.engine/host-conventions.json` with domain `content` (written by
-   `discover-host`) are matched by description. `kind: agent_role`, `locator` = role name; the builder
-   invokes it as a subagent of that name.
-5. **Procedural fallback.** Appended last to every role, always:
-   `kind: procedural_fallback`, `locator` = `tools/asset-pipeline/procedural_assets.py`.
+1. **Sibling skills.** Every `*/SKILL.md` under each `--skills-dir`; without the flag the CLI scans the
+   directory holding this skill, `~/.claude/skills`, `<root>/.claude/skills` and `<root>/.agents/skills`.
+   The frontmatter `name` + `description` are classified by §2. engine-architect and engine-builder
+   themselves are skipped. `kind: sibling_skill`, `locator` = the skill directory.
+2. **MCP tools.** The CLI cannot see your session's tools, so you write the manifest first: take the
+   MCP tools live in this session right now and write `.engine/mcp-tools.json` as a JSON list of
+   `{server, tool, description, input_schema}`, copied from the live tool list, never from memory. Tool
+   name + description are classified. `kind: mcp_tool`, `locator` = `mcp:<server>/<tool>`.
+3. **CLIs.** Write candidate executables you have reason to suspect (seen on `PATH`, named by the user)
+   as a JSON list of names or paths. The CLI resolves each, runs `<exe> --help` (5 s timeout) and
+   classifies name + help text; unresolvable candidates are dropped. `kind: cli`, `locator` = resolved
+   path.
+4. **Host agent roles.** Host roles (from `.engine/host-conventions.json`) whose `tools` include
+   `Write` are classified by description. `kind: agent_role`, `locator` = the role file; engine-builder
+   delegates to it as a subagent of that name.
+5. **Procedural fallback.** Appended last to every role, always: `kind: procedural_fallback`,
+   `locator` = `tools/asset-pipeline/procedural_assets.py` (`pbr_math`: `builtin:reference-formulas`).
 6. `validate --root .` checks the schema and that every role ends in `procedural_fallback`.
 
 Re-run discovery at the start of every architect session; providers come and go with the session.
@@ -52,19 +53,21 @@ Example manifest entry (generic names; yours come from the live list):
 
 ## 2. Capability keywords
 
-| role | description keywords (any, case-insensitive) | default `formats_out` |
-| --- | --- | --- |
-| `mesh_3d` | 3d model, mesh, modeling, low poly, retopology, uv unwrap, glb, gltf | `glb`, `gltf` |
-| `skeletal_anim_3d` | rig, rigging, skeleton, armature, skinning, bone, animation clip, retarget | `glb` |
-| `texture_paint_3d` | texture painting, albedo, bake, baking, normal map, texel, texture set | `png`, `exr` |
-| `material_pbr` | material, pbr, roughness, metallic, materialx, mtlx, openpbr, shader graph | `mtlx`, `openpbr_json` |
-| `sprite_2d` | sprite, pixel art, spritesheet, sprite sheet, tileset, atlas, 2d animation | `png`, `atlas_json` |
-| `audio_sfx` | sound effect, sfx, audio, foley, synth, wav, sound design | `wav` |
-| `terrain_world` | terrain, heightmap, heightfield, biome, erosion, world generation | `heightfield_exr`, `png` |
-| `pbr_math` | brdf, microfacet, ggx, fresnel, energy conservation, radiometry | `reference_formula` |
+A text qualifies for a role with **one strong** keyword or **two distinct weak** ones.
 
-A provider may bind to several roles. A keyword hit inside a negation ("does not export meshes") is a
-false positive: read the evidence string before trusting a binding.
+| role | strong | weak | `formats_out` |
+| --- | --- | --- | --- |
+| `mesh_3d` | mesh, 3d model, low-poly, polygon model | gltf, glb, modeling, prop | `glb`, `gltf` |
+| `skeletal_anim_3d` | rig, rigging, skeletal, skinning, keyframe animation | animation, pose | `glb`, `gltf` |
+| `texture_paint_3d` | texture painting, hand-painted, uv unwrap | texture, paint, uv | `png`, `exr` |
+| `material_pbr` | openpbr, materialx, mtlx, pbr material, material graph | material, shader | `openpbr_json`, `mtlx` |
+| `sprite_2d` | sprite, pixel art, tileset, tilemap, 2d art | tile, 2d | `png`, `atlas_json` |
+| `audio_sfx` | sfx, foley, sound effect, sound design | audio, sound, wav | `wav` |
+| `terrain_world` | terrain, heightfield, heightmap, erosion | water, landscape | `heightfield_exr`, `exr` |
+| `pbr_math` | brdf, microfacet, bsdf | physically based, fresnel | `reference_formula` |
+
+A provider may bind to several roles. A keyword inside a negation ("does not export meshes") still
+matches: read each binding's `evidence` (strong and weak words listed) before trusting it.
 
 ## 3. Priorities
 
@@ -76,7 +79,7 @@ false positive: read the evidence string before trusting a binding.
 | `agent_role` | 50 | host-provided; below tools, above fallback |
 | `procedural_fallback` | 0 | always present, always last |
 
-Ties within a kind: more keyword hits first, then `provider_id` ascending. `verified` starts `false`
+Ties within a kind: more strong hits, then more total hits, then `provider_id` ascending. `verified` starts `false`
 and becomes `true` once that provider's output passed the lint round-trip (§5); `evidence` then names the
 brief id.
 

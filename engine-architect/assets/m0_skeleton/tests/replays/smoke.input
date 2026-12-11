@@ -1,0 +1,26 @@
+# Replay script for the replay gate: "<tick> <action> <value>" (60 ticks per second).
+# Actions: move_x, move_y (axis, -1..1), spawn, boost (bool, > 0.5 is pressed).
+0 move_x 0.5
+30 move_y -0.75
+60 spawn 1
+61 spawn 0
+90 boost 1
+120 move_x -1
+150 move_y 0.25
+180 boost 0
+200 spawn 1
+201 spawn 0
+240 move_x 0
+240 move_y 0
+300 move_x 1
+300 move_y 1
+330 spawn 1
+331 spawn 0
+360 boost 1
+420 move_x -0.3333
+450 move_y -1
+480 spawn 1
+481 spawn 0
+540 boost 0
+560 move_x 0
+560 move_y 0

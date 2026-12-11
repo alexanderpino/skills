@@ -105,7 +105,16 @@ class HandlePool {
   [[nodiscard]] static constexpr std::size_t capacity() noexcept { return Capacity; }
   [[nodiscard]] std::size_t retired_slots() const noexcept { return retired_; }
 
-  // Slot-order iteration: deterministic, independent of acquisition timing.
+  // Slot-order iteration: deterministic, independent of acquisition timing. Do not acquire or
+  // release inside the callback; collect handles and act after the loop.
+  template <class F>
+  void for_each_alive(F&& f) {
+    for (std::uint32_t i = 0; i < kCapacity32; ++i) {
+      if (alive_[i]) {
+        f(HandleType{i, generations_[i]}, values_[i]);
+      }
+    }
+  }
   template <class F>
   void for_each_alive(F&& f) const {
     for (std::uint32_t i = 0; i < kCapacity32; ++i) {

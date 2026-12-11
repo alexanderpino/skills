@@ -45,7 +45,7 @@ engine::expected<std::vector<std::byte>, PalError> read_file(std::string_view pa
   }
   std::vector<std::byte> bytes;
   // Read in chunks instead of trusting fseek/ftell: pipes and special files report no size.
-  std::array<std::byte, 64 * 1024> chunk{};
+  std::array<std::byte, std::size_t{64} * 1024> chunk{};
   for (;;) {
     const std::size_t n = std::fread(chunk.data(), 1, chunk.size(), file.get());
     if (n > 0) {

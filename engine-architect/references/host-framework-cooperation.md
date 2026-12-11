@@ -12,12 +12,12 @@ the process, the stricter side owns engineering.
 | --- | --- | --- |
 | role agents | `.claude/agents/*.md` frontmatter `name`, `description`, `tools`, `model` | `roles[]` with `domains` by description keywords |
 | path rules | `.claude/rules/*.md` with a `paths:` glob list | `rules[]` |
-| project config | `project.yaml`: `engine.name`, `engine.code_root`, `engine.test_root`, `commands.build`, `commands.test`, `docs.adr_dir`, `modes.automation`, `performance.*`, platforms | `config.*` |
-| instruction files | `AGENTS.md`, `CLAUDE.md` (root and nested) | `instruction_files[]`; "Definition of Done" heading ⇒ `definition_of_done`; "Must not" items and phrases forbidding unrequested commits ⇒ policies |
-| existing ADRs | `ADR-NNNN-*.md` anywhere under docs | `config.adr_dir`, `config.adr_glob` |
-| change proposals | a directory of change proposals (detected by name and structure) | `policies.change_process = {kind: proposal_dir, path}` |
-| session checkpoint | a session state / checkpoint file referenced by the instruction files | `policies.session_checkpoint` |
-| process skills | `.claude/skills/*/SKILL.md` | `process_skills[]` with purpose `adr`, `code_review`, `gate_check`, `story`, `test_setup`, `release`, `change_proposal`, `other` |
+| project config | `project.yaml` (merged with `project.local.yaml`): `engine.name`, `engine.code_root`, `engine.test_root`, `commands.build`, `commands.test`, `docs.adr_dir`, `docs.adr_glob`, `modes.automation`, `performance.*`, `platforms` | `config.*` |
+| instruction files | `AGENTS.md`, `CLAUDE.md` and similar agent instruction files | `instruction_files[]`; "Definition of Done" heading ⇒ `definition_of_done`; "Must not" items and phrases forbidding unrequested commits ⇒ policies |
+| existing ADRs | `docs.adr_dir`, else the first existing of `docs/architecture/decisions`, `docs/adr`, `docs/architecture/adr`, else `.engine/adr`; glob from the file names (`ADR-*.md` or `NNNN-*.md`) | `config.adr_dir`, `config.adr_glob` |
+| change proposals | a change-proposal directory (`changes/`, `proposals/` or a proposal tool's own directory) | `policies.change_process = {kind: proposal_dir, path}` |
+| session checkpoint | a `*session-state/*.md` file, or a `.md` path on an instruction-file line that mentions "checkpoint" | `policies.session_checkpoint` |
+| process skills | `.claude/skills/*/SKILL.md`, `.agents/skills/*/SKILL.md` | `process_skills[]` with purpose `adr`, `code_review`, `gate_check`, `story`, `test_setup`, `release`, `change_proposal`, `other` |
 | hooks | settings hooks, git hooks, pre-commit config | `policies.never_bypass_hooks: true` (always) |
 
 `framework_detected` is `true` when roles, rules or a config file exist. Re-run at every session start
@@ -42,6 +42,13 @@ the process, the stricter side owns engineering.
 | engineering | **stricter** | host path rules ∪ engine-builder forbidden patterns ∪ host Definition of Done ∪ milestone gates; performance: higher fps, lower latency, lower memory budget |
 | product scope | prompt + host | host `config.platforms` seeds `target_platforms`; the prompt may add, never silently drop |
 
+Build and test commands (process, host wins): when `config.build_cmd` / `config.test_cmd` are set, the
+generated `scripts/verify.py` runs `build_cmd` for the `configure` + `build` gates and `test_cmd` for the
+`unit` gate instead of the CMake presets; warnings are then counted from the build log for the `ratchet`
+gate. `config.code_root` / `config.test_root` locate the host's code and tests; module-local tests the
+host already runs (tests beside the code under `code_root`) are honoured where they are, never moved
+into `tests/unit/`. Brown-field details: `references/brownfield-adoption.md`.
+
 ## 4. Effective autonomy
 
 Order: `collaborative` < `guided` < `autonomous`. Effective = **min(requested, host `automation_mode`)**;
@@ -54,7 +61,15 @@ requested `co_architect` counts as `guided`.
 | `autonomous` | `auto` | `auto` |
 
 - Any instruction-file phrase forbidding unrequested commits forces `commit_policy: ask`, whatever the mode.
-- Framework detected but mode `unknown` ⇒ treat as `guided`. No framework ⇒ the requested mode applies.
+- Host mode `unknown` (or no framework) imposes nothing: `discover-host` writes `auto`/`auto`.
+  `validate` checks the recorded policies against the host mode.
+- **The CLIs enforce only the host side.** `.engine/host-conventions.json` stores the host-derived
+  policies; the requested mode is not persisted into them, and `record-m0` / `record-pass` check only
+  `policies.commit_policy`. When requested < host (a `co_architect` session on a repo with no framework,
+  or an `autonomous` host), the recorded policy reads `auto` while the effective one is `ask`. The agent
+  enforces the requested side itself: present the changeset, wait for the human's approval, and only
+  then run `record-m0` (or let engine-builder run `record-pass`). Never commit early because the CLI
+  would let it.
 - "Major" under `ask_major`: profile, milestones, ADRs, build-system files, public headers under
   `engine/*/include/`, deletions, anything outside the current milestone's module paths.
 
@@ -63,9 +78,11 @@ requested `co_architect` counts as `guided`.
 In ask modes, present **one changeset per approval**: file list with line counts, a one-paragraph
 summary, the gates it will run, the ADRs it adds. One approval covers the changeset. Never ask per file
 unless the host's instruction file explicitly demands per-file approval. A rejected changeset is revised
-and re-presented whole. Commits: `record-m0 --commit-approved` (and engine-builder's
-`record-pass --commit-approved`) only after the human approved that commit; without it the CLI exits 1
-"commit approval required" and changes nothing.
+and re-presented whole. Commits: `record-m0 --root . --commit-approved` (and engine-builder's
+`record-pass --commit-approved`) only after the human approved that commit. When the *recorded*
+`commit_policy` is `ask`, a call without the flag exits 1 "commit approval required" and changes
+nothing; when it is `auto` but the effective policy is `ask` (§4), the CLI does not stop you, so the
+agent withholds the call until approval.
 
 ## 6. ADRs in a host repo
 
@@ -78,11 +95,12 @@ and re-presented whole. Commits: `record-m0 --commit-approved` (and engine-build
 ## 7. Change-proposal flow
 
 When `policies.change_process.kind == proposal_dir`:
-1. `extend --root . --feature "<feature>"` drafts the new milestones and ADRs into `.engine/proposals/<slug>`
-   and a matching proposal in the host's proposal directory, in the host's structure. Nothing in
-   `profile.json` or `milestones.json` changes yet.
-2. The human (or the host's approval step) approves the host proposal.
-3. `extend --root . --approve <slug>` applies the drafts to the contract and runs `validate`.
+1. `extend --root . --feature "<feature>"` adds the new milestone with status `blocked` and writes
+   `.engine/proposals/<slug>.json` + `.md`; no ADR yet. Nothing the builder can start has changed.
+2. Mirror the proposal into the host's proposal directory through the host's own process and format,
+   and let the human (or the host's approval step) approve it there.
+3. `extend --root . --approve <slug>` sets the milestone `pending`, writes the ADR, marks the proposal
+   approved; then `validate`.
 Without a proposal process, `extend` applies directly (ask modes still batch one approval).
 
 ## 8. Roles, rules, review
@@ -93,7 +111,8 @@ Without a proposal process, `extend` applies directly (ask modes still batch one
   the decision; never drop one silently. qa/security/performance roles are used by engine-builder.
 - `role_bindings` map each blueprint to a host role by description keywords. engine-builder delegates
   implementation of a milestone's blueprint to that role and keeps the gates itself.
-- Host roles with domain `content` may become `agent_role` providers at priority 50
+- Host roles whose `tools` include `Write` and whose description matches a capability role become
+  `agent_role` providers at priority 50
   (`references/capability-and-skill-discovery.md`).
 - The Definition of Done heading's items are appended to every milestone's acceptance.
 

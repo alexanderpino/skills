@@ -10,7 +10,7 @@
 
 namespace engine::core {
 
-enum class ErrorCode : std::uint16_t {
+enum class ErrorCode : std::uint8_t {
   InvalidArgument = 1,  // caller broke a documented precondition (size 0, NaN, null)
   OutOfMemory,          // a bounded allocator is exhausted; there is no heap fallback
   OutOfRange,           // index or value outside the representable/allowed range
