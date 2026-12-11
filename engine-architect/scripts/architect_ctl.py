@@ -1082,12 +1082,43 @@ def _discover_roles(root: Path) -> list:
     return roles
 
 
-def _best_role(roles, domain):
+VENDOR_ROLE_RE = re.compile(r"\b(?:godot|unreal|unity|ue|gdscript|gdextension)\b")
+NON_IMPLEMENTER_RE = re.compile(r"\b(?:writer|prototyper|director|producer|designer|artist|manager|tester|"
+                                r"community|narrative)\b")
+IMPLEMENTER_RE = re.compile(r"\b(?:engineer|programmer|specialist|architect|lead)\b")
+VENDOR_HOST_MARKERS = ("project.godot", "*.uproject", "ProjectSettings/ProjectVersion.txt")
+
+
+def _role_score(role, domain, vendor_host=False):
+    """Match strength of a role for a domain: name hits weigh 3, distinct description hits 1 (max 4).
+    Engine-vendor roles (Godot/Unreal/Unity) lose 6 on a custom-engine host; non-implementer roles
+    (writer, prototyper, director, designer, ...) lose 4 for blueprint domains; review domains favour seniority."""
+    pattern = dict(DOMAIN_KEYWORDS)[domain]
+    name = role["name"].lower().replace("-", " ").replace("_", " ")
+    desc = (role.get("description") or "").lower()
+    score = 3 * len(set(re.findall(pattern, name))) + min(4, len(set(re.findall(pattern, desc))))
+    if IMPLEMENTER_RE.search(name):
+        score += 1
+    if not vendor_host and VENDOR_ROLE_RE.search(name):
+        score -= 6
+    if domain in BLUEPRINTS and NON_IMPLEMENTER_RE.search(name):
+        score -= 4
+    if domain in REVIEW_DOMAINS:   # reviews go to the most senior matching role
+        score += 3 if re.search(r"\b(?:chief|principal|head)\b", name) else \
+            2 if re.search(r"\b(?:lead|director)\b", name) else 0
+    return score
+
+
+def _best_role(roles, domain, vendor_host=False):
     candidates = [r for r in roles if domain in r["domains"]]
     if not candidates:
         return None
-    candidates.sort(key=lambda r: (len(r["domains"]), r["name"]))
+    candidates.sort(key=lambda r: (-_role_score(r, domain, vendor_host), len(r["domains"]), r["name"]))
     return candidates[0]["name"]
+
+
+def _is_vendor_host(root: Path) -> bool:
+    return any(any(root.glob(marker)) for marker in VENDOR_HOST_MARKERS)
 
 
 def _discover_rules(root: Path) -> list:
@@ -1170,6 +1201,7 @@ def discover_host(root: Path) -> dict:
     if any(NO_COMMIT_RE.search(read_text(p) or "") for p in instruction_paths):
         commit_policy = "ask"
     roles = _discover_roles(root)
+    vendor_host = _is_vendor_host(root)
     rules = _discover_rules(root)
     return {
         "schema_version": 1,
@@ -1186,8 +1218,8 @@ def discover_host(root: Path) -> dict:
             "never_bypass_hooks": True,
         },
         "roles": roles,
-        "role_bindings": {bp: _best_role(roles, bp) for bp in BLUEPRINTS},
-        "review_roles": {d: _best_role(roles, d) for d in REVIEW_DOMAINS},
+        "role_bindings": {bp: _best_role(roles, bp, vendor_host) for bp in BLUEPRINTS},
+        "review_roles": {d: _best_role(roles, d, vendor_host) for d in REVIEW_DOMAINS},
         "rules": rules,
         "process_skills": _discover_process_skills(root),
         "definition_of_done": _definition_of_done(root, instruction_paths),

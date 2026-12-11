@@ -429,6 +429,40 @@ class DiscoverHostTests(EnvCase):
 
 
 # ------------------------------------------------------------------------------------------------
+class RoleScoringTests(unittest.TestCase):
+    """Role bindings follow match strength, not alphabetical order (a real 77-role roster regressed)."""
+
+    def _roles(self, specs):
+        return [{"name": n, "description": d, "domains": ac.classify_domains(f"{n.replace('-', ' ')} {d}")}
+                for n, d in specs]
+
+    def test_implementer_beats_vendor_and_non_implementer(self):
+        roles = self._roles([
+            ("godot-shader-specialist", "Godot rendering customization and shaders"),
+            ("graphics-features-engineer", "lighting, shadows, post-process rendering features"),
+            ("engine-technical-writer", "documents the editor, gameplay scripting and tools"),
+            ("scripting-runtime-engineer", "embeds the gameplay scripting runtime"),
+            ("prototyper", "throwaway builds, test ideas fast"),
+            ("qa-lead", "QA strategy, test plans, CI quality gates"),
+            ("qa-tester", "runs QA test passes"),
+            ("network-programmer", "netcode, bandwidth optimization"),
+            ("performance-analyst", "profiling, performance budgets, optimization"),
+        ])
+        self.assertEqual(ac._best_role(roles, "rendering-2d-and-3d"), "graphics-features-engineer")
+        self.assertEqual(ac._best_role(roles, "gameplay-scripting-and-editor"), "scripting-runtime-engineer")
+        self.assertEqual(ac._best_role(roles, "verification-profiling-and-ci"), "qa-lead")
+        self.assertEqual(ac._best_role(roles, "performance"), "performance-analyst")
+        self.assertEqual(ac._best_role(roles, "qa"), "qa-lead")
+
+    def test_vendor_roles_allowed_on_vendor_host(self):
+        roles = self._roles([("godot-shader-specialist", "Godot shader rendering, lighting and shadows")])
+        self.assertEqual(ac._best_role(roles, "rendering-2d-and-3d", vendor_host=True), "godot-shader-specialist")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(ac._is_vendor_host(Path(tmp)))
+            write(Path(tmp) / "project.godot", "[application]\n")
+            self.assertTrue(ac._is_vendor_host(Path(tmp)))
+
+
 class DiscoverProvidersTests(EnvCase):
     def make_skills(self):
         skills = self.tmp / "skills"
