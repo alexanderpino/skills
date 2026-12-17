@@ -1,0 +1,974 @@
+import copy
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+VERIFIER = SCRIPT_DIR / "verify_milestone.py"
+RECEIPT_SCHEMA = SCRIPT_DIR.parent / "assets" / "verification-receipt.schema.json"
+
+
+def _validate_receipt_schema(value, schema, path="receipt"):
+    expected = schema.get("type")
+    if expected == "object":
+        assert isinstance(value, dict), f"{path}: expected dict"
+        if schema.get("additionalProperties") is False:
+            extra = set(value) - set(schema.get("properties", {}))
+            assert not extra, f"{path}: extra fields {extra}"
+        for req in schema.get("required", []):
+            assert req in value, f"{path}.{req}: missing required field"
+        for k, ps in schema.get("properties", {}).items():
+            if k in value:
+                _validate_receipt_schema(value[k], ps, f"{path}.{k}")
+    elif expected == "array":
+        assert isinstance(value, list), f"{path}: expected list"
+        for idx, item in enumerate(value):
+            _validate_receipt_schema(item, schema["items"], f"{path}[{idx}]")
+    elif expected == "string":
+        assert isinstance(value, str), f"{path}: expected str"
+        if "const" in schema:
+            assert value == schema["const"], f"{path}: expected {schema['const']}"
+        if "enum" in schema:
+            assert value in schema["enum"], f"{path}: {value} not in {schema['enum']}"
+        if "minLength" in schema:
+            assert len(value) >= schema["minLength"], f"{path}: too short"
+        if "pattern" in schema:
+            assert re.fullmatch(schema["pattern"].lstrip("^").rstrip("$"), value), f"{path}: pattern mismatch {value}"
+    elif expected == "integer":
+        assert not isinstance(value, bool) and isinstance(value, int), f"{path}: expected int"
+        if "minimum" in schema:
+            assert value >= schema["minimum"], f"{path}: < {schema['minimum']}"
+        if "maximum" in schema:
+            assert value <= schema["maximum"], f"{path}: > {schema['maximum']}"
+    elif expected == "boolean":
+        assert isinstance(value, bool), f"{path}: expected bool"
+
+
+def _t1_2d_profile(gate_cmd: str) -> dict:
+    return {
+        "schema_version": "1.0",
+        "project_name": "Starlight2D",
+        "mode": "greenfield",
+        "goal_lens": "ship_game",
+        "team": {"size": 1, "timeline_months": 10.0, "experience": "indie"},
+        "tier_anchor": "T1_modern_2d",
+        "target_platforms": ["windows", "linux"],
+        "stack": {
+            "language": "c++23",
+            "build_system": "cmake",
+            "graphics_api": "sdl_gpu",
+            "shader_language": "none",
+            "windowing": "sdl3",
+            "physics": "box2d",
+            "audio": "miniaudio",
+            "ecs_or_world": "flat_arrays",
+            "editor_strategy": "data_hot_reload",
+        },
+        "capabilities": {
+            "dimension": "2d",
+            "rendering_pipeline": "sprite_batch",
+            "meshlets": False,
+            "virtual_shadow_maps": False,
+            "rtgi": "none",
+            "pbr_materials": False,
+            "upscaling_seam": "none",
+            "world_scale": "level_load",
+            "streaming": False,
+            "large_world_coords": False,
+            "threading": "worker_pool",
+            "physics": "2d_rigid",
+            "water_terrain_seam": "none",
+            "determinism": "fixed_step",
+            "networking": "none",
+            "audio": "basic_mixer",
+            "editor": "hot_reload_data",
+        },
+        "budgets": {
+            "frame_time_ms": 16.6,
+            "sim_hz": 60,
+            "ram_mb": 512,
+            "vram_mb": 256,
+            "streaming_io_mb_s": 0,
+            "hot_path_allocs_per_frame": 0,
+        },
+        "modules": [
+            {"name": "core", "layer": 0, "depends_on": [], "owns_capabilities": ["threading", "determinism"], "hot_path": True},
+            {"name": "render2d", "layer": 1, "depends_on": ["core"], "owns_capabilities": ["dimension", "rendering_pipeline"], "hot_path": True},
+            {"name": "physics", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["physics"], "hot_path": True},
+            {"name": "audio", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["audio"], "hot_path": False},
+            {"name": "world", "layer": 3, "depends_on": ["core", "physics"], "owns_capabilities": ["world_scale"], "hot_path": True},
+            {"name": "runtime_app", "layer": 4, "depends_on": ["core", "render2d", "physics", "audio", "world"], "owns_capabilities": ["editor"], "hot_path": False},
+        ],
+        "milestones": [
+            {
+                "id": "M0",
+                "title": "Core fixed-step loop and sprite smoke",
+                "delivers_capabilities": ["threading", "determinism", "dimension", "rendering_pipeline", "physics", "world_scale", "audio", "editor"],
+                "headless_gates": [gate_cmd],
+                "non_goals": ["3d", "streaming"],
+            }
+        ],
+        "adrs": [],
+    }
+
+
+def _t3_aaa_profile(gate_cmd: str, language: str = "c++23") -> dict:
+    p = {
+        "schema_version": "1.0",
+        "project_name": "Vanguard3D",
+        "mode": "greenfield",
+        "goal_lens": "ship_game",
+        "team": {"size": 12, "timeline_months": 24.0, "experience": "studio"},
+        "tier_anchor": "T3_2027_3d_aaa",
+        "target_platforms": ["windows", "linux"],
+        "stack": {
+            "language": language,
+            "build_system": "cmake" if language.startswith("c++") else "cargo",
+            "graphics_api": "vulkan" if language.startswith("c++") else "wgpu",
+            "shader_language": "hlsl",
+            "windowing": "sdl3",
+            "physics": "jolt",
+            "audio": "miniaudio",
+            "ecs_or_world": "archetype_ecs",
+            "editor_strategy": "out_of_process_c_abi",
+        },
+        "capabilities": {
+            "dimension": "3d",
+            "rendering_pipeline": "gpu_driven_visbuffer",
+            "meshlets": True,
+            "virtual_shadow_maps": True,
+            "rtgi": "none",
+            "pbr_materials": True,
+            "upscaling_seam": "taa",
+            "world_scale": "chunked",
+            "streaming": False,
+            "large_world_coords": False,
+            "threading": "fiber_dag",
+            "physics": "3d_rigid",
+            "water_terrain_seam": "none",
+            "determinism": "fixed_step",
+            "networking": "none",
+            "audio": "spatial_bus",
+            "editor": "c_abi_external",
+        },
+        "budgets": {
+            "frame_time_ms": 8.33,
+            "sim_hz": 60,
+            "ram_mb": 4096,
+            "vram_mb": 4096,
+            "streaming_io_mb_s": 0,
+            "hot_path_allocs_per_frame": 0,
+        },
+        "modules": [
+            {"name": "core", "layer": 0, "depends_on": [], "owns_capabilities": ["threading", "determinism"], "hot_path": True},
+            {"name": "rhi", "layer": 1, "depends_on": ["core"], "owns_capabilities": ["dimension", "rendering_pipeline", "meshlets"], "hot_path": True},
+            {"name": "render_features", "layer": 2, "depends_on": ["core", "rhi"], "owns_capabilities": ["virtual_shadow_maps", "pbr_materials", "upscaling_seam"], "hot_path": True},
+            {"name": "physics", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["physics"], "hot_path": True},
+            {"name": "audio", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["audio"], "hot_path": False},
+            {"name": "world", "layer": 3, "depends_on": ["core", "physics"], "owns_capabilities": ["world_scale"], "hot_path": True},
+            {"name": "runtime_app", "layer": 4, "depends_on": ["core", "rhi", "render_features", "physics", "audio", "world"], "owns_capabilities": [], "hot_path": False},
+            {"name": "editor_abi", "layer": 5, "depends_on": ["runtime_app"], "owns_capabilities": [], "hot_path": False},
+            {"name": "editor_shell", "layer": 6, "depends_on": ["editor_abi"], "owns_capabilities": ["editor"], "hot_path": False},
+        ],
+        "milestones": [
+            {
+                "id": "M0",
+                "title": "VisBuffer + ABI vertical slice",
+                "delivers_capabilities": [
+                    "threading", "determinism", "dimension", "rendering_pipeline", "meshlets",
+                    "virtual_shadow_maps", "pbr_materials", "upscaling_seam", "physics",
+                    "world_scale", "audio", "editor",
+                ],
+                "headless_gates": [gate_cmd],
+                "non_goals": ["rtgi", "streaming"],
+            }
+        ],
+        "adrs": [],
+    }
+    return p
+
+
+def _write_project(root: Path, profile: dict, files: dict[str, str] | None = None) -> Path:
+    eng = root / ".engine"
+    eng.mkdir(parents=True, exist_ok=True)
+    (eng / "profile.json").write_text(json.dumps(profile, indent=2), encoding="utf-8")
+    (eng / "architecture.md").write_text("# Architecture\n\nModule laws.\n", encoding="utf-8")
+    (eng / "roadmap.md").write_text("# Roadmap\n\nMilestones.\n", encoding="utf-8")
+    for rel, content in (files or {}).items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return root
+
+
+class VerifyMilestoneTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.receipt_schema = json.loads(RECEIPT_SCHEMA.read_text(encoding="utf-8"))
+
+    def _run_verifier(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(VERIFIER), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _parse_receipt(self, proc: subprocess.CompletedProcess[str]) -> dict:
+        payload = json.loads(proc.stdout)
+        _validate_receipt_schema(payload, self.receipt_schema)
+        return payload
+
+    def test_2d_sdl_gpu_passes_without_shaders_or_vulkan(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        profile = _t1_2d_profile(pass_cmd)
+        files = {
+            "src/core/clock.hpp": "#pragma once\n",
+            "src/render2d/sprite_batch.cpp": '#include "core/clock.hpp"\n',
+            "src/physics/world2d.cpp": '#include "core/clock.hpp"\n',
+            "src/world/level.cpp": '#include "core/clock.hpp"\n#include "physics/world2d.cpp"\n',
+            "src/runtime_app/main.cpp": '#include "render2d/sprite_batch.cpp"\n#include "world/level.cpp"\n',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), profile, files)
+            proc = self._run_verifier([
+                str(proj),
+                "--milestone", "M0",
+                "--check-layers", "src",
+                "--check-shaders", "shaders",
+                "--check-hygiene", "src",
+                "--run-gates",
+                "--json",
+            ])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["verdict"], "pass")
+            self.assertEqual(receipt["layer_check"]["status"], "pass")
+            self.assertEqual(receipt["shader_check"]["status"], "not_applicable")
+            self.assertEqual(receipt["headless_gates"]["status"], "pass")
+            self.assertTrue(receipt["headless_gates"]["results"][0]["passed"])
+
+    def test_cpp_upward_include_fails_but_commented_include_passes(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "src/render2d/bad.cpp": '#include "core/clock.hpp"\n#include "world/entity.hpp"\n',
+                    "src/world/entity.hpp": "#pragma once\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["verdict"], "fail")
+            self.assertEqual(receipt["layer_check"]["status"], "fail")
+            v = receipt["layer_check"]["violations"][0]
+            self.assertEqual(v["from_module"], "render2d")
+            self.assertEqual(v["to_module"], "world")
+            self.assertEqual(v["line"], 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "src/render2d/ok.cpp": '// #include "world/entity.hpp"\n/* #include "world/entity.hpp" */\n#include "core/clock.hpp"\n',
+                    "src/world/entity.hpp": "#pragma once\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["violations"], [])
+
+    def test_multi_language_rust_zig_csharp_and_editor_abi_isolation(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # Rust upward use
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd, language="rust"),
+                {
+                    "crates/rhi/src/lib.rs": "use core::Arena;\nuse world::EntityState;\n",
+                    "crates/world/src/lib.rs": "pub struct EntityState;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "crates", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["violations"][0]["from_module"], "rhi")
+            self.assertEqual(receipt["layer_check"]["violations"][0]["to_module"], "world")
+            self.assertEqual(receipt["layer_check"]["violations"][0]["line"], 2)
+
+        # Zig upward @import
+        with tempfile.TemporaryDirectory() as tmp:
+            p_zig = _t1_2d_profile(pass_cmd)
+            p_zig["stack"]["language"] = "zig"
+            proj = _write_project(
+                Path(tmp),
+                p_zig,
+                {
+                    "src/core/mem.zig": 'const std = @import("std");\nconst w = @import("../world/sim.zig");\n',
+                    "src/world/sim.zig": "pub const tick = 1;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["violations"][0]["from_module"], "core")
+            self.assertEqual(receipt["layer_check"]["violations"][0]["to_module"], "world")
+            self.assertEqual(receipt["layer_check"]["violations"][0]["line"], 2)
+
+        # C# layer-6 editor_shell bypassing layer-5 editor_abi to layer-3 world
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "src/editor_abi/bridge.cpp": '#include "runtime_app/entry.hpp"\n',
+                    "src/editor_shell/Panel.cs": "using Engine.Editor_Abi;\nusing Engine.World;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["violations"][0]["from_module"], "editor_shell")
+            self.assertEqual(receipt["layer_check"]["violations"][0]["to_module"], "world")
+
+    def test_detects_cross_module_source_cycle_and_supports_module_map(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # Same-layer modules audio (L2) and physics (L2) form source cycle even if profile omits cycle
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "libs/snd/mixer.cpp": '#include "phys/body.hpp"\n',
+                    "libs/phys/body.hpp": '#include "snd/mixer.hpp"\n',
+                },
+            )
+            map_file = Path(tmp) / "modmap.json"
+            map_file.write_text(json.dumps({"snd": "audio", "phys": "physics"}), encoding="utf-8")
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0",
+                "--check-layers", "libs", "--module-map", str(map_file), "--json",
+            ])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["status"], "fail")
+
+    def test_hlsl_spirv_guard_detection(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # Unguarded [[vk::...]] fails; #else branch fails
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "shaders/unguarded.hlsl": "struct Push { uint id; };\n[[vk::push_constant]] Push g_push;\n",
+                    "shaders/bad_else.hlsl": "#if defined(__spirv__)\n#define OK 1\n#else\n[[vk::binding(0, 1)]] Texture2D g_tex;\n#endif\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["shader_check"]["status"], "fail")
+            self.assertEqual(len(receipt["shader_check"]["hygiene_violations"]), 2)
+            lines = {Path(v["file"]).name: v["line"] for v in receipt["shader_check"]["hygiene_violations"]}
+            self.assertEqual(lines["unguarded.hlsl"], 2)
+            self.assertEqual(lines["bad_else.hlsl"], 4)
+
+        # Guarded inside #if defined(__spirv__) and commented attribute both pass
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "shaders/good.hlsl": (
+                        "// [[vk::binding(99, 0)]] commented out\n"
+                        "#if defined(__spirv__)\n"
+                        "[[vk::push_constant]] struct { uint id; } g_push;\n"
+                        "#endif\n"
+                    )
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["shader_check"]["status"], "pass")
+            self.assertEqual(receipt["shader_check"]["hygiene_violations"], [])
+
+    def test_hygiene_checks_hot_path_and_legacy_traps(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # std::shared_ptr + std::mutex in hot_path=True fails, cold path passes; GL/Bullet fails without ADR, passes with ADR
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "src/runtime_app/app.cpp": "std::shared_ptr<int> ui_state;\nstd::mutex log_mtx;\n",
+                    "src/world/sim.cpp": "std::shared_ptr<Entity> e;\n#include <btBulletDynamicsCommon.h>\n",
+                    "src/render2d/gl.cpp": "#include <GL/glew.h>\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["legacy_trap_check"]["status"], "fail")
+            files = {Path(v["file"]).name for v in receipt["legacy_trap_check"]["violations"]}
+            self.assertEqual(files, {"sim.cpp", "gl.cpp"})
+
+        # With accepted ADRs + legacy stack declaration in profile.json -> pass
+        with tempfile.TemporaryDirectory() as tmp:
+            p_adr = _t1_2d_profile(pass_cmd)
+            p_adr["stack"]["graphics_api"] = "opengl"
+            p_adr["stack"]["physics"] = "bullet"
+            p_adr["adrs"] = [
+                {"id": "ADR-0001", "file": "adrs/0001-legacy-gl.md", "status": "accepted", "topic": "rendering"},
+                {"id": "ADR-0002", "file": "adrs/0002-legacy-bullet.md", "status": "accepted", "topic": "physics"},
+            ]
+            proj = _write_project(
+                Path(tmp),
+                p_adr,
+                {
+                    ".engine/adrs/0001-legacy-gl.md": "# ADR-0001\n\n## Exit Ramp\nMigrate to SDL_GPU when GLES drops.\n",
+                    ".engine/adrs/0002-legacy-bullet.md": "# ADR-0002\n\n## Exit Ramp\nSwap Bullet behind physics layer.\n",
+                    "src/world/sim.cpp": "#include <btBulletDynamicsCommon.h>\n",
+                    "src/render2d/gl.cpp": "#include <GL/glew.h>\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["legacy_trap_check"]["status"], "pass")
+
+    def test_gate_failure_missing_milestone_and_nan_profile_fail(self) -> None:
+        fail_cmd = f'"{sys.executable}" -c "import sys; print(\'boom\', file=sys.stderr); sys.exit(2)"'
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), _t1_2d_profile(fail_cmd))
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--run-gates", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["verdict"], "fail")
+            self.assertEqual(receipt["headless_gates"]["status"], "fail")
+            self.assertEqual(receipt["headless_gates"]["results"][0]["exit_code"], 2)
+            self.assertIn("boom", receipt["headless_gates"]["results"][0]["stderr_tail"])
+
+            proc_missing = self._run_verifier([str(proj), "--milestone", "M99", "--run-gates", "--json"])
+            self.assertEqual(proc_missing.returncode, 1)
+            receipt_m = self._parse_receipt(proc_missing)
+            self.assertEqual(receipt_m["verdict"], "fail")
+
+            prof_file = proj / ".engine" / "profile.json"
+            prof_file.write_text(prof_file.read_text(encoding="utf-8").replace("16.6", "NaN"), encoding="utf-8")
+            proc_nan = self._run_verifier([str(proj), "--milestone", "M0", "--json"])
+            self.assertEqual(proc_nan.returncode, 1)
+
+    def test_p1_rust_stack_adr_never_bypasses_legacy_checks_and_expanded_legacy_traps(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        p = _t3_aaa_profile(pass_cmd, language="rust")
+        p["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-rust-wgpu.md", "status": "accepted", "topic": "stack"}]
+        files = {
+            ".engine/adrs/0001-rust-wgpu.md": "# ADR-0001\n\n## Exit Ramp\nSwap wgpu backend.\n",
+            "src/rhi/legacy.cpp": "#include <glad/gl.h>\n#include <GL/gl.h>\n",
+            "src/physics/old.cpp": "#include <Box2D/Box2D.h>\n#include <PxPhysicsAPI.h>\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), p, files)
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(len(receipt["legacy_trap_check"]["violations"]), 4)
+
+    def test_p1_hlsl_bypass_guards_wgsl_empty_shaders_and_raw_glsl(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        bypass_cases = {
+            "else_dx12.hlsl": "#ifdef DX12\nfloat x;\n#else\n[[vk::push_constant]] uint g;\n#endif\n",
+            "or_expr.hlsl": "#if defined(__spirv__) || defined(DX12)\n[[vk::binding(0, 0)]] Buffer<uint> b;\n#endif\n",
+            "not_no_parens.hlsl": "#if !defined __spirv__\n[[vk::binding(1, 0)]] Buffer<uint> b;\n#endif\n",
+            "space_bracket.hlsl": "[[ vk::binding(2, 0) ]] Buffer<uint> b;\n",
+        }
+        for fname, content in bypass_cases.items():
+            with self.subTest(case=fname), tempfile.TemporaryDirectory() as tmp:
+                proj = _write_project(Path(tmp), _t3_aaa_profile(pass_cmd), {f"shaders/{fname}": content})
+                proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+                self.assertEqual(proc.returncode, 1, f"{fname} should fail guard check")
+                receipt = self._parse_receipt(proc)
+                self.assertGreaterEqual(len(receipt["shader_check"]["hygiene_violations"]), 1)
+
+        # Positive #ifndef __spirv__ ... #else branch MUST pass
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {"shaders/ifndef_else.hlsl": "#ifndef __spirv__\n#else\n[[vk::binding(0, 0)]] Buffer<uint> b;\n#endif\n"},
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # Raw GLSL rejected without ADR; empty shaders/ fails when shader_language != 'none'
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), _t3_aaa_profile(pass_cmd), {"shaders/tri.vert": "#version 450\nvoid main(){}\n"})
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), _t3_aaa_profile(pass_cmd))
+            (proj / "shaders").mkdir()
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+
+        # WGSL with missing naga under --require-shader-compilers fails
+        from unittest import mock
+        import verify_milestone as vm
+        with tempfile.TemporaryDirectory() as tmp:
+            p_wgsl = _t3_aaa_profile(pass_cmd)
+            p_wgsl["stack"]["shader_language"] = "wgsl"
+            p_wgsl["stack"]["graphics_api"] = "wgpu"
+            proj = _write_project(Path(tmp), p_wgsl, {"shaders/quad.wgsl": "@vertex fn vs() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }\n"})
+            orig_which = vm.shutil.which
+            with mock.patch.object(vm.shutil, "which", side_effect=lambda name: None if name == "naga" else orig_which(name)):
+                args = vm.argparse.Namespace(
+                    project_root=str(proj), engine_dir=None, milestone="M0",
+                    check_layers=None, module_map=None, check_shaders="shaders",
+                    compile_shaders=True, require_shader_compilers=True,
+                    check_hygiene=None, run_gates=False, timeout=10, json=True,
+                )
+                receipt = vm.verify_project(args)
+                _validate_receipt_schema(receipt, self.receipt_schema)
+                self.assertEqual(receipt["verdict"], "fail")
+                self.assertEqual(receipt["shader_check"]["compiler_runs"][0]["tool"], "naga")
+
+    def test_p1_rust_lifetimes_csharp_system_io_zig_bare_import_and_prefix_module_map(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # Rust lifetimes around block comment + pub(crate) use {core, physics}
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd, language="rust"),
+                {
+                    "crates/rhi/src/lib.rs": "fn a<'x>() {}\n/* use world::Secret; */\nfn b<'y>() {}\nuse crate::core::Arena;\n",
+                    "crates/rhi/src/bad_brace.rs": "pub(crate) use crate::{core, world};\n",
+                    "crates/core/src/lib.rs": "pub struct Arena;\n",
+                    "crates/world/src/lib.rs": "pub struct Secret;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "crates", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 1)
+            self.assertIn("bad_brace.rs", receipt["layer_check"]["violations"][0]["file"])
+
+        # C# 'using System.IO;' MUST pass even when an 'io' L1 module exists
+        with tempfile.TemporaryDirectory() as tmp:
+            p_cs = _t3_aaa_profile(pass_cmd)
+            p_cs["modules"].append({"name": "io", "layer": 1, "depends_on": ["core"], "owns_capabilities": [], "hot_path": False})
+            proj = _write_project(
+                Path(tmp),
+                p_cs,
+                {
+                    "src/editor_abi/bridge.cpp": '#include "runtime_app/main.hpp"\n',
+                    "src/editor_shell/Panel.cs": "using System.IO;\nusing Engine.Editor_Abi;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # Bare Zig @import("world") caught; @import("std") passes; undeclared runtime dep (world -> render2d) caught
+        with tempfile.TemporaryDirectory() as tmp:
+            p_zig = _t1_2d_profile(pass_cmd)
+            p_zig["stack"]["language"] = "zig"
+            proj = _write_project(
+                Path(tmp),
+                p_zig,
+                {
+                    "src/core/bad.zig": 'const std = @import("std");\nconst w = @import("world");\n',
+                    "src/world/undecl.cpp": '#include "render2d/sprite.hpp"\n',
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 2)
+
+        # Multi-segment --module-map "libs/gfx": "rhi" + failure on 0 mapped files
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "libs/gfx/dev.cpp": '#include "world/entity.hpp"\n',
+                    "unknown_dir/orphan.cpp": "int x = 1;\n",
+                },
+            )
+            map_file = Path(tmp) / "m.json"
+            map_file.write_text(json.dumps({"libs/gfx": "rhi"}), encoding="utf-8")
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "libs", "--module-map", str(map_file), "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["violations"][0]["from_module"], "rhi")
+
+            proc_unmapped = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "unknown_dir", "--json"])
+            self.assertEqual(proc_unmapped.returncode, 1)
+            receipt_u = self._parse_receipt(proc_unmapped)
+            self.assertIn("--module-map", receipt_u["layer_check"]["violations"][0]["reason"])
+
+    def test_p1_zero_flags_fails_invalid_args_and_cross_platform_split_cmd(self) -> None:
+        import verify_milestone as vm
+        self.assertEqual(
+            vm._split_cmd(r'"C:\Program Files\Python\python.exe" --flag="val with spaces" -c "ok \"quoted\""'),
+            [r"C:\Program Files\Python\python.exe", "--flag=val with spaces", "-c", 'ok "quoted"'],
+        )
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), _t1_2d_profile(pass_cmd))
+            proc_zero = self._run_verifier([str(proj), "--milestone", "M0", "--json"])
+            self.assertEqual(proc_zero.returncode, 1)
+            receipt = self._parse_receipt(proc_zero)
+            self.assertEqual(receipt["verdict"], "fail")
+            self.assertIn("no verification checks selected", receipt["errors"][0])
+
+            proc_bad_ms = self._run_verifier([str(proj), "--milestone", "bad_id", "--run-gates", "--json"])
+            self.assertEqual(proc_bad_ms.returncode, 1)
+            receipt_bad = self._parse_receipt(proc_bad_ms)
+            self.assertEqual(receipt_bad["milestone_id"], "M0")
+
+            bad_map = Path(tmp) / "badmap.json"
+            bad_map.write_text("[]", encoding="utf-8")
+            proc_bad_map = self._run_verifier([str(proj), "--check-layers", "src", "--module-map", str(bad_map), "--json"])
+            self.assertEqual(proc_bad_map.returncode, 1)
+            self._parse_receipt(proc_bad_map)
+
+    def test_r2_p1_partial_unmapped_dirs_compound_hlsl_and_compile_shaders_paths(self) -> None:
+        from unittest import mock
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # P1 #2: Partial unmapped dir alongside mapped dir MUST fail BOTH --check-layers and --check-hygiene
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "src/core/ok.cpp": "#pragma once\n",
+                    "src/renderer_typo/bad.cpp": '#include "world/leak.hpp"\nstd::shared_ptr<int> x;\n',
+                },
+            )
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json",
+            ])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["layer_check"]["status"], "fail")
+            self.assertEqual(receipt["legacy_trap_check"]["status"], "fail")
+
+        # P1 #3: Compound #if defined(DX12_FEAT) && !defined(__spirv__) ... #else [[vk::...]] MUST fail!
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "shaders/compound_else.hlsl": (
+                        "#if defined(DX12_FEAT) && !defined(__spirv__)\n"
+                        "float f;\n"
+                        "#else\n"
+                        "[[vk::push_constant]] uint g;\n"
+                        "#endif\n"
+                    )
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(receipt["shader_check"]["status"], "fail")
+
+        # P1 #1: Struct-returning HLSL VSMain + .hlsli + Slang module + dual targets via mocked dxc/slangc
+        with tempfile.TemporaryDirectory() as tmp:
+            p_dual = _t3_aaa_profile(pass_cmd)
+            p_dual["stack"]["graphics_api"] = "vulkan + dx12"
+            proj = _write_project(
+                Path(tmp),
+                p_dual,
+                {
+                    "shaders/common.hlsli": "// header\n",
+                    "shaders/tri.hlsl": "struct VSOut { float4 pos : SV_Position; };\nVSOut VSMain(uint id : SV_VertexID) { VSOut o; return o; }\n",
+                    "shaders/shared.slang": "module shared;\npublic float3 shade() { return float3(1.0); }\n",
+                    "shaders/main.slang": 'import shared;\n[shader("fragment")] float4 fragMain() : SV_Target { return float4(shade(), 1.0); }\n',
+                },
+            )
+            calls: list[list[str]] = []
+
+            def fake_run(cmd, **_kwargs):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(vm.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}" if name in {"dxc", "slangc"} else None), \
+                 mock.patch.object(vm.subprocess, "run", side_effect=fake_run):
+                args = vm.argparse.Namespace(
+                    project_root=str(proj), engine_dir=None, milestone="M0",
+                    check_layers=None, module_map=None, check_shaders="shaders",
+                    compile_shaders=True, require_shader_compilers=True,
+                    check_hygiene=None, run_gates=False, timeout=10, json=True,
+                )
+                receipt = vm.verify_project(args)
+                _validate_receipt_schema(receipt, self.receipt_schema)
+                self.assertEqual(receipt["verdict"], "pass", receipt)
+                self.assertEqual(receipt["shader_check"]["hygiene_violations"], [])
+                targets_compiled = {(r["tool"], r["target"]) for r in receipt["shader_check"]["compiler_runs"]}
+                self.assertIn(("dxc", "dxil_vs_6_6"), targets_compiled)
+                self.assertIn(("dxc", "spirv_vs_6_6"), targets_compiled)
+                self.assertIn(("slangc", "spirv"), targets_compiled)
+                self.assertIn(("slangc", "dxil"), targets_compiled)
+
+        # P2 #5 & #6 & #7: multiline Rust use/super, C# alias, Zig .zig file, PhysX5 vs PhysX3, --timeout<=0
+        with tempfile.TemporaryDirectory() as tmp:
+            p_p2 = _t3_aaa_profile(pass_cmd, language="rust")
+            p_p2["stack"]["physics"] = "physx5"
+            proj = _write_project(
+                Path(tmp),
+                p_p2,
+                {
+                    "crates/rhi/src/multi.rs": "pub(crate) use crate::{\n  core,\n  world,\n};\nuse super::audio::Mix;\n",
+                    "crates/core/src/zig_imp.zig": 'const w = @import("../world.zig");\n',
+                    "crates/editor_abi/bridge.cpp": '#include "runtime_app/main.hpp"\n',
+                    "crates/editor_shell/Alias.cs": "using W = Engine.World.Component;\n",
+                    "crates/physics/px.cpp": "#include <PxPhysicsAPI.h>\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "crates", "--check-hygiene", "crates", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            # PhysX5 declared -> PxPhysicsAPI.h allowed cleanly (0 legacy physics violations)
+            self.assertEqual(receipt["legacy_trap_check"]["status"], "pass")
+            # 4 layer violations caught: multi.rs (world, audio), zig_imp.zig (world), Alias.cs (world)
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 4, receipt["layer_check"]["violations"])
+
+            proc_to = self._run_verifier([str(proj), "--milestone", "M0", "--run-gates", "--timeout", "0", "--json"])
+            self.assertEqual(proc_to.returncode, 1)
+            self._parse_receipt(proc_to)
+
+    def test_r3_p1_pascalcase_csharp_abi_isolation_and_p2_hardening(self) -> None:
+        from unittest import mock
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # R3 P1: Idiomatic C# PascalCase EditorShell importing RuntimeApp / RenderFeatures MUST fail!
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {
+                    "src/EditorABI/Bridge.cpp": '#include "RuntimeApp/Entry.hpp"\n',
+                    "src/EditorShell/InspectorPanel.cs": "using Engine.RuntimeApp;\nusing Engine.RenderFeatures;\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 2, receipt["layer_check"]["violations"])
+
+        # R3 P1 sanity: Render2D PascalCase matches 'render2d' without spurious underscore
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t1_2d_profile(pass_cmd),
+                {
+                    "src/Core/Clock.hpp": "#pragma once\n",
+                    "src/Render2D/Batch.cpp": '#include "Core/Clock.hpp"\n',
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # R3 P2 #1, #2, #3: Empty src dir fails; defined(__spirv__) == 0 fails; <io.h> and <assimp/scene.h> pass
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _t3_aaa_profile(pass_cmd)
+            p["modules"].append({"name": "io", "layer": 1, "depends_on": ["core"], "owns_capabilities": [], "hot_path": False})
+            p["modules"].append({"name": "scene", "layer": 3, "depends_on": ["core"], "owns_capabilities": [], "hot_path": False})
+            proj = _write_project(
+                Path(tmp),
+                p,
+                {
+                    "empty_src/.keep": "",
+                    "src/core/sys.cpp": "#include <io.h>\n",
+                    "src/render_features/mesh.cpp": '#include "core/sys.hpp"\n#include <assimp/scene.h>\n',
+                    "shaders/eq_zero.hlsl": "#if defined(__spirv__) == 0\n[[vk::push_constant]] uint g;\n#endif\n",
+                },
+            )
+            proc_empty = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "empty_src", "--check-hygiene", "empty_src", "--json"])
+            self.assertEqual(proc_empty.returncode, 1)
+            r_emp = self._parse_receipt(proc_empty)
+            self.assertEqual(r_emp["layer_check"]["status"], "fail")
+            self.assertEqual(r_emp["legacy_trap_check"]["status"], "fail")
+
+            proc_sys = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc_sys.returncode, 0, proc_sys.stdout)
+
+            proc_hlsl = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc_hlsl.returncode, 1)
+
+        # R3 P2 #4, #5: Slang `implementing` skipped cleanly; timeout in compiler returns fail receipt instead of crash
+        with tempfile.TemporaryDirectory() as tmp:
+            p_s = _t3_aaa_profile(pass_cmd)
+            proj = _write_project(
+                Path(tmp),
+                p_s,
+                {"shaders/impl.slang": "implementing shared;\nfloat helper() { return 0.5; }\n"},
+            )
+            with mock.patch.object(vm.shutil, "which", return_value="/usr/bin/slangc"):
+                args = vm.argparse.Namespace(
+                    project_root=str(proj), engine_dir=None, milestone="M0",
+                    check_layers=None, module_map=None, check_shaders="shaders",
+                    compile_shaders=True, require_shader_compilers=True,
+                    check_hygiene=None, run_gates=False, timeout=10, json=True,
+                )
+                receipt = vm.verify_project(args)
+                _validate_receipt_schema(receipt, self.receipt_schema)
+                self.assertEqual(receipt["verdict"], "pass")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                _t3_aaa_profile(pass_cmd),
+                {"shaders/v.hlsl": "float4 VSMain() : SV_Position { return float4(0,0,0,1); }\n"},
+            )
+            with mock.patch.object(vm.shutil, "which", return_value="/usr/bin/dxc"), \
+                 mock.patch.object(vm.subprocess, "run", side_effect=subprocess.TimeoutExpired("dxc", 15)):
+                args = vm.argparse.Namespace(
+                    project_root=str(proj), engine_dir=None, milestone="M0",
+                    check_layers=None, module_map=None, check_shaders="shaders",
+                    compile_shaders=True, require_shader_compilers=True,
+                    check_hygiene=None, run_gates=False, timeout=10, json=True,
+                )
+                receipt = vm.verify_project(args)
+                _validate_receipt_schema(receipt, self.receipt_schema)
+                self.assertEqual(receipt["verdict"], "fail")
+                self.assertEqual(receipt["shader_check"]["compiler_runs"][0]["status"], "fail")
+
+    def test_r4_live_dxc_slangc_and_p2_rust_csharp_multidir_hardening(self) -> None:
+        import shutil
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # R4 P1 #1 & #2 via live dxc + slangc when present on host (skipped cleanly only if absent in CI)
+        if shutil.which("slangc") and shutil.which("dxc"):
+            with tempfile.TemporaryDirectory() as tmp:
+                p_live = _t3_aaa_profile(pass_cmd)
+                p_live["stack"]["graphics_api"] = "vulkan + dx12"
+                proj = _write_project(
+                    Path(tmp),
+                    p_live,
+                    {
+                        "shaders/shared.slang": "module shared;\npublic float3 shade() { return float3(1.0); }\n",
+                        "shaders/vis.slang": 'import shared;\n[shader("fragment")] float4 fragMain() : SV_Target { return float4(shade(), 1.0); }\n',
+                        "shaders/mesh_and_comp.hlsl": (
+                            'struct PC { uint x; };\n'
+                            '#if defined(__spirv__)\n[[vk::push_constant]] PC g_pc;\n#endif\n'
+                            'struct MeshOut { float4 pos : SV_Position; };\n'
+                            '[outputtopology("triangle")]\n'
+                            '[numthreads(1, 1, 1)]\n'
+                            'void MSMain(out vertices MeshOut verts[3], out indices uint3 tris[1]) { SetMeshOutputCounts(3, 1); verts[0].pos = float4(0,0,0,1); verts[1].pos = float4(1,0,0,1); verts[2].pos = float4(0,1,0,1); tris[0] = uint3(0,1,2); }\n'
+                            '[numthreads(1, 1, 1)]\n'
+                            'void CSMain(uint3 dtid : SV_DispatchThreadID) {}\n'
+                        ),
+                    },
+                )
+                proc = self._run_verifier([
+                    str(proj), "--milestone", "M0", "--check-shaders", "shaders",
+                    "--compile-shaders", "--require-shader-compilers", "--json",
+                ])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                receipt = self._parse_receipt(proc)
+                self.assertEqual(receipt["verdict"], "pass", receipt)
+                tgts = {(r["tool"], r["target"], r["status"]) for r in receipt["shader_check"]["compiler_runs"]}
+                self.assertIn(("slangc", "dxil", "pass"), tgts)
+                self.assertIn(("slangc", "spirv", "pass"), tgts)
+                self.assertIn(("dxc", "dxil_ms_6_6", "pass"), tgts)
+                self.assertIn(("dxc", "dxil_cs_6_6", "pass"), tgts)
+                self.assertIn(("dxc", "spirv_cs_6_6", "pass"), tgts)
+
+        # R4 P2 #1, #2, #3, #4, #5, #8: Rust ns::{core,world} & ::world & two use on one line;
+        # C# third-party Silk.NET.Core does NOT false-trigger while Engine.World catches bypass;
+        # multi-dir --check-layers + --check-hygiene; BulletDynamics legacy trap; _split_cmd empty ""
+        self.assertEqual(vm._split_cmd('cmd "" --flag=1'), ["cmd", "", "--flag=1"])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _t3_aaa_profile(pass_cmd, language="rust")
+            p["modules"].append({"name": "input", "layer": 0, "depends_on": [], "owns_capabilities": [], "hot_path": False})
+            proj = _write_project(
+                Path(tmp),
+                p,
+                {
+                    "src/rhi/multi_stmt.rs": "use core::A; use world::B;\nuse ::audio::Sfx;\nuse engine::{core, physics};\n",
+                    "src/physics/b.cpp": "#include <BulletDynamics/Dynamics/btDiscreteDynamicsWorld.h>\n",
+                    "editor/editor_shell/Ok.cs": "using Silk.NET.Core;\nusing Avalonia.Input;\nusing Vanguard3D.EditorAbi;\n",
+                },
+            )
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0",
+                "--check-layers", "src", "editor",
+                "--check-hygiene", "src", "editor",
+                "--json",
+            ])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            # Only Rust violations (world, audio, physics) — ZERO C# false positives!
+            layer_files = [Path(v["file"]).name for v in receipt["layer_check"]["violations"]]
+            self.assertTrue(all(f == "multi_stmt.rs" for f in layer_files), receipt["layer_check"]["violations"])
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 3)
+            self.assertEqual(receipt["legacy_trap_check"]["violations"][0]["pattern"], "legacy_physics_api")
+
+    def test_completeness_physx_throw_rust_alias_and_shader_targets(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+        # bare stack.physics='physx' allows <PxPhysicsAPI.h>, whereas 'jolt' fails;
+        # C++ throw in hot_path fails while C# throw and cold-path C++ throw pass;
+        # Rust `use world as w;` alias is caught by layer check.
+        p = _t3_aaa_profile(pass_cmd, language="c++23")
+        p["stack"]["physics"] = "physx"
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p,
+                {
+                    "src/physics/phys.cpp": "#include <PxPhysicsAPI.h>\n",
+                    "src/world/tick.cpp": "void tick() { throw 1; }\n",
+                    "src/runtime_app/cold.cpp": "void load() { throw 1; }\n",
+                    "editor/editor_shell/Ui.cs": "void Check() { throw new Exception(); }\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "editor", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            self.assertEqual(len(receipt["legacy_trap_check"]["violations"]), 1)
+            self.assertEqual(receipt["legacy_trap_check"]["violations"][0]["pattern"], "cpp_exceptions")
+            self.assertEqual(Path(receipt["legacy_trap_check"]["violations"][0]["file"]).name, "tick.cpp")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p_rust = _t3_aaa_profile(pass_cmd, language="rust")
+            proj_r = _write_project(
+                Path(tmp),
+                p_rust,
+                {"src/rhi/alias.rs": "use world as w;\nuse crate::{core, physics as phys};\n"},
+            )
+            proc_r = self._run_verifier([str(proj_r), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc_r.returncode, 1)
+            receipt_r = self._parse_receipt(proc_r)
+            targets = sorted(v["to_module"] for v in receipt_r["layer_check"]["violations"])
+            self.assertEqual(targets, ["physics", "world"])
+
+        import verify_milestone as vm
+        self.assertIn(("wgsl", ["-target", "wgsl"]), vm._select_shader_targets("wgpu", ".slang"))
+        self.assertEqual(vm._select_shader_targets("webgpu", ".slang"), [("wgsl", ["-target", "wgsl"])])
+        self.assertEqual(vm._select_shader_targets("metal", ".hlsl"), [("dxil", [])])
+
+
+if __name__ == "__main__":
+    unittest.main()

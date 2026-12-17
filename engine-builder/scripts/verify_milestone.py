@@ -1,0 +1,1038 @@
+#!/usr/bin/env python3
+"""Profile-aware milestone verification, layer boundary guard, shader hygiene, and gate runner."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".rs", ".zig", ".cs"}
+CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
+SHADER_EXTS = {".hlsl", ".hlsli", ".slang", ".wgsl", ".glsl", ".vert", ".frag", ".comp"}
+RAW_GLSL_EXTS = {".glsl", ".vert", ".frag", ".comp"}
+
+CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+RUST_USE_START_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]+\))?\s+)?use\s+(.+)$")
+RUST_MOD_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]+\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+ZIG_IMPORT_RE = re.compile(r'@import\(\s*"([^"]+)"\s*\)')
+CSHARP_USING_RE = re.compile(
+    r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*;"
+)
+STD_CSHARP_ROOTS = {"system", "microsoft", "unityengine", "godot"}
+
+VK_ATTR_RE = re.compile(r"\[\[\s*vk::[^\]]+\]\]")
+PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
+SPIRV_IDENT_RE = re.compile(r"\b__spirv__\b")
+
+HOT_PATH_TRAPS = [
+    ("std::shared_ptr", re.compile(r"\bstd::(?:shared_ptr|make_shared)\b"), "heap-allocated refcounting prohibited on hot_path=true module"),
+    ("std::mutex", re.compile(r"\bstd::(?:recursive_)?mutex\b"), "blocking mutex lock prohibited on hot_path=true module"),
+    ("malloc_realloc", re.compile(r"\b(?:malloc|calloc|realloc)\s*\("), "general heap allocation prohibited on hot_path=true module"),
+]
+CPP_HOT_PATH_TRAPS = [
+    ("cpp_exceptions", re.compile(r"\bthrow\b"), "C++ exception throwing prohibited on hot_path=true module"),
+]
+LEGACY_RENDER_TRAP_RE = re.compile(
+    r'#\s*include\s*[<"](?:GL/glew\.h|GL/gl\.h|glad/glad\.h|glad/gl\.h|d3d11\.h)[>"]',
+    re.IGNORECASE,
+)
+LEGACY_BULLET_BOX_RE = re.compile(
+    r'#\s*include\s*[<"](?:btBulletDynamicsCommon\.h|(?:bullet|BulletDynamics|BulletCollision|LinearMath)/[^">]+|Box2D/Box2D\.h)[>"]',
+)
+PHYSX_HEADER_RE = re.compile(r'#\s*include\s*[<"]PxPhysicsAPI\.h[>"]')
+LEGACY_GAPI_DECL_RE = re.compile(r"\b(?:opengl(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
+LEGACY_PHYS_DECL_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v2)\b", re.IGNORECASE)
+MODERN_PHYSX_DECL_RE = re.compile(r"\bphysx(?![\s_-]*[123]\b)(?:[\s_-]*(?:4|5))?\b", re.IGNORECASE)
+LEGACY_SHADER_DECL_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
+MILESTONE_ID_RE = re.compile(r"^M[0-9]+\Z")
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant '{token}' is not allowed")
+
+
+def _strip_comments_preserve_lines(text: str, ext: str = "") -> str:
+    """State-machine comment stripper safe against Rust lifetimes and strings."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_block = False
+    in_line = False
+    in_dq = False
+    in_sq = False
+
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if in_line:
+            if ch == "\n":
+                in_line = False
+                out.append("\n")
+            else:
+                out.append(" ")
+            i += 1
+        elif in_block:
+            if ch == "*" and nxt == "/":
+                out.extend((" ", " "))
+                in_block = False
+                i += 2
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif in_dq:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+            elif ch == '"':
+                in_dq = False
+                i += 1
+            else:
+                i += 1
+        elif in_sq:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+            elif ch == "'" or ch == "\n":
+                in_sq = False
+                i += 1
+            else:
+                i += 1
+        else:
+            if ch == "/" and nxt == "/":
+                out.extend((" ", " "))
+                in_line = True
+                i += 2
+            elif ch == "/" and nxt == "*":
+                out.extend((" ", " "))
+                in_block = True
+                i += 2
+            elif ch == '"':
+                in_dq = True
+                out.append(ch)
+                i += 1
+            elif ch == "'":
+                if ext == ".rs":
+                    is_char = (
+                        (i + 2 < n and text[i + 2] == "'" and text[i + 1] not in {"\\", "\n"})
+                        or (i + 3 < n and text[i + 1] == "\\" and text[i + 3] == "'")
+                    )
+                    if is_char:
+                        in_sq = True
+                else:
+                    in_sq = True
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
+def _resolve_path(root: Path, raw: str) -> Path:
+    p = Path(raw)
+    return p if p.is_absolute() else (root / p)
+
+
+def _load_profile(engine_dir: Path) -> tuple[dict[str, Any] | None, list[str]]:
+    profile_path = engine_dir / "profile.json"
+    if not profile_path.is_file():
+        return None, [f"missing profile.json at {profile_path}"]
+    try:
+        profile = json.loads(profile_path.read_text(encoding="utf-8"), parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return None, [f"invalid profile.json: {exc}"]
+
+    if not isinstance(profile, dict):
+        return None, ["profile.json root must be an object"]
+    expected_types = {
+        "project_name": str,
+        "capabilities": dict,
+        "stack": dict,
+        "modules": list,
+        "milestones": list,
+        "adrs": list,
+    }
+    for key, typ in expected_types.items():
+        if key not in profile or not isinstance(profile[key], typ):
+            return None, [f"profile.json missing or invalid '{key}' ({typ.__name__})"]
+    for skey in ("graphics_api", "shader_language", "physics"):
+        if not isinstance(profile["stack"].get(skey), str):
+            return None, [f"profile.json stack.{skey} must be a string"]
+
+    seen_mods: set[str] = set()
+    for mod in profile["modules"]:
+        if not isinstance(mod, dict):
+            return None, ["profile.json modules items must be objects"]
+        name = mod.get("name", "")
+        layer = mod.get("layer")
+        if not isinstance(name, str) or not name or not isinstance(layer, int) or isinstance(layer, bool) or not (0 <= layer <= 6):
+            return None, [f"invalid module entry '{name}' layer '{layer}'"]
+        if not isinstance(mod.get("depends_on", []), list):
+            return None, [f"module '{name}' depends_on must be a list"]
+        if name in seen_mods:
+            return None, [f"duplicate module '{name}'"]
+        seen_mods.add(name)
+
+    for ms in profile["milestones"]:
+        if not isinstance(ms, dict) or not isinstance(ms.get("id"), str):
+            return None, ["profile.json milestones items must be objects with string 'id'"]
+        gates = ms.get("headless_gates", [])
+        if not isinstance(gates, list) or not all(isinstance(g, str) for g in gates):
+            return None, [f"milestone '{ms.get('id')}' headless_gates must be a list of strings"]
+    for adr in profile["adrs"]:
+        if not isinstance(adr, dict) or not isinstance(adr.get("topic"), str) or not isinstance(adr.get("status"), str):
+            return None, ["profile.json adrs items must be objects with string 'topic' and 'status'"]
+    return profile, []
+
+
+def _normalize_key(name: str) -> str:
+    """Normalize snake_case, kebab-case, and PascalCase/CamelCase identifiers (keeping Render2D -> render2d)."""
+    s = re.sub(r"([a-z])([A-Z])", r"\1_\2", name.strip())
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", s)
+    return re.sub(r"[-_.]+", "_", s).lower()
+
+
+def _build_module_lookup(
+    profile: dict[str, Any], custom_map: dict[str, str] | None
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[tuple[tuple[str, ...], str]]]:
+    mods_by_name = {m["name"]: m for m in profile["modules"]}
+    seg_to_mod: dict[str, str] = {_normalize_key(m["name"]): m["name"] for m in profile["modules"]}
+    prefix_to_mod: list[tuple[tuple[str, ...], str]] = []
+    for folder, mod_name in (custom_map or {}).items():
+        if mod_name not in mods_by_name:
+            continue
+        parts = tuple(_normalize_key(p) for p in Path(folder).parts if p not in {"", "."})
+        if len(parts) > 1:
+            prefix_to_mod.append((parts, mod_name))
+        elif len(parts) == 1:
+            seg_to_mod[parts[0]] = mod_name
+    prefix_to_mod.sort(key=lambda item: len(item[0]), reverse=True)
+    return mods_by_name, seg_to_mod, prefix_to_mod
+
+
+def _infer_file_module(
+    rel_path: Path,
+    project_rel_path: Path,
+    seg_to_mod: dict[str, str],
+    prefix_to_mod: list[tuple[tuple[str, ...], str]],
+) -> str | None:
+    for candidate in (project_rel_path, rel_path):
+        dir_parts = tuple(_normalize_key(p) for p in candidate.parts[:-1])
+        for prefix, mod_name in prefix_to_mod:
+            if len(dir_parts) >= len(prefix) and dir_parts[: len(prefix)] == prefix:
+                return mod_name
+    for candidate in (rel_path, project_rel_path):
+        for part in (_normalize_key(p) for p in candidate.parts[:-1]):
+            if part in seg_to_mod:
+                return seg_to_mod[part]
+    return None
+
+
+def _match_import_path(
+    raw_path: str,
+    seg_to_mod: dict[str, str],
+    prefix_to_mod: list[tuple[tuple[str, ...], str]],
+    *,
+    allow_stem: bool = False,
+) -> list[str]:
+    p = Path(raw_path)
+    norm_dirs = tuple(_normalize_key(part) for part in p.parts[:-1] if part not in {".", ".."})
+    for prefix, mod_name in prefix_to_mod:
+        for start in range(len(norm_dirs) - len(prefix) + 1):
+            if norm_dirs[start : start + len(prefix)] == prefix:
+                return [mod_name]
+    hits: list[str] = []
+    for seg in norm_dirs:
+        if seg in seg_to_mod:
+            hits.append(seg_to_mod[seg])
+    if allow_stem and not hits and p.stem:
+        stem_norm = _normalize_key(p.stem)
+        if stem_norm not in {"std", "builtin", "root"} and stem_norm in seg_to_mod:
+            hits.append(seg_to_mod[stem_norm])
+    return hits
+
+
+def _parse_rust_use_body(body: str, seg_to_mod: dict[str, str]) -> list[str]:
+    targets: list[str] = []
+    stripped = body.strip().rstrip(";").strip()
+    if stripped.startswith("::"):
+        stripped = stripped[2:].strip()
+    for prefix in ("crate::", "super::", "self::"):
+        while stripped.startswith(prefix):
+            stripped = stripped[len(prefix):]
+
+    def _collect(expr: str) -> None:
+        expr = expr.strip()
+        if expr.startswith("::"):
+            expr = expr[2:].strip()
+        if "{" in expr and "}" in expr:
+            head, brace = expr.split("{", 1)
+            head_norm = _normalize_key(head.strip(":").split("::")[0]) if head.strip(":") else ""
+            if head_norm and head_norm in seg_to_mod:
+                targets.append(seg_to_mod[head_norm])
+            inner = brace.rsplit("}", 1)[0]
+            for item in inner.split(","):
+                item_head = re.split(r"\s+as\s+", item.strip(), maxsplit=1)[0].strip()
+                item_seg = _normalize_key(item_head.split("::")[0])
+                if item_seg in seg_to_mod:
+                    targets.append(seg_to_mod[item_seg])
+        else:
+            expr_head = re.split(r"\s+as\s+", expr, maxsplit=1)[0].strip()
+            seg = expr_head.split("::")[0].strip()
+            norm = _normalize_key(seg)
+            if norm in seg_to_mod:
+                targets.append(seg_to_mod[norm])
+
+    _collect(stripped)
+    return targets
+
+
+def _iter_source_imports(
+    cleaned: str,
+    ext: str,
+    seg_to_mod: dict[str, str],
+    prefix_to_mod: list[tuple[tuple[str, ...], str]],
+    project_root_ns: set[str],
+) -> list[tuple[int, str]]:
+    found: list[tuple[int, str]] = []
+    lines = cleaned.splitlines()
+    if ext == ".rs":
+        use_buf: list[str] = []
+        use_start = 0
+        for lineno, line in enumerate(lines, start=1):
+            if use_buf:
+                if ";" in line:
+                    head_part, remainder = line.split(";", 1)
+                    use_buf.append(head_part.strip())
+                    for tgt in _parse_rust_use_body(" ".join(use_buf), seg_to_mod):
+                        found.append((use_start, tgt))
+                    use_buf.clear()
+                    # Fall through to handle any trailing `;`-separated statements on the same line
+                    tail_line = remainder
+                else:
+                    use_buf.append(line.strip())
+                    continue
+            else:
+                tail_line = line
+
+            parts = [p.strip() for p in tail_line.split(";")]
+            trailing_unclosed = tail_line and not tail_line.rstrip().endswith(";")
+            for idx, part in enumerate(parts):
+                if not part:
+                    continue
+                is_last_unclosed = trailing_unclosed and idx == len(parts) - 1
+                m = RUST_USE_START_RE.match(part)
+                if m:
+                    rest = m.group(1)
+                    if is_last_unclosed:
+                        use_buf = [rest.strip()]
+                        use_start = lineno
+                    else:
+                        for tgt in _parse_rust_use_body(rest, seg_to_mod):
+                            found.append((lineno, tgt))
+                    continue
+                if not is_last_unclosed:
+                    m2 = RUST_MOD_RE.match(part + ";")
+                    if m2:
+                        norm = _normalize_key(m2.group(1))
+                        if norm in seg_to_mod:
+                            found.append((lineno, seg_to_mod[norm]))
+        return found
+
+    for lineno, line in enumerate(lines, start=1):
+        if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}:
+            m = CPP_INCLUDE_RE.match(line)
+            if m:
+                for tgt in _match_import_path(m.group(2), seg_to_mod, prefix_to_mod, allow_stem=False):
+                    found.append((lineno, tgt))
+        elif ext == ".zig":
+            for raw_imp in ZIG_IMPORT_RE.findall(line):
+                for tgt in _match_import_path(raw_imp, seg_to_mod, prefix_to_mod, allow_stem=True):
+                    found.append((lineno, tgt))
+        elif ext == ".cs":
+            m = CSHARP_USING_RE.match(line)
+            if m:
+                raw_segs = m.group(1).split(".")
+                first_norm = _normalize_key(raw_segs[0])
+                if raw_segs[0].lower() in STD_CSHARP_ROOTS:
+                    continue
+                # Match direct module roots (`using World;`) OR project/engine-rooted namespaces (`using Engine.World;`)
+                # so third-party libraries like `using Silk.NET.Core;` or `using Avalonia.Input;` don't false-trigger.
+                if first_norm in seg_to_mod:
+                    found.append((lineno, seg_to_mod[first_norm]))
+                elif first_norm in project_root_ns:
+                    for seg in raw_segs[1:]:
+                        norm = _normalize_key(seg)
+                        if norm in seg_to_mod:
+                            found.append((lineno, seg_to_mod[norm]))
+    return found
+
+
+def run_layer_check(
+    src_roots: list[Path],
+    project_root: Path,
+    profile: dict[str, Any],
+    custom_map: dict[str, str] | None,
+) -> dict[str, Any]:
+    mods_by_name, seg_to_mod, prefix_to_mod = _build_module_lookup(profile, custom_map)
+    editor_mode = profile["capabilities"].get("editor")
+    project_root_ns = {"engine", _normalize_key(profile["project_name"])}
+    violations: list[dict[str, Any]] = []
+    observed_edges: dict[str, list[tuple[str, str, int]]] = {m: [] for m in mods_by_name}
+    files_scanned = 0
+
+    for src_root in src_roots:
+        if not src_root.is_dir():
+            violations.append({
+                "file": str(src_root), "line": 1, "from_module": "unknown", "from_layer": 0,
+                "to_module": "unknown", "to_layer": 0, "reason": f"source directory not found: {src_root}",
+            })
+            continue
+
+        root_files = 0
+        for path in sorted(src_root.rglob("*")):
+            ext = path.suffix.lower()
+            if not path.is_file() or ext not in SOURCE_EXTS:
+                continue
+            files_scanned += 1
+            root_files += 1
+            rel = path.relative_to(src_root)
+            try:
+                proj_rel = path.relative_to(project_root)
+            except ValueError:
+                proj_rel = rel
+            from_mod = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod)
+            if not from_mod:
+                violations.append({
+                    "file": str(rel.as_posix()), "line": 1,
+                    "from_module": "unknown", "from_layer": 0,
+                    "to_module": "unknown", "to_layer": 0,
+                    "reason": "unmapped module path: directory matches no declared profile.json module (pass --module-map)",
+                })
+                continue
+            from_info = mods_by_name[from_mod]
+            from_layer = from_info["layer"]
+            declared_deps = set(from_info.get("depends_on", []))
+            cleaned = _strip_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"), ext)
+
+            for lineno, to_mod in _iter_source_imports(cleaned, ext, seg_to_mod, prefix_to_mod, project_root_ns):
+                if to_mod == from_mod:
+                    continue
+                to_layer = mods_by_name[to_mod]["layer"]
+                observed_edges[from_mod].append((to_mod, str(rel.as_posix()), lineno))
+                if to_layer > from_layer:
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno,
+                        "from_module": from_mod, "from_layer": from_layer,
+                        "to_module": to_mod, "to_layer": to_layer,
+                        "reason": f"upward layer dependency: '{from_mod}' (L{from_layer}) imports '{to_mod}' (L{to_layer})",
+                    })
+                elif from_layer == 6 and editor_mode == "c_abi_external" and to_layer != 5:
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno,
+                        "from_module": from_mod, "from_layer": from_layer,
+                        "to_module": to_mod, "to_layer": to_layer,
+                        "reason": f"C-ABI editor bypass: L6 '{from_mod}' may import only L5 ABI modules, not '{to_mod}' (L{to_layer})",
+                    })
+                elif to_mod not in declared_deps:
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno,
+                        "from_module": from_mod, "from_layer": from_layer,
+                        "to_module": to_mod, "to_layer": to_layer,
+                        "reason": f"undeclared module import: '{from_mod}' imports '{to_mod}' outside profile.json depends_on",
+                    })
+
+        if root_files == 0:
+            violations.append({
+                "file": str(src_root), "line": 1, "from_module": "unknown", "from_layer": 0,
+                "to_module": "unknown", "to_layer": 0, "reason": f"no source files found under {src_root}",
+            })
+
+    state: dict[str, int] = {}
+
+    def dfs(node: str, trail: list[str]) -> None:
+        state[node] = 1
+        for nxt, fpath, lno in observed_edges.get(node, []):
+            if state.get(nxt) == 1:
+                cycle = " -> ".join(trail[trail.index(nxt):] + [nxt]) if nxt in trail else f"{node} -> {nxt}"
+                violations.append({
+                    "file": fpath, "line": lno, "from_module": node, "from_layer": mods_by_name[node]["layer"],
+                    "to_module": nxt, "to_layer": mods_by_name[nxt]["layer"],
+                    "reason": f"source import cycle detected ({cycle})",
+                })
+            elif state.get(nxt, 0) == 0:
+                dfs(nxt, trail + [nxt])
+        state[node] = 2
+
+    for mod_name in mods_by_name:
+        if state.get(mod_name, 0) == 0:
+            dfs(mod_name, [mod_name])
+
+    return {"status": "fail" if violations else "pass", "files_scanned": files_scanned, "violations": violations}
+
+
+def _classify_if_expr(expr: str) -> str:
+    """Return 'spirv_only', 'not_spirv' (pure negation only), or 'other' for HLSL preprocessor expressions."""
+    s = expr.strip()
+    if not SPIRV_IDENT_RE.search(s) or any(op in s for op in ("||", "==", "!=", "^", "<", ">")):
+        return "other"
+    if re.fullmatch(r"!\s*(?:defined\s*(?:\(\s*__spirv__\s*\)|\s+__spirv__)|\(\s*__spirv__\s*\)|__spirv__)", s):
+        return "not_spirv"
+    conjuncts = [c.strip() for c in s.split("&&")]
+    has_pos_spirv = any(
+        re.fullmatch(r"(?:\(\s*)?(?:defined\s*(?:\(\s*__spirv__\s*\)|\s+__spirv__)|__spirv__)(?:\s*\))?", c)
+        for c in conjuncts
+    )
+    if has_pos_spirv and all(
+        (not SPIRV_IDENT_RE.search(c))
+        or re.fullmatch(r"(?:\(\s*)?(?:defined\s*(?:\(\s*__spirv__\s*\)|\s+__spirv__)|__spirv__)(?:\s*\))?", c)
+        for c in conjuncts
+    ):
+        return "spirv_only"
+    return "other"
+
+
+def _check_hlsl_spirv_guards(shader_path: Path, rel_str: str) -> list[dict[str, Any]]:
+    cleaned = _strip_comments_preserve_lines(shader_path.read_text(encoding="utf-8", errors="replace"), ".hlsl")
+    violations: list[dict[str, Any]] = []
+    guard_stack: list[str] = []
+
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        pp = PP_DIRECTIVE_RE.match(line)
+        if pp:
+            kind, expr = pp.group(1).lower(), pp.group(2)
+            if kind == "if":
+                guard_stack.append(_classify_if_expr(expr))
+            elif kind == "ifdef":
+                guard_stack.append("spirv_only" if re.fullmatch(r"\s*__spirv__\s*", expr) else "other")
+            elif kind == "ifndef":
+                guard_stack.append("not_spirv" if re.fullmatch(r"\s*__spirv__\s*", expr) else "other")
+            elif kind == "elif" and guard_stack:
+                guard_stack[-1] = _classify_if_expr(expr)
+            elif kind == "else" and guard_stack:
+                guard_stack[-1] = "spirv_only" if guard_stack[-1] == "not_spirv" else "other"
+            elif kind == "endif" and guard_stack:
+                guard_stack.pop()
+            continue
+
+        if VK_ATTR_RE.search(line) and "spirv_only" not in guard_stack:
+            violations.append({
+                "file": rel_str,
+                "line": lineno,
+                "reason": "[[vk::...]] attribute outside positive __spirv__ guard fails DXIL dxc -WX builds",
+            })
+    return violations
+
+
+def _detect_hlsl_entries(cleaned_text: str) -> list[tuple[str, str]]:
+    """Detect (shader_model, entry_name) across mixed HLSL shader stages using per-function attributes."""
+    entries: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(model: str, func: str) -> None:
+        if (model, func) not in seen:
+            seen.add((model, func))
+            entries.append((model, func))
+
+    # Match leading attribute block + return type + function name
+    attr_fn_re = re.compile(
+        r"((?:\[[^\]]+\][\s\r\n]*)+)\b([A-Za-z_][A-Za-z0-9_<>,\s]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+    )
+    stage_map = {
+        "vertex": "vs_6_6", "pixel": "ps_6_6", "fragment": "ps_6_6",
+        "compute": "cs_6_6", "mesh": "ms_6_6", "amplification": "as_6_6",
+        "raygeneration": "lib_6_6", "closesthit": "lib_6_6", "miss": "lib_6_6",
+        "anyhit": "lib_6_6", "intersection": "lib_6_6", "callable": "lib_6_6",
+    }
+    for m in attr_fn_re.finditer(cleaned_text):
+        attrs, func = m.group(1), m.group(3)
+        sh = re.search(r'\[shader\(\s*"([A-Za-z]+)"\s*\)\]', attrs, re.IGNORECASE)
+        if sh and sh.group(1).lower() in stage_map:
+            add(stage_map[sh.group(1).lower()], func)
+        elif "[numthreads(" in attrs:
+            add("ms_6_6" if "[outputtopology(" in attrs else "cs_6_6", func)
+
+    for name, model in (("CSMain", "cs_6_6"), ("VSMain", "vs_6_6"), ("PSMain", "ps_6_6"), ("MSMain", "ms_6_6"), ("ASMain", "as_6_6")):
+        if re.search(rf"\b[A-Za-z_][A-Za-z0-9_<>]*\s+{name}\s*\(", cleaned_text):
+            add(model, name)
+    return entries
+
+
+def _select_shader_targets(gapi: str, ext: str) -> list[tuple[str, list[str]]]:
+    has_vk = ("vulkan" in gapi or "sdl_gpu" in gapi or "wgpu" in gapi)
+    has_wgpu = ("wgpu" in gapi or "webgpu" in gapi)
+    has_dx = ("dx12" in gapi or "d3d12" in gapi or "sdl_gpu" in gapi)
+    has_mtl = "metal" in gapi
+    if ext == ".slang":
+        slang_tgts: list[tuple[str, list[str]]] = []
+        if has_vk:
+            slang_tgts.append(("spirv", ["-target", "spirv"]))
+        if has_wgpu:
+            slang_tgts.append(("wgsl", ["-target", "wgsl"]))
+        if has_dx:
+            slang_tgts.append(("dxil", ["-target", "dxil", "-profile", "sm_6_6"]))
+        if has_mtl:
+            slang_tgts.append(("metal", ["-target", "metal"]))
+        return slang_tgts or [("spirv", ["-target", "spirv"])]
+    dxc_tgts: list[tuple[str, list[str]]] = []
+    if has_dx or not has_vk:
+        dxc_tgts.append(("dxil", []))
+    if has_vk:
+        dxc_tgts.append(("spirv", ["-spirv", "-fspv-target-env=vulkan1.3"]))
+    return dxc_tgts
+
+
+def _exec_shader_tool(tool: str, target: str, cmd: list[str], rel_str: str) -> dict[str, Any]:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
+        return {
+            "tool": tool, "target": target, "file": rel_str,
+            "status": "pass" if proc.returncode == 0 else "fail",
+            "stderr": proc.stderr.strip()[:400],
+        }
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "tool": tool, "target": target, "file": rel_str,
+            "status": "fail", "stderr": str(exc)[:400],
+        }
+
+
+def _maybe_compile_shader(
+    shader_path: Path, rel_str: str, shader_dir: Path, profile: dict[str, Any], require_compilers: bool
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    runs: list[dict[str, Any]] = []
+    hygiene: list[dict[str, Any]] = []
+    ext = shader_path.suffix.lower()
+    if ext == ".hlsli":
+        return hygiene, runs
+    cleaned = _strip_comments_preserve_lines(shader_path.read_text(encoding="utf-8", errors="replace"), ext)
+    gapi = profile["stack"]["graphics_api"].lower()
+
+    if ext == ".wgsl":
+        naga = shutil.which("naga")
+        if not naga:
+            runs.append({
+                "tool": "naga", "target": "wgsl", "file": rel_str,
+                "status": "fail" if require_compilers else "skipped_not_installed",
+                "stderr": "naga CLI not found in PATH",
+            })
+        else:
+            runs.append(_exec_shader_tool("naga", "wgsl", [naga, str(shader_path)], rel_str))
+    elif ext == ".slang":
+        is_module = bool(re.search(r"^\s*(?:export\s+module|implementing)\s+[A-Za-z_]|^\s*module\s+[A-Za-z_]", cleaned, re.MULTILINE))
+        slang_entries = re.findall(
+            r'\[shader\(\s*"[A-Za-z]+"\s*\)\](?:[\s\r\n]*\[[^\]]+\])*[\s\r\n]+[A-Za-z_][A-Za-z0-9_<>,\s]*?\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(',
+            cleaned,
+        )
+        if not slang_entries and "[shader(" not in cleaned:
+            if is_module:
+                return hygiene, runs
+            hygiene.append({"file": rel_str, "line": 1, "reason": "no [shader(...)] entry or module/implementing declaration found for Slang"})
+            return hygiene, runs
+        targets = _select_shader_targets(gapi, ".slang")
+        slangc = shutil.which("slangc")
+        if not slangc:
+            for tgt_name, _ in targets:
+                runs.append({
+                    "tool": "slangc", "target": tgt_name, "file": rel_str,
+                    "status": "fail" if require_compilers else "skipped_not_installed",
+                    "stderr": "slangc not found in PATH",
+                })
+        else:
+            entries_or_none = slang_entries or [""]
+            with tempfile.TemporaryDirectory() as tmp:
+                for idx, func in enumerate(entries_or_none):
+                    for tgt_name, flags in targets:
+                        out_bin = Path(tmp) / f"out_{idx}.{tgt_name}"
+                        entry_flags = ["-entry", func] if func else []
+                        cmd = [slangc, str(shader_path), "-I", str(shader_dir), *flags, *entry_flags, "-o", str(out_bin)]
+                        runs.append(_exec_shader_tool("slangc", tgt_name, cmd, rel_str))
+    elif ext == ".hlsl":
+        entries = _detect_hlsl_entries(cleaned)
+        if not entries:
+            hygiene.append({"file": rel_str, "line": 1, "reason": "no detectable HLSL stage/entry point for dxc compilation"})
+            return hygiene, runs
+        targets = _select_shader_targets(gapi, ".hlsl")
+        dxc = shutil.which("dxc")
+        if not dxc:
+            for model, _ in entries:
+                for tgt_name, _ in targets:
+                    if model == "lib_6_6" and tgt_name == "spirv":
+                        continue
+                    runs.append({
+                        "tool": "dxc", "target": f"{tgt_name}_{model}", "file": rel_str,
+                        "status": "fail" if require_compilers else "skipped_not_installed",
+                        "stderr": "dxc not found in PATH",
+                    })
+            return hygiene, runs
+        with tempfile.TemporaryDirectory() as tmp:
+            for model, entry in entries:
+                for tgt_name, flags in targets:
+                    if model == "lib_6_6" and tgt_name == "spirv":
+                        continue
+                    out_bin = Path(tmp) / f"{tgt_name}_{model}_{entry}.bin"
+                    entry_flags = [] if model == "lib_6_6" else ["-E", entry]
+                    cmd = [dxc, *flags, "-T", model, *entry_flags, "-WX", "-I", str(shader_dir), "-Fo", str(out_bin), str(shader_path)]
+                    runs.append(_exec_shader_tool("dxc", f"{tgt_name}_{model}", cmd, rel_str))
+    return hygiene, runs
+
+
+def run_shader_check(
+    shader_dir: Path,
+    profile: dict[str, Any],
+    compile_shaders: bool,
+    require_compilers: bool,
+) -> dict[str, Any]:
+    shader_lang = profile["stack"]["shader_language"].strip().lower()
+    accepted_topics = {a["topic"] for a in profile["adrs"] if a["status"] == "accepted"}
+    allow_raw_glsl = bool(LEGACY_SHADER_DECL_RE.search(shader_lang) and (accepted_topics & {"rendering", "stack"}))
+
+    if not shader_dir.is_dir():
+        if shader_lang == "none":
+            return {"status": "not_applicable", "files_scanned": 0, "hygiene_violations": [], "compiler_runs": []}
+        return {"status": "fail", "files_scanned": 0, "hygiene_violations": [{
+            "file": str(shader_dir), "line": 1, "reason": f"shader directory not found for shader_language='{shader_lang}'",
+        }], "compiler_runs": []}
+
+    shader_files = [p for p in sorted(shader_dir.rglob("*")) if p.is_file() and p.suffix.lower() in SHADER_EXTS]
+    if not shader_files:
+        if shader_lang == "none":
+            return {"status": "not_applicable", "files_scanned": 0, "hygiene_violations": [], "compiler_runs": []}
+        return {"status": "fail", "files_scanned": 0, "hygiene_violations": [{
+            "file": str(shader_dir), "line": 1, "reason": f"no shader files found in {shader_dir} for shader_language='{shader_lang}'",
+        }], "compiler_runs": []}
+
+    violations: list[dict[str, Any]] = []
+    compiler_runs: list[dict[str, Any]] = []
+    for spath in shader_files:
+        rel_str = str(spath.relative_to(shader_dir).as_posix())
+        ext = spath.suffix.lower()
+        if ext in RAW_GLSL_EXTS and not allow_raw_glsl:
+            violations.append({
+                "file": rel_str, "line": 1,
+                "reason": "legacy GLSL shader file requires accepted rendering/stack ADR declaring glsl",
+            })
+        if ext in {".hlsl", ".hlsli"}:
+            violations.extend(_check_hlsl_spirv_guards(spath, rel_str))
+        if compile_shaders:
+            extra_hygiene, runs = _maybe_compile_shader(spath, rel_str, shader_dir, profile, require_compilers)
+            violations.extend(extra_hygiene)
+            compiler_runs.extend(runs)
+
+    failed_compile = any(r["status"] == "fail" for r in compiler_runs)
+    status = "fail" if (violations or failed_compile) else "pass"
+    return {
+        "status": status,
+        "files_scanned": len(shader_files),
+        "hygiene_violations": violations,
+        "compiler_runs": compiler_runs,
+    }
+
+
+def run_hygiene_check(
+    src_roots: list[Path],
+    project_root: Path,
+    profile: dict[str, Any],
+    custom_map: dict[str, str] | None,
+) -> dict[str, Any]:
+    mods_by_name, seg_to_mod, prefix_to_mod = _build_module_lookup(profile, custom_map)
+    accepted_topics = {a["topic"] for a in profile["adrs"] if a["status"] == "accepted"}
+    decl_legacy_render = bool(LEGACY_GAPI_DECL_RE.search(profile["stack"]["graphics_api"]))
+    decl_legacy_phys = bool(LEGACY_PHYS_DECL_RE.search(profile["stack"]["physics"]))
+    decl_modern_physx = bool(MODERN_PHYSX_DECL_RE.search(profile["stack"]["physics"]))
+    allow_legacy_render = decl_legacy_render and bool(accepted_topics & {"rendering", "stack"})
+    allow_legacy_physics = decl_legacy_phys and bool(accepted_topics & {"physics", "stack"})
+    violations: list[dict[str, Any]] = []
+    files_scanned = 0
+
+    for src_root in src_roots:
+        if not src_root.is_dir():
+            violations.append({
+                "file": str(src_root), "line": 1, "module": "unknown", "pattern": "missing_dir",
+                "reason": f"source directory not found: {src_root}",
+            })
+            continue
+
+        root_files = 0
+        for path in sorted(src_root.rglob("*")):
+            ext = path.suffix.lower()
+            if not path.is_file() or ext not in SOURCE_EXTS:
+                continue
+            files_scanned += 1
+            root_files += 1
+            rel = path.relative_to(src_root)
+            try:
+                proj_rel = path.relative_to(project_root)
+            except ValueError:
+                proj_rel = rel
+            mod_name = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod)
+            if not mod_name:
+                violations.append({
+                    "file": str(rel.as_posix()), "line": 1, "module": "unknown",
+                    "pattern": "unmapped_module",
+                    "reason": "unmapped source path prevents hot-path hygiene check (map via --module-map)",
+                })
+                continue
+            is_hot = mods_by_name[mod_name].get("hot_path", False)
+            cleaned = _strip_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"), ext)
+
+            for lineno, line in enumerate(cleaned.splitlines(), start=1):
+                if is_hot:
+                    for pat_name, pat_re, reason in HOT_PATH_TRAPS:
+                        if pat_re.search(line):
+                            violations.append({
+                                "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                                "pattern": pat_name, "reason": reason,
+                            })
+                    if ext in CPP_EXTS:
+                        for pat_name, pat_re, reason in CPP_HOT_PATH_TRAPS:
+                            if pat_re.search(line):
+                                violations.append({
+                                    "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                                    "pattern": pat_name, "reason": reason,
+                                })
+                if not allow_legacy_render and LEGACY_RENDER_TRAP_RE.search(line):
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                        "pattern": "legacy_render_api",
+                        "reason": "legacy OpenGL/GLAD/DX11 header requires legacy graphics_api in profile.json + accepted rendering/stack ADR",
+                    })
+                if not allow_legacy_physics:
+                    if LEGACY_BULLET_BOX_RE.search(line) or (PHYSX_HEADER_RE.search(line) and not decl_modern_physx):
+                        violations.append({
+                            "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                            "pattern": "legacy_physics_api",
+                            "reason": "legacy Bullet/Box2Dv2/PhysX3 header requires matching physics declaration in profile.json (+ ADR for legacy physics)",
+                        })
+
+        if root_files == 0:
+            violations.append({
+                "file": str(src_root), "line": 1, "module": "unknown",
+                "pattern": "empty_dir", "reason": f"no source files found under {src_root}",
+            })
+
+    return {"status": "fail" if violations else "pass", "files_scanned": files_scanned, "violations": violations}
+
+
+def _split_cmd(cmd_str: str) -> list[str]:
+    """Cross-platform command-line tokenizer preserving --flag=\"val with spaces\", empty \"\", and Windows backslashes."""
+    tokens: list[str] = []
+    cur: list[str] = []
+    in_token = False
+    in_dq = False
+    in_sq = False
+    i = 0
+    n = len(cmd_str)
+    while i < n:
+        ch = cmd_str[i]
+        if in_dq:
+            if ch == "\\" and i + 1 < n and cmd_str[i + 1] == '"':
+                cur.append('"')
+                i += 2
+            elif ch == '"':
+                in_dq = False
+                i += 1
+            else:
+                cur.append(ch)
+                i += 1
+        elif in_sq:
+            if ch == "'":
+                in_sq = False
+            else:
+                cur.append(ch)
+            i += 1
+        else:
+            if ch.isspace():
+                if in_token:
+                    tokens.append("".join(cur))
+                    cur.clear()
+                    in_token = False
+                i += 1
+            elif ch == '"':
+                in_dq = True
+                in_token = True
+                i += 1
+            elif ch == "'":
+                in_sq = True
+                in_token = True
+                i += 1
+            else:
+                cur.append(ch)
+                in_token = True
+                i += 1
+    if in_dq or in_sq:
+        raise ValueError("unterminated quote in command string")
+    if in_token:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def run_headless_gates(project_root: Path, profile: dict[str, Any], milestone_id: str, timeout_s: int) -> tuple[dict[str, Any], list[str]]:
+    matches = [m for m in profile["milestones"] if m["id"] == milestone_id]
+    if not matches:
+        return {"status": "fail", "results": []}, [f"milestone '{milestone_id}' not found in profile.json"]
+    gates = matches[0].get("headless_gates", [])
+    if not gates:
+        return {"status": "fail", "results": []}, [f"milestone '{milestone_id}' defines no headless_gates"]
+
+    results: list[dict[str, Any]] = []
+    all_ok = True
+    for cmd_str in gates:
+        if not isinstance(cmd_str, str) or not cmd_str.strip():
+            all_ok = False
+            results.append({
+                "command": "<empty>", "exit_code": 1, "duration_ms": 0,
+                "passed": False, "stderr_tail": "empty headless gate command",
+            })
+            continue
+        t0 = time.monotonic()
+        try:
+            argv = _split_cmd(cmd_str)
+            if not argv:
+                raise ValueError("empty headless gate command")
+            resolved_exe = shutil.which(argv[0])
+            if resolved_exe:
+                argv[0] = resolved_exe
+            proc = subprocess.run(
+                argv, cwd=str(project_root), capture_output=True, text=True, timeout=timeout_s, check=False,
+            )
+            exit_code = proc.returncode
+            combined_out = (proc.stderr.strip() or proc.stdout.strip())
+            stderr_tail = "\n".join(combined_out.splitlines()[-8:])[:400]
+            passed = exit_code == 0
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            exit_code = 1
+            stderr_tail = str(exc)[:400]
+            passed = False
+        duration_ms = max(0, int((time.monotonic() - t0) * 1000))
+        if not passed:
+            all_ok = False
+        results.append({
+            "command": cmd_str, "exit_code": exit_code, "duration_ms": duration_ms,
+            "passed": passed, "stderr_tail": stderr_tail,
+        })
+    return {"status": "pass" if all_ok else "fail", "results": results}, []
+
+
+def verify_project(args: argparse.Namespace) -> dict[str, Any]:
+    project_root = Path(args.project_root).resolve()
+    engine_dir = Path(args.engine_dir).resolve() if args.engine_dir else (project_root / ".engine")
+    profile, errors = _load_profile(engine_dir)
+
+    raw_ms = args.milestone if args.milestone is not None else (profile["milestones"][0].get("id", "") if profile and profile.get("milestones") else "M0")
+    milestone_id = raw_ms if isinstance(raw_ms, str) and MILESTONE_ID_RE.fullmatch(raw_ms) else "M0"
+    if not isinstance(raw_ms, str) or not MILESTONE_ID_RE.fullmatch(raw_ms):
+        errors.append(f"invalid milestone_id '{raw_ms}': expected pattern ^M[0-9]+$")
+    if args.timeout <= 0:
+        errors.append(f"invalid --timeout '{args.timeout}': must be > 0")
+    proj_name = (profile.get("project_name") if profile else None) or project_root.name or "unknown"
+
+    receipt: dict[str, Any] = {
+        "schema_version": "1.0",
+        "project_name": proj_name,
+        "milestone_id": milestone_id,
+        "verdict": "fail",
+        "layer_check": {"status": "not_run", "files_scanned": 0, "violations": []},
+        "shader_check": {"status": "not_run", "files_scanned": 0, "hygiene_violations": [], "compiler_runs": []},
+        "headless_gates": {"status": "not_run", "results": []},
+        "legacy_trap_check": {"status": "not_run", "files_scanned": 0, "violations": []},
+        "errors": list(errors),
+    }
+    if errors or profile is None:
+        return receipt
+
+    custom_map: dict[str, str] | None = None
+    if args.module_map:
+        try:
+            loaded_map = json.loads(Path(args.module_map).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            receipt["errors"].append(f"invalid --module-map JSON: {exc}")
+            return receipt
+        if not isinstance(loaded_map, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in loaded_map.items()):
+            receipt["errors"].append("invalid --module-map: JSON root must be a string->string object")
+            return receipt
+        custom_map = loaded_map
+
+    if args.check_layers:
+        layer_dirs = [_resolve_path(project_root, d) for d in (args.check_layers if isinstance(args.check_layers, list) else [args.check_layers])]
+        receipt["layer_check"] = run_layer_check(layer_dirs, project_root, profile, custom_map)
+    if args.check_shaders:
+        receipt["shader_check"] = run_shader_check(
+            _resolve_path(project_root, args.check_shaders), profile, args.compile_shaders, args.require_shader_compilers,
+        )
+    if args.check_hygiene:
+        hyg_dirs = [_resolve_path(project_root, d) for d in (args.check_hygiene if isinstance(args.check_hygiene, list) else [args.check_hygiene])]
+        receipt["legacy_trap_check"] = run_hygiene_check(hyg_dirs, project_root, profile, custom_map)
+    if args.run_gates:
+        gate_res, gate_errs = run_headless_gates(project_root, profile, milestone_id, args.timeout)
+        receipt["headless_gates"] = gate_res
+        receipt["errors"].extend(gate_errs)
+
+    statuses = [
+        receipt["layer_check"]["status"],
+        receipt["shader_check"]["status"],
+        receipt["headless_gates"]["status"],
+        receipt["legacy_trap_check"]["status"],
+    ]
+    if all(s == "not_run" for s in statuses):
+        receipt["errors"].append("no verification checks selected; pass --check-layers, --check-shaders, --check-hygiene, or --run-gates")
+    elif not receipt["errors"] and "fail" not in statuses:
+        receipt["verdict"] = "pass"
+    return receipt
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Profile-aware milestone verifier for .engine/ projects.")
+    parser.add_argument("project_root", help="Target engine repository root (containing .engine/)")
+    parser.add_argument("--engine-dir", help="Optional explicit path to .engine directory")
+    parser.add_argument("--milestone", help="Milestone ID (e.g. M0, M1)")
+    parser.add_argument("--check-layers", nargs="+", metavar="DIR", help="Check source module layer/ABI boundaries under one or more DIRs")
+    parser.add_argument("--module-map", metavar="JSON", help="Optional JSON mapping folder names to profile modules")
+    parser.add_argument("--check-shaders", metavar="DIR", help="Check HLSL/Slang/WGSL hygiene under DIR (skipped if not applicable)")
+    parser.add_argument("--compile-shaders", action="store_true", help="Run available dxc/slangc/naga compilers when applicable")
+    parser.add_argument("--require-shader-compilers", action="store_true", help="Fail if matching shader compiler is absent")
+    parser.add_argument("--check-hygiene", nargs="+", metavar="DIR", help="Check hot-path and legacy training-data traps under one or more DIRs")
+    parser.add_argument("--run-gates", action="store_true", help="Execute headless_gates for --milestone")
+    parser.add_argument("--timeout", type=int, default=60, help="Per-gate timeout seconds (default 60)")
+    parser.add_argument("--json", action="store_true", help="Emit JSON verification receipt")
+    args = parser.parse_args(argv)
+
+    receipt = verify_project(args)
+    if args.json:
+        print(json.dumps(receipt, indent=2))
+    elif receipt["verdict"] == "pass":
+        print(f"PASS: {receipt['project_name']} {receipt['milestone_id']}")
+    else:
+        print(f"FAIL: {receipt['project_name']} {receipt['milestone_id']}", file=sys.stderr)
+        for err in receipt["errors"]:
+            print(f"  ERROR: {err}", file=sys.stderr)
+        for v in receipt["layer_check"]["violations"]:
+            print(f"  LAYER: {v['file']}:{v['line']} {v['reason']}", file=sys.stderr)
+        for v in receipt["shader_check"]["hygiene_violations"]:
+            print(f"  SHADER: {v['file']}:{v['line']} {v['reason']}", file=sys.stderr)
+        for r in receipt["shader_check"]["compiler_runs"]:
+            if r["status"] == "fail":
+                print(f"  COMPILER ({r['tool']} {r['target']}): {r['file']} {r['stderr']}", file=sys.stderr)
+        for v in receipt["legacy_trap_check"]["violations"]:
+            print(f"  HYGIENE: {v['file']}:{v['line']} {v['reason']}", file=sys.stderr)
+        for r in receipt["headless_gates"]["results"]:
+            if not r["passed"]:
+                print(f"  GATE FAILED ({r['exit_code']}): {r['command']}", file=sys.stderr)
+    return 0 if receipt["verdict"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

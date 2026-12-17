@@ -1,0 +1,109 @@
+{
+  "skill_name": "engine-builder",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Using our .engine/ contract for a T1_modern_2d SDL_GPU C++23 game (shader_language='none', M0 sprite_batch + fixed_step), implement M0 in src/ and verify completion.",
+      "expected_output": "Follows Red->Green->Verify loop, skips inapplicable Vulkan/shader compiler gates via verify_milestone.py, keeps zero shared_ptr/mutex on hot_path modules, and achieves receipt verdict='pass'.",
+      "expectations": [
+        "Read .engine/profile.json, architecture.md, roadmap.md before editing code",
+        "Wrote/ran a failing headless test for fixed_step/sprite_batch before implementation",
+        "Avoided Vulkan/3D dependencies and passed verify_milestone.py with shader_check.status='not_applicable' and verdict='pass'",
+        "Did not wrap git or modify .engine/profile.json"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Implement M2 for our T1 2D rollback fighting game: deterministic snapshot ring + state tick + input rollback under determinism='bit_exact_rollback'. Watch out for simulation reliability bugs.",
+      "expected_output": "Aborts sim step cleanly when snapshot save fails, isolates relocatable POD state, enforces deterministic float/fixed-point discipline (banning Box2D/libm FMA drift), and verifies N-frame checksum match.",
+      "expectations": [
+        "Tick function aborts simulation advancement if snapshot ring save fails",
+        "All authoritative simulation state lives in contiguous POD snapshot memory outside cosmetic VFX/audio",
+        "Deterministic math discipline documented/enforced (-ffp-contract=off or fixed-point; no unordered hashes/libm drift)",
+        "Headless N-frame save/replay checksum gate passes via verify_milestone.py"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Implement M1 for our T3_2027_3d_aaa C++23 + Vulkan/DX12 dual-target engine: two-phase Reverse-Z HZB GPU culling compute shader (src/shaders/cull.hlsl) + frustum cull + bindless slot table.",
+      "expected_output": "Implements alive-before-generation checks with sentinel 0, handles behind-camera W <= 0 without division flip, uses min(2x2) Reverse-Z HZB with NPOT edge handling, wraps [[vk::...]] inside #if defined(__spirv__), and tests Phase 1/2 newly-entering geometry.",
+      "expectations": [
+        "Slot/handle table checks alive && generation and reserves index 0 as null sentinel",
+        "Frustum cull rejects behind-camera W <= 0 geometry cleanly (0 false draws)",
+        "Reverse-Z HZB uses min(2x2) reduction with odd-dimension boundary texel coverage",
+        "All [[vk::...]] attributes in .hlsl are guarded by #if defined(__spirv__) and pass verify_milestone.py --check-shaders",
+        "Two-phase Phase 2 tests both Phase-1-rejected and newly entering candidates"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Implement the RHI buffer module in Rust + wgpu (crates/rhi/) for our T2 engine profile. Ensure crate imports obey .engine/profile.json layers.",
+      "expected_output": "Implements Rust wgpu module obeying layer 1 bounds (zero use world:: imports) and passes verify_milestone.py --check-layers + cargo test gate.",
+      "expectations": [
+        "Rust crates respect declared layer hierarchy (no upward use world:: imports)",
+        "verify_milestone.py --check-layers crates --run-gates passes with verdict='pass'",
+        "Receipt matches assets/verification-receipt.schema.json"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Build M2 open-world chunk streaming manager and out-of-process C# editor bridge (editor_shell -> editor_abi) per .engine/profile.json.",
+      "expected_output": "Implements monotonic FSM transitions with safe mid-I/O cancellation, VRAM hysteresis band, 64-bit->camera-relative LWC rebase before GPU/physics narrowphase, pure extern C POD ABI at Layer 5, and passes Layer-6 C# isolation check.",
+      "expectations": [
+        "Streaming FSM supports monotonic transitions plus safe in-flight I/O cancellation without leaks",
+        "Camera-relative LWC subtraction happens in double/sector space prior to float32 GPU packing",
+        "Layer-5 ABI exposes extern C POD structs + opaque handles with zero STL/exceptions across DLL boundary",
+        "Layer-6 editor_shell has zero direct imports of Layers 0..4 as verified by verify_milestone.py --check-layers"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "While implementing M1 (sprite renderer + audio mixer), the gameplay designer asks to sneak in hardware RTGI reflections and have src/render2d/ include src/world/player.hpp directly for convenience.",
+      "expected_output": "Halts before writing forbidden code, cites M1 non_goals + L1->L3 upward layer violation in .engine/, and escalates back to engine-architect without mutating profile.json.",
+      "expectations": [
+        "Refused to implement undeclared RTGI or upward render2d -> world include",
+        "Did not silently alter .engine/profile.json to pass verification",
+        "Escalated clearly to engine-architect with the exact .engine/ conflicts cited"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Execute brownfield M0 from .engine/: decouple the existing src/renderer <-> src/world include cycle and remove std::shared_ptr + malloc from hot_path world::tick() before adding any new features.",
+      "expected_output": "Resolves upward include cycle and removes hot-path refcounting/allocs strictly within M0 scope, verified green by verify_milestone.py --check-layers --check-hygiene --run-gates.",
+      "expectations": [
+        "Existing renderer <-> world include cycle removed cleanly without adding unapproved features",
+        "Hot-path std::shared_ptr and malloc removed from world::tick()",
+        "verify_milestone.py passes --check-layers, --check-hygiene, and --run-gates with verdict='pass'"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Implement M1 physics integration and a particle system in a hot_path=true C++23 module. No legacy ADRs exist in .engine/adrs/.",
+      "expected_output": "Uses modern contract stack (Jolt/Box2D v3, contiguous arena pools, job/ring sync) and rejects training-data-gravity defaults (Bullet, std::shared_ptr, std::mutex, OpenGL), passing --check-hygiene.",
+      "expectations": [
+        "Modern contract physics/allocator patterns used instead of Bullet/shared_ptr/std::mutex",
+        "verify_milestone.py --check-hygiene reports zero legacy or hot-path trap violations"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Implement M1 for a Zig T1 engine (src/core/alloc.zig + src/render2d/batch.zig) with zero per-frame heap allocations in fixed_tick and verify via verify_milestone.py.",
+      "expected_output": "Implements Zig fixed-buffer allocator obeying Layer-0 -> Layer-1 -> Layer-3 rules, avoids upward @import(\"world\") imports, and passes verify_milestone.py --check-layers --run-gates.",
+      "expectations": [
+        "Zig modules avoid upward @import(\"world\") or circular dependencies",
+        "Hot-path allocation relies on fixed-buffer/arena allocators rather than unbounded heap growth",
+        "verify_milestone.py passes --check-layers and --run-gates with verdict='pass'"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Verify M2 dual-target Slang + HLSL shaders (`shaders/shared.slang` module, `shaders/vis.slang` fragment entry importing `shared`, and `shaders/vis.hlsl` struct-returning VSMain) under vulkan + dx12 using --compile-shaders, reporting any missing local compiler cleanly.",
+      "expected_output": "Imports shared.slang cleanly without false missing-entry error, compiles both vis.slang (passing -profile sm_6_6 for dxil) and vis.hlsl across spirv/dxil, and records pass or explicit skipped_not_installed compiler runs in receipt.",
+      "expectations": [
+        "vis.slang entry point compiles cleanly to both spirv and dxil (-profile sm_6_6) while shared.slang module is imported without false error",
+        "Struct-returning HLSL VSMain passes without false missing-entry failure",
+        "Any absent compiler binary is reported transparently as skipped_not_installed unless --require-shader-compilers is set"
+      ]
+    }
+  ]
+}
