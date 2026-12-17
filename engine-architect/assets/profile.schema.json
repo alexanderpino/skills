@@ -1,0 +1,299 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/skills/engine-architect/assets/profile.schema.json",
+  "title": "Engine Architecture Profile",
+  "description": "Machine-validated contract for .engine/profile.json emitted by engine-architect.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_name",
+    "mode",
+    "goal_lens",
+    "team",
+    "tier_anchor",
+    "target_platforms",
+    "stack",
+    "capabilities",
+    "budgets",
+    "modules",
+    "milestones",
+    "adrs"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "project_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["greenfield", "brownfield"]
+    },
+    "goal_lens": {
+      "type": "string",
+      "enum": ["ship_game", "engine_rd"]
+    },
+    "team": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "timeline_months", "experience"],
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "timeline_months": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "experience": {
+          "type": "string",
+          "enum": ["solo_hobby", "indie", "veteran", "studio"]
+        }
+      }
+    },
+    "tier_anchor": {
+      "type": "string",
+      "enum": [
+        "T0_minimal_2d",
+        "T1_modern_2d",
+        "T2_modern_3d_aa",
+        "T3_2027_3d_aaa"
+      ]
+    },
+    "target_platforms": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["windows", "linux", "macos", "web", "console", "mobile", "xr"]
+      }
+    },
+    "stack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "language",
+        "build_system",
+        "graphics_api",
+        "shader_language",
+        "windowing",
+        "physics",
+        "audio",
+        "ecs_or_world",
+        "editor_strategy"
+      ],
+      "properties": {
+        "language": { "type": "string", "minLength": 1 },
+        "build_system": { "type": "string", "minLength": 1 },
+        "graphics_api": { "type": "string", "minLength": 1 },
+        "shader_language": { "type": "string", "minLength": 1 },
+        "windowing": { "type": "string", "minLength": 1 },
+        "physics": { "type": "string", "minLength": 1 },
+        "audio": { "type": "string", "minLength": 1 },
+        "ecs_or_world": { "type": "string", "minLength": 1 },
+        "editor_strategy": { "type": "string", "minLength": 1 }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dimension",
+        "rendering_pipeline",
+        "meshlets",
+        "virtual_shadow_maps",
+        "rtgi",
+        "pbr_materials",
+        "upscaling_seam",
+        "world_scale",
+        "streaming",
+        "large_world_coords",
+        "threading",
+        "physics",
+        "water_terrain_seam",
+        "determinism",
+        "networking",
+        "audio",
+        "editor"
+      ],
+      "properties": {
+        "dimension": {
+          "type": "string",
+          "enum": ["2d", "2.5d", "3d"]
+        },
+        "rendering_pipeline": {
+          "type": "string",
+          "enum": [
+            "sprite_batch",
+            "2d_lit",
+            "forward_plus",
+            "deferred_pbr",
+            "gpu_driven_visbuffer",
+            "custom_renderer"
+          ]
+        },
+        "meshlets": { "type": "boolean" },
+        "virtual_shadow_maps": { "type": "boolean" },
+        "rtgi": {
+          "type": "string",
+          "enum": ["none", "software", "hardware"]
+        },
+        "pbr_materials": { "type": "boolean" },
+        "upscaling_seam": {
+          "type": "string",
+          "enum": ["none", "taa", "temporal_neural"]
+        },
+        "world_scale": {
+          "type": "string",
+          "enum": ["single_screen", "level_load", "chunked", "open_world"]
+        },
+        "streaming": { "type": "boolean" },
+        "large_world_coords": { "type": "boolean" },
+        "threading": {
+          "type": "string",
+          "enum": ["single_thread", "worker_pool", "fiber_dag"]
+        },
+        "physics": {
+          "type": "string",
+          "enum": ["none", "aabb_grid", "2d_rigid", "3d_rigid"]
+        },
+        "water_terrain_seam": {
+          "type": "string",
+          "enum": ["none", "heightfield", "water_and_terrain"]
+        },
+        "determinism": {
+          "type": "string",
+          "enum": ["none", "fixed_step", "bit_exact_rollback"]
+        },
+        "networking": {
+          "type": "string",
+          "enum": ["none", "coop_relay", "client_server", "deterministic_rollback"]
+        },
+        "audio": {
+          "type": "string",
+          "enum": ["none", "basic_mixer", "spatial_bus"]
+        },
+        "editor": {
+          "type": "string",
+          "enum": ["none", "hot_reload_data", "embedded_debug_ui", "c_abi_external"]
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "frame_time_ms",
+        "sim_hz",
+        "ram_mb",
+        "vram_mb",
+        "streaming_io_mb_s",
+        "hot_path_allocs_per_frame"
+      ],
+      "properties": {
+        "frame_time_ms": { "type": "number", "exclusiveMinimum": 0 },
+        "sim_hz": { "type": "integer", "minimum": 1 },
+        "ram_mb": { "type": "integer", "minimum": 1 },
+        "vram_mb": { "type": "integer", "minimum": 0 },
+        "streaming_io_mb_s": { "type": "number", "minimum": 0 },
+        "hot_path_allocs_per_frame": { "type": "integer", "const": 0 }
+      }
+    },
+    "modules": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "layer", "depends_on", "owns_capabilities", "hot_path"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "layer": { "type": "integer", "minimum": 0, "maximum": 6 },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "owns_capabilities": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "hot_path": { "type": "boolean" }
+        }
+      }
+    },
+    "milestones": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "delivers_capabilities", "headless_gates", "non_goals"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^M[0-9]+$" },
+          "title": { "type": "string", "minLength": 1 },
+          "delivers_capabilities": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "headless_gates": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "non_goals": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "adrs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "file", "status", "topic"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^ADR-[0-9]{4}$" },
+          "file": { "type": "string", "minLength": 1 },
+          "status": {
+            "type": "string",
+            "enum": ["accepted", "proposed", "superseded"]
+          },
+          "topic": {
+            "type": "string",
+            "enum": [
+              "stack",
+              "scope",
+              "architecture",
+              "rendering",
+              "streaming",
+              "physics",
+              "networking",
+              "editor"
+            ]
+          }
+        }
+      }
+    },
+    "feasibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "notes"],
+      "properties": {
+        "verdict": {
+          "type": "string",
+          "enum": ["feasible", "pruned", "acknowledged_risk"]
+        },
+        "notes": { "type": "string", "minLength": 1 },
+        "scope_adr": { "type": "string", "pattern": "^ADR-[0-9]{4}$" }
+      }
+    }
+  }
+}

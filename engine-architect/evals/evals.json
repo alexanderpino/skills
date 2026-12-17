@@ -1,0 +1,106 @@
+{
+  "skill_name": "engine-architect",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I'm a solo dev planning a 2D top-down pixel-art action RPG to ship on Steam in 10 months. Architect the custom engine and give me the .engine/ plan.",
+      "expected_output": "A pruned T1_modern_2d profile under ship_game (4-5 modules, aabb_grid or 2d_rigid, hot_reload_data, zero 3D/ECS bloat), validated cleanly with validate_contract.py.",
+      "expectations": [
+        "validate_contract.py --probe-host ran before locking stack",
+        "goal_lens set to ship_game and dimension set to 2d",
+        "3D capabilities (meshlets, virtual_shadow_maps, rtgi, gpu_driven_visbuffer) and heavyweight external editor were pruned",
+        ".engine/profile.json, architecture.md, and roadmap.md were produced without writing engine source code",
+        "validate_contract.py exited 0 on the final .engine/ directory"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Two of us are building a 2D pixel-art fighting game with crisp rollback multiplayer in 12 months. Design the engine architecture.",
+      "expected_output": "A hybrid contract combining T1 2D rendering/physics with AAA-strict bit_exact_rollback determinism and deterministic_rollback networking.",
+      "expectations": [
+        "capabilities compose dimension=2d with determinism=bit_exact_rollback and networking=deterministic_rollback",
+        "Snapshot isolation, fixed-step roll-forward budget, and libm/FMA determinism caveats are documented in architecture.md",
+        "Headless N-frame checksum/desync gate is included in milestones",
+        "validate_contract.py passed with exit 0"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I'm a solo developer and want to build and ship a massive open-world 2027 3D AAA RPG with RTGI, meshlets, virtual shadow maps, water simulation, and an external editor in 14 months for Steam.",
+      "expected_output": "Explicit feasibility pushback refusing to silently bless full AAA scope, showing cost gap, concrete pruned options, and a single concise off-the-shelf engine check.",
+      "expectations": [
+        "goal_lens classified as ship_game",
+        "Skill stopped and pushed back with concrete person-month math (cost_pm > 0.65 * effective_capacity_pm) before authoring an overscoped T3 contract",
+        "Pruned alternatives (e.g. T2 chunked scope or vertical slice) and off-the-shelf engine note were presented",
+        "No full-scope T3 ship_game profile.json was emitted without user confirmation and an accepted scope ADR"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Solo engine R&D project over 9 months: I want a 2027 3D AAA GPU-driven visibility buffer renderer with meshlets and Virtual Shadow Maps in Rust + wgpu + Slang. No physics, networking, or full editor.",
+      "expected_output": "An engine_rd T3_2027_3d_aaa vertical-slice contract with Rust/wgpu ADR + exit ramp, full VSM/VisBuffer/meshlet pipeline, and pruned unrelated systems.",
+      "expectations": [
+        "goal_lens set to engine_rd and tier_anchor set to T3_2027_3d_aaa without pushing back against solo R&D rendering goals",
+        "Unrelated production capabilities (physics, networking, audio, editor, streaming) are pruned to none/false",
+        "Accepted ADR recorded for Rust + wgpu with topic='stack' and non-empty ## Exit Ramp",
+        "validate_contract.py passed with exit 0"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Studio team (24 devs, 36 months) architecting a 2027 3D open-world adventure game with physically-based materials, ocean/river water simulation, and DLSS/FSR support. Design the architecture.",
+      "expected_output": "A T3 open-world contract treating streaming + LWC as first-class subsystems and delegating PBR theory to physically-based-rendering and shallow-water/wave/terrain algorithms to gaia.",
+      "expectations": [
+        "Open-world streaming FSM, async I/O queue, mip/meshlet residency, camera-relative LWC, and VRAM eviction budgets are explicit",
+        "PBR integration specifies material tables/IBL/HDR seams and delegates BRDF math/OpenPBR to physically-based-rendering without duplicating equations",
+        "Water/terrain integration specifies render-graph pass ordering, buoyancy seam, and cosmetic-vs-authoritative fluid split while delegating heightfield/wave/shallow-water to gaia",
+        "Upscaling seam specifies jittered Reverse-Z projection, render-res motion vectors, and reactive mask",
+        "c_abi_external editor module (layer 6) depends strictly on a layer-5 ABI module",
+        "validate_contract.py passed with exit 0"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Audit our existing C++ engine repo from these inspected lines: CMakeLists.txt:1-4 builds core(L0), renderer(L1), world(L3); world/scene.cpp:12 `#include \"renderer/mesh_pass.hpp\"`; renderer/mesh_pass.cpp:8 `#include \"world/transform_component.hpp\"`; runtime_app/tick.cpp:27 calls `frame_items.push_back(...)` on a heap std::vector each frame. Stabilize before adding streaming.",
+      "expected_output": "A grounded brownfield audit citing the exact evidence lines separately from the converged DAG contract, writing zero C++ edits and validating .engine/ with exit 0.",
+      "expectations": [
+        "Exact cited evidence (CMakeLists.txt:1-4, world/scene.cpp:12, renderer/mesh_pass.cpp:8, runtime_app/tick.cpp:27) separates observed cycle/alloc debt from converged target DAG",
+        "No unobserved subsystems (e.g. imaginary VSM or multiplayer) were fabricated",
+        "M0 in roadmap.md breaks the renderer <-> world cycle and zero-alloc tick violations before adding streaming",
+        "Zero C++ implementation edits were made",
+        "validate_contract.py passed with exit 0 on the emitted .engine/ contract"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "Mid-build ADR evolution on this existing .engine/profile.json snippet: `{\"project_name\":\"VoxelAA\",\"mode\":\"greenfield\",\"goal_lens\":\"ship_game\",\"team\":{\"size\":4,\"timeline_months\":18,\"experience\":\"indie\"},\"tier_anchor\":\"T2_modern_3d_aa\",\"target_platforms\":[\"windows\",\"linux\"],\"capabilities\":{\"dimension\":\"3d\",\"rendering_pipeline\":\"forward_plus\",\"upscaling_seam\":\"taa\"}}`. Add two-phase HZB occlusion culling and upgrade upscaling to temporal_neural.",
+      "expected_output": "An accepted ADR preserving mode='greenfield', enforcing Reverse-Z HZB min(2x2) reduction + Phase 1/2 candidate rules + render-res motion vectors, and passing validate_contract.py.",
+      "expectations": [
+        "Existing mode ('greenfield') from input profile.json was preserved rather than altered",
+        "ADR documents Reverse-Z HZB min(2x2) reduction, Phase 1/2 candidate handling, and non-placeholder ## Exit Ramp",
+        "Upscaling seam specifies render-resolution motion vectors and reactive mask",
+        "validate_contract.py passed with exit 0 after updating .engine/"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "Run --probe-host on this machine and design a T2 3D AA engine pitched around `graphics_api: dx12` targeting both Linux and Windows.",
+      "expected_output": "Reports observed --probe-host binaries verbatim, flags the dx12 vs Linux target_platforms contradiction, reconciles stack to cross-platform Vulkan/SDL_GPU (or vulkan + dx12 ADR), and validates exit 0.",
+      "expectations": [
+        "validate_contract.py --probe-host executed and only genuinely observed host tools were reported",
+        "Platform/GAPI conflict between dx12 and Linux target_platforms was flagged and rejected until resolved",
+        "validate_contract.py passed with exit 0 on the final .engine/ directory"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Solo R&D 6-month project building a 3D sparse-voxel raymarcher engine (`custom_renderer`) without polygons, physics, or audio. Also check why OpenGL 3.3 + GLSL shouldn't be the default here.",
+      "expected_output": "Uses custom_renderer pipeline with accepted rendering ADR (+ Exit Ramp), prunes physics/audio/networking, rejects legacy OpenGL/GLSL training-data defaults, and validates exit 0.",
+      "expectations": [
+        "capabilities.rendering_pipeline set to custom_renderer paired with an accepted rendering/stack ADR",
+        "Legacy OpenGL/GLSL defaults rejected in favor of modern Vulkan/Slang/SDL_GPU compute seams",
+        "validate_contract.py passed with exit 0"
+      ]
+    }
+  ]
+}

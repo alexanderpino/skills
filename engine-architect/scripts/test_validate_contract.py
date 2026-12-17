@@ -1,0 +1,781 @@
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+VALIDATOR = SCRIPT_DIR / "validate_contract.py"
+
+
+def _make_adr_text(title: str = "Decision", exit_ramp: bool = True) -> str:
+    lines = [
+        f"# ADR-0001: {title}",
+        "",
+        "- **Status:** accepted",
+        "- **Date:** 2026-12-17",
+        "- **Scope:** architecture",
+        "",
+        "## Context",
+        "Project requires an explicit technical boundary.",
+        "",
+        "## Decision",
+        "Accept the bounded architectural decision.",
+        "",
+        "## Alternatives Considered",
+        "- **Default:** Rejected for project constraints.",
+        "",
+        "## Invariant & Budget Impact",
+        "- Preserves one-way DAG and zero hot-path allocations.",
+        "",
+    ]
+    if exit_ramp:
+        lines.extend([
+            "## Exit Ramp",
+            "- **Trigger to reverse:** Exceeds budget by >20% or platform blocker.",
+            "- **Bounded migration path:** Swap implementation behind seam.",
+        ])
+    return "\n".join(lines) + "\n"
+
+
+def _t0_profile() -> dict:
+    return {
+        "schema_version": "1.0",
+        "project_name": "JamDot",
+        "mode": "greenfield",
+        "goal_lens": "ship_game",
+        "team": {"size": 1, "timeline_months": 1.0, "experience": "indie"},
+        "tier_anchor": "T0_minimal_2d",
+        "target_platforms": ["windows", "linux"],
+        "stack": {
+            "language": "c++23",
+            "build_system": "cmake",
+            "graphics_api": "sdl_gpu",
+            "shader_language": "hlsl",
+            "windowing": "sdl3",
+            "physics": "custom_aabb",
+            "audio": "miniaudio",
+            "ecs_or_world": "flat_arrays",
+            "editor_strategy": "data_hot_reload",
+        },
+        "capabilities": {
+            "dimension": "2d",
+            "rendering_pipeline": "sprite_batch",
+            "meshlets": False,
+            "virtual_shadow_maps": False,
+            "rtgi": "none",
+            "pbr_materials": False,
+            "upscaling_seam": "none",
+            "world_scale": "single_screen",
+            "streaming": False,
+            "large_world_coords": False,
+            "threading": "single_thread",
+            "physics": "aabb_grid",
+            "water_terrain_seam": "none",
+            "determinism": "fixed_step",
+            "networking": "none",
+            "audio": "basic_mixer",
+            "editor": "hot_reload_data",
+        },
+        "budgets": {
+            "frame_time_ms": 16.6,
+            "sim_hz": 60,
+            "ram_mb": 256,
+            "vram_mb": 128,
+            "streaming_io_mb_s": 0,
+            "hot_path_allocs_per_frame": 0,
+        },
+        "modules": [
+            {"name": "core", "layer": 0, "depends_on": [], "owns_capabilities": ["determinism", "threading"], "hot_path": True},
+            {"name": "render2d", "layer": 1, "depends_on": ["core"], "owns_capabilities": ["dimension", "rendering_pipeline"], "hot_path": True},
+            {"name": "audio", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["audio"], "hot_path": False},
+            {"name": "sim", "layer": 3, "depends_on": ["core"], "owns_capabilities": ["physics", "world_scale"], "hot_path": True},
+            {"name": "game_app", "layer": 4, "depends_on": ["core", "render2d", "audio", "sim"], "owns_capabilities": ["editor"], "hot_path": False},
+        ],
+        "milestones": [
+            {
+                "id": "M0",
+                "title": "Headless sim and sprite smoke frame",
+                "delivers_capabilities": ["determinism", "threading", "dimension", "rendering_pipeline"],
+                "headless_gates": ["ctest --output-on-failure -R fixed_step_determinism", "jamdot --headless --frames 120 --verify-hash"],
+                "non_goals": ["networking", "3d"],
+            },
+            {
+                "id": "M1",
+                "title": "AABB collisions, audio mixer, hot reload",
+                "delivers_capabilities": ["physics", "world_scale", "audio", "editor"],
+                "headless_gates": ["ctest --output-on-failure -R aabb_audio_reload"],
+                "non_goals": ["streaming"],
+            },
+        ],
+        "adrs": [],
+    }
+
+
+def _t1_rollback_profile() -> dict:
+    p = _t0_profile()
+    p["project_name"] = "PixelFighter"
+    p["tier_anchor"] = "T1_modern_2d"
+    p["team"] = {"size": 2, "timeline_months": 12.0, "experience": "indie"}
+    p["capabilities"].update({
+        "rendering_pipeline": "2d_lit",
+        "world_scale": "level_load",
+        "physics": "2d_rigid",
+        "determinism": "bit_exact_rollback",
+        "networking": "deterministic_rollback",
+        "editor": "embedded_debug_ui",
+    })
+    p["modules"].append({
+        "name": "netcode",
+        "layer": 2,
+        "depends_on": ["core"],
+        "owns_capabilities": ["networking"],
+        "hot_path": True,
+    })
+    p["modules"][-2]["depends_on"] = ["core", "netcode"]
+    p["milestones"].append({
+        "id": "M2",
+        "title": "Bit-exact rollback verification",
+        "delivers_capabilities": ["networking"],
+        "headless_gates": ["pixelfighter_tests --gtest_filter=Rollback.DesyncFree600Frames"],
+        "non_goals": ["3d"],
+    })
+    return p
+
+
+def _t3_rd_renderer_profile() -> dict:
+    return {
+        "schema_version": "1.0",
+        "project_name": "VisBench2027",
+        "mode": "greenfield",
+        "goal_lens": "engine_rd",
+        "team": {"size": 1, "timeline_months": 9.0, "experience": "veteran"},
+        "tier_anchor": "T3_2027_3d_aaa",
+        "target_platforms": ["windows", "linux"],
+        "stack": {
+            "language": "rust",
+            "build_system": "cargo",
+            "graphics_api": "wgpu",
+            "shader_language": "slang",
+            "windowing": "winit",
+            "physics": "none",
+            "audio": "none",
+            "ecs_or_world": "sparse_array",
+            "editor_strategy": "none",
+        },
+        "capabilities": {
+            "dimension": "3d",
+            "rendering_pipeline": "gpu_driven_visbuffer",
+            "meshlets": True,
+            "virtual_shadow_maps": True,
+            "rtgi": "none",
+            "pbr_materials": True,
+            "upscaling_seam": "taa",
+            "world_scale": "level_load",
+            "streaming": False,
+            "large_world_coords": False,
+            "threading": "worker_pool",
+            "physics": "none",
+            "water_terrain_seam": "none",
+            "determinism": "fixed_step",
+            "networking": "none",
+            "audio": "none",
+            "editor": "none",
+        },
+        "budgets": {
+            "frame_time_ms": 8.33,
+            "sim_hz": 60,
+            "ram_mb": 4096,
+            "vram_mb": 4096,
+            "streaming_io_mb_s": 0,
+            "hot_path_allocs_per_frame": 0,
+        },
+        "modules": [
+            {"name": "core", "layer": 0, "depends_on": [], "owns_capabilities": ["threading", "determinism"], "hot_path": True},
+            {"name": "rhi_fg", "layer": 1, "depends_on": ["core"], "owns_capabilities": ["dimension", "rendering_pipeline", "meshlets"], "hot_path": True},
+            {"name": "lighting_vsm", "layer": 2, "depends_on": ["core", "rhi_fg"], "owns_capabilities": ["virtual_shadow_maps", "pbr_materials", "upscaling_seam"], "hot_path": True},
+            {"name": "scene", "layer": 3, "depends_on": ["core"], "owns_capabilities": ["world_scale"], "hot_path": True},
+            {"name": "bench_app", "layer": 4, "depends_on": ["core", "rhi_fg", "lighting_vsm", "scene"], "owns_capabilities": [], "hot_path": False},
+        ],
+        "milestones": [
+            {
+                "id": "M0",
+                "title": "Render graph and HZB visbuffer vertical slice",
+                "delivers_capabilities": ["threading", "determinism", "dimension", "rendering_pipeline", "meshlets", "world_scale"],
+                "headless_gates": ["cargo test --release -- visbuffer_hzb_golden_diff"],
+                "non_goals": ["networking", "physics", "audio", "editor"],
+            },
+            {
+                "id": "M1",
+                "title": "VSM page cache, PBR VisBuffer decode, and TAA seam",
+                "delivers_capabilities": ["virtual_shadow_maps", "pbr_materials", "upscaling_seam"],
+                "headless_gates": ["cargo test --release -- vsm_pbr_taa_headless_gate"],
+                "non_goals": ["multiplayer"],
+            },
+        ],
+        "adrs": [
+            {"id": "ADR-0001", "file": "adrs/0001-rust-wgpu-stack.md", "status": "accepted", "topic": "stack"}
+        ],
+    }
+
+
+def _t3_studio_open_world_profile() -> dict:
+    return {
+        "schema_version": "1.0",
+        "project_name": "HorizonFrontier",
+        "mode": "greenfield",
+        "goal_lens": "ship_game",
+        "team": {"size": 24, "timeline_months": 36.0, "experience": "studio"},
+        "tier_anchor": "T3_2027_3d_aaa",
+        "target_platforms": ["windows", "linux", "console"],
+        "stack": {
+            "language": "c++23",
+            "build_system": "cmake",
+            "graphics_api": "vulkan",
+            "shader_language": "slang",
+            "windowing": "sdl3",
+            "physics": "jolt",
+            "audio": "wwise",
+            "ecs_or_world": "archetype_ecs",
+            "editor_strategy": "out_of_process_c_abi",
+        },
+        "capabilities": {
+            "dimension": "3d",
+            "rendering_pipeline": "gpu_driven_visbuffer",
+            "meshlets": True,
+            "virtual_shadow_maps": True,
+            "rtgi": "hardware",
+            "pbr_materials": True,
+            "upscaling_seam": "temporal_neural",
+            "world_scale": "open_world",
+            "streaming": True,
+            "large_world_coords": True,
+            "threading": "fiber_dag",
+            "physics": "3d_rigid",
+            "water_terrain_seam": "water_and_terrain",
+            "determinism": "fixed_step",
+            "networking": "coop_relay",
+            "audio": "spatial_bus",
+            "editor": "c_abi_external",
+        },
+        "budgets": {
+            "frame_time_ms": 16.6,
+            "sim_hz": 60,
+            "ram_mb": 12288,
+            "vram_mb": 6144,
+            "streaming_io_mb_s": 800,
+            "hot_path_allocs_per_frame": 0,
+        },
+        "modules": [
+            {"name": "core_jobs", "layer": 0, "depends_on": [], "owns_capabilities": ["threading", "determinism"], "hot_path": True},
+            {"name": "rhi_fg", "layer": 1, "depends_on": ["core_jobs"], "owns_capabilities": ["dimension", "rendering_pipeline", "meshlets"], "hot_path": True},
+            {"name": "render_features", "layer": 2, "depends_on": ["core_jobs", "rhi_fg"], "owns_capabilities": ["virtual_shadow_maps", "rtgi", "pbr_materials", "upscaling_seam"], "hot_path": True},
+            {"name": "streaming", "layer": 2, "depends_on": ["core_jobs", "rhi_fg"], "owns_capabilities": ["streaming", "large_world_coords", "world_scale"], "hot_path": True},
+            {"name": "physics_audio_net", "layer": 2, "depends_on": ["core_jobs"], "owns_capabilities": ["physics", "water_terrain_seam", "audio", "networking"], "hot_path": True},
+            {"name": "world", "layer": 3, "depends_on": ["core_jobs", "streaming", "physics_audio_net"], "owns_capabilities": [], "hot_path": True},
+            {"name": "runtime_app", "layer": 4, "depends_on": ["core_jobs", "rhi_fg", "render_features", "world"], "owns_capabilities": [], "hot_path": False},
+            {"name": "editor_abi", "layer": 5, "depends_on": ["runtime_app"], "owns_capabilities": [], "hot_path": False},
+            {"name": "editor_shell", "layer": 6, "depends_on": ["editor_abi"], "owns_capabilities": ["editor"], "hot_path": False},
+        ],
+        "milestones": [
+            {
+                "id": "M0",
+                "title": "Job DAG, LWC streaming FSM, headless smoke",
+                "delivers_capabilities": ["threading", "determinism", "streaming", "large_world_coords", "world_scale"],
+                "headless_gates": ["ctest --output-on-failure -R streaming_lwc_residency"],
+                "non_goals": ["rtgi"],
+            },
+            {
+                "id": "M1",
+                "title": "GPU-driven VisBuffer, VSM, RTGI, PBR, Water/Terrain, Upscaling",
+                "delivers_capabilities": ["dimension", "rendering_pipeline", "meshlets", "virtual_shadow_maps", "rtgi", "pbr_materials", "upscaling_seam", "physics", "water_terrain_seam"],
+                "headless_gates": ["ctest --output-on-failure -R visbuffer_vsm_rtgi_water_soak"],
+                "non_goals": [],
+            },
+            {
+                "id": "M2",
+                "title": "Coop relay, spatial audio, C-ABI external editor",
+                "delivers_capabilities": ["networking", "audio", "editor"],
+                "headless_gates": ["ctest --output-on-failure -R abi_coop_audio_gate"],
+                "non_goals": [],
+            },
+        ],
+        "adrs": [],
+    }
+
+
+def _write_contract(root: Path, profile: dict, adrs: dict[str, str] | None = None,
+                    include_arch: bool = True, include_roadmap: bool = True) -> Path:
+    engine_dir = root / ".engine"
+    engine_dir.mkdir(parents=True, exist_ok=True)
+    (engine_dir / "profile.json").write_text(json.dumps(profile, indent=2), encoding="utf-8")
+    if include_arch:
+        (engine_dir / "architecture.md").write_text("# Architecture\n\nLaws and module boundaries.\n", encoding="utf-8")
+    if include_roadmap:
+        (engine_dir / "roadmap.md").write_text("# Roadmap\n\nVertical slices.\n", encoding="utf-8")
+    for rel, content in (adrs or {}).items():
+        target = engine_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return engine_dir
+
+
+class ValidateContractTests(unittest.TestCase):
+    def _run_validator(self, args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(VALIDATOR), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _assert_fails(self, profile: dict, expected_substr: str, adrs: dict[str, str] | None = None,
+                      include_arch: bool = True, include_roadmap: bool = True) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), profile, adrs=adrs,
+                                         include_arch=include_arch, include_roadmap=include_roadmap)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0, f"Expected failure containing '{expected_substr}', got pass: {proc.stdout}")
+            combined = proc.stdout + "\n" + proc.stderr
+            self.assertIn(expected_substr.lower(), combined.lower())
+
+    def test_valid_profiles_pass(self) -> None:
+        cases = [
+            ("T0", _t0_profile(), {}),
+            ("T1_rollback", _t1_rollback_profile(), {}),
+            ("T3_rd", _t3_rd_renderer_profile(), {"adrs/0001-rust-wgpu-stack.md": _make_adr_text("Rust + wgpu stack")}),
+            ("T3_studio", _t3_studio_open_world_profile(), {}),
+        ]
+        for label, profile, adrs in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                engine_dir = _write_contract(Path(tmp), profile, adrs=adrs)
+                proc = self._run_validator([str(engine_dir), "--json"])
+                self.assertEqual(proc.returncode, 0, f"{label} failed: {proc.stdout} {proc.stderr}")
+                payload = json.loads(proc.stdout)
+                self.assertTrue(payload["valid"])
+                self.assertEqual(payload["errors"], [])
+
+    def test_rejects_cyclic_module_dag(self) -> None:
+        p = _t0_profile()
+        p["modules"][0]["depends_on"] = ["core"]
+        self._assert_fails(p, "cycle")
+
+    def test_rejects_upward_layer_dependency(self) -> None:
+        p = _t0_profile()
+        p["modules"][0]["depends_on"] = ["render2d"]
+        self._assert_fails(p, "layer")
+
+    def test_rejects_editor_bypassing_abi_and_runtime_depending_on_editor(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["modules"][-1]["depends_on"] = ["world"]
+        self._assert_fails(p, "editor")
+
+        p2 = _t3_studio_open_world_profile()
+        p2["modules"][5]["depends_on"].append("editor_abi")
+        self._assert_fails(p2, "layer")
+
+        p3 = _t3_studio_open_world_profile()
+        p3["modules"] = [m for m in p3["modules"] if m["layer"] < 5]
+        p3["modules"][-1]["owns_capabilities"] = ["editor"]
+        self._assert_fails(p3, "layer-5")
+
+        p4 = _t3_studio_open_world_profile()
+        p4["modules"][-1]["depends_on"] = []
+        self._assert_fails(p4, "must depend")
+
+    def test_rejects_nonzero_hot_path_allocs(self) -> None:
+        p = _t0_profile()
+        p["budgets"]["hot_path_allocs_per_frame"] = 12
+        self._assert_fails(p, "hot_path_allocs_per_frame")
+
+    def test_rejects_2d_with_3d_capabilities(self) -> None:
+        for key, val in [
+            ("meshlets", True),
+            ("virtual_shadow_maps", True),
+            ("rtgi", "hardware"),
+            ("rendering_pipeline", "gpu_driven_visbuffer"),
+            ("physics", "3d_rigid"),
+        ]:
+            with self.subTest(key=key):
+                p = _t0_profile()
+                p["capabilities"][key] = val
+                self._assert_fails(p, "2d")
+
+    def test_rejects_open_world_without_streaming_lwc_or_budgets(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["capabilities"]["streaming"] = False
+        self._assert_fails(p, "streaming")
+
+        p2 = _t3_studio_open_world_profile()
+        p2["capabilities"]["large_world_coords"] = False
+        self._assert_fails(p2, "large_world_coords")
+
+        p3 = _t3_studio_open_world_profile()
+        p3["budgets"]["streaming_io_mb_s"] = 0
+        self._assert_fails(p3, "streaming_io_mb_s")
+
+    def test_rejects_threading_web_and_rollback_contradictions(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["capabilities"]["threading"] = "single_thread"
+        self._assert_fails(p, "single_thread")
+
+        p2 = _t0_profile()
+        p2["target_platforms"] = ["web"]
+        p2["stack"]["graphics_api"] = "vulkan"
+        self._assert_fails(p2, "web")
+
+        p3 = _t1_rollback_profile()
+        p3["capabilities"]["determinism"] = "none"
+        self._assert_fails(p3, "bit_exact_rollback")
+
+    def test_solo_ship_game_full_t3_requires_scope_acknowledgement_adr(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["team"] = {"size": 1, "timeline_months": 12.0, "experience": "indie"}
+        self._assert_fails(p, "feasibility")
+
+        p_ack = copy.deepcopy(p)
+        p_ack["feasibility"] = {
+            "verdict": "acknowledged_risk",
+            "notes": "User explicitly accepted multi-year solo risk after pushback.",
+            "scope_adr": "ADR-0001",
+        }
+        p_ack["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-solo-t3-risk.md", "status": "accepted", "topic": "scope"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_ack, adrs={"adrs/0001-solo-t3-risk.md": _make_adr_text("Solo T3 Risk")})
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"Expected acknowledged solo T3 to pass: {proc.stdout}")
+
+    def test_rejects_unowned_or_undelivered_capability(self) -> None:
+        p = _t0_profile()
+        p["modules"][3]["owns_capabilities"] = []
+        self._assert_fails(p, "physics")
+
+        p2 = _t0_profile()
+        p2["milestones"][1]["delivers_capabilities"] = ["world_scale", "audio", "editor"]
+        self._assert_fails(p2, "physics")
+
+    def test_rejects_empty_or_vague_headless_gates(self) -> None:
+        p = _t0_profile()
+        p["milestones"][0]["headless_gates"] = []
+        self._assert_fails(p, "headless_gates")
+
+        for prose_gate in (
+            "visual inspection looks good",
+            "verify it works",
+            "make sure it renders",
+            "go verify shaders",
+        ):
+            with self.subTest(gate=prose_gate):
+                p2 = _t0_profile()
+                p2["milestones"][0]["headless_gates"] = [prose_gate]
+                self._assert_fails(p2, "runnable")
+
+        for valid_cmd in (
+            "pytest",
+            "python test_sim.py",
+            "python3 check.py",
+            "run_tests.exe",
+            "go test ./...",
+            '"build/bin/headless test.exe" --frames 60',
+        ):
+            with self.subTest(cmd=valid_cmd), tempfile.TemporaryDirectory() as tmp:
+                p4 = _t0_profile()
+                p4["milestones"][0]["headless_gates"] = [valid_cmd]
+                engine_dir = _write_contract(Path(tmp), p4)
+                proc = self._run_validator([str(engine_dir), "--json"])
+                self.assertEqual(proc.returncode, 0, f"Valid runner '{valid_cmd}' should pass: {proc.stdout}")
+
+    def test_rejects_layer_above_maximum_dx12_dual_platform_and_legacy_traps(self) -> None:
+        # layer > 6 bypasses C-ABI check unless schema maximum is enforced
+        p_layer7 = _t3_studio_open_world_profile()
+        p_layer7["modules"][-1]["layer"] = 7
+        self._assert_fails(p_layer7, "<= 6")
+
+        # dx12 on windows + linux fails unless cross-platform API is paired
+        p_dx12_dual = _t3_studio_open_world_profile()
+        p_dx12_dual["target_platforms"] = ["windows", "linux"]
+        p_dx12_dual["stack"]["graphics_api"] = "dx12"
+        self._assert_fails(p_dx12_dual, "linux")
+
+        p_multi_gapi = _t3_studio_open_world_profile()
+        p_multi_gapi["target_platforms"] = ["windows", "linux"]
+        p_multi_gapi["stack"]["graphics_api"] = "vulkan + dx12"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_multi_gapi)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"Dual backend vulkan+dx12 should pass: {proc.stdout}")
+
+        # 'baremetal' custom backend string must NOT false-trigger 'metal' check
+        p_bare = _t0_profile()
+        p_bare["target_platforms"] = ["linux"]
+        p_bare["stack"]["graphics_api"] = "baremetal"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_bare)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # Web-only + 'vulkan + gl' fails cleanly
+        p_web_vk = _t0_profile()
+        p_web_vk["target_platforms"] = ["web"]
+        p_web_vk["stack"]["graphics_api"] = "vulkan + gl"
+        self._assert_fails(p_web_vk, "web")
+
+        # 2D constraints: no pbr_materials, no water_and_terrain, 2d_lit needs vram_mb > 0
+        p_2d_pbr = _t0_profile()
+        p_2d_pbr["capabilities"]["pbr_materials"] = True
+        self._assert_fails(p_2d_pbr, "pbr_materials")
+
+        p_2d_water = _t0_profile()
+        p_2d_water["capabilities"]["water_terrain_seam"] = "water_and_terrain"
+        self._assert_fails(p_2d_water, "water_and_terrain")
+
+        p_2dlit_zero = _t1_rollback_profile()
+        p_2dlit_zero["budgets"]["vram_mb"] = 0
+        self._assert_fails(p_2dlit_zero, "vram_mb")
+
+        # Legacy training-data traps require explicit ADR (snake_case + space-separated)
+        for slot, val, topic in [
+            ("graphics_api", "opengl", "rendering"),
+            ("graphics_api", "DirectX 11", "rendering"),
+            ("shader_language", "glsl", "rendering"),
+            ("physics", "bullet", "physics"),
+            ("physics", "Box2D v2", "physics"),
+            ("physics", "PhysX 3", "physics"),
+        ]:
+            with self.subTest(legacy=f"{slot}={val}"):
+                p_leg = _t0_profile()
+                p_leg["stack"][slot] = val
+                self._assert_fails(p_leg, "legacy")
+
+                p_leg_ok = copy.deepcopy(p_leg)
+                p_leg_ok["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-legacy.md", "status": "accepted", "topic": topic}]
+                with tempfile.TemporaryDirectory() as tmp:
+                    engine_dir = _write_contract(Path(tmp), p_leg_ok, adrs={"adrs/0001-legacy.md": _make_adr_text("Legacy target")})
+                    proc = self._run_validator([str(engine_dir), "--json"])
+                    self.assertEqual(proc.returncode, 0, f"Legacy {slot}={val} with ADR should pass: {proc.stdout}")
+
+        # Simulate POSIX shlex quote stripping to prevent Windows-only regressions
+        from unittest import mock
+        import validate_contract as vc
+        with mock.patch.object(vc.os, "name", "posix"):
+            self.assertTrue(vc._is_runnable_gate('"build/bin/headless test.exe" --frames 60'))
+            self.assertFalse(vc._is_runnable_gate('"unquoted prose check"'))
+
+        # Chunked streaming still requires positive streaming_io_mb_s
+        p_chunk = _t1_rollback_profile()
+        p_chunk["capabilities"]["world_scale"] = "chunked"
+        p_chunk["capabilities"]["streaming"] = True
+        p_chunk["capabilities"]["threading"] = "worker_pool"
+        p_chunk["budgets"]["streaming_io_mb_s"] = 0
+        self._assert_fails(p_chunk, "streaming_io_mb_s")
+
+    def test_detects_multi_node_cycle_and_vram_and_stack_symmetry(self) -> None:
+        # 3-module cycle at same layer: render2d -> audio -> net -> render2d
+        p_cyc = _t1_rollback_profile()
+        p_cyc["modules"][1]["layer"] = 2
+        p_cyc["modules"][1]["depends_on"] = ["core", "audio"]
+        p_cyc["modules"][2]["depends_on"] = ["core", "netcode"]
+        p_cyc["modules"][5]["depends_on"] = ["core", "render2d"]
+        self._assert_fails(p_cyc, "cycle detected")
+
+        p_vram25 = _t1_rollback_profile()
+        p_vram25["capabilities"]["dimension"] = "2.5d"
+        p_vram25["budgets"]["vram_mb"] = 0
+        self._assert_fails(p_vram25, "vram_mb")
+
+        p_vram3 = _t3_rd_renderer_profile()
+        p_vram3["budgets"]["vram_mb"] = 0
+        self._assert_fails(p_vram3, "vram_mb")
+
+        p_metal = _t3_studio_open_world_profile()
+        p_metal["target_platforms"] = ["windows", "linux"]
+        p_metal["stack"]["graphics_api"] = "metal"
+        self._assert_fails(p_metal, "metal")
+
+        p_aud = _t0_profile()
+        p_aud["stack"]["audio"] = "none"
+        self._assert_fails(p_aud, "stack.audio")
+
+        p_ed = _t0_profile()
+        p_ed["stack"]["editor_strategy"] = "none"
+        self._assert_fails(p_ed, "stack.editor_strategy")
+
+        p_imgui = _t1_rollback_profile()
+        p_imgui["modules"][3]["layer"] = 2
+        p_imgui["modules"][3]["owns_capabilities"].append("editor")
+        p_imgui["modules"][4]["owns_capabilities"] = []
+        self._assert_fails(p_imgui, "layer >= 4")
+
+        p_det = _t0_profile()
+        p_det["capabilities"]["determinism"] = "none"
+        self._assert_fails(p_det, "determinism")
+
+        p_scope_topic = _t3_studio_open_world_profile()
+        p_scope_topic["team"] = {"size": 1, "timeline_months": 12.0, "experience": "indie"}
+        p_scope_topic["feasibility"] = {"verdict": "acknowledged_risk", "notes": "Risk accepted.", "scope_adr": "ADR-0001"}
+        p_scope_topic["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-risk.md", "status": "accepted", "topic": "architecture"}]
+        self._assert_fails(p_scope_topic, "topic 'scope'", adrs={"adrs/0001-risk.md": _make_adr_text("Risk")})
+
+        p_placeholder = _t3_rd_renderer_profile()
+        self._assert_fails(
+            p_placeholder,
+            "exit ramp",
+            adrs={
+                "adrs/0001-rust-wgpu-stack.md": "# ADR-0001\n\n## Exit Ramp\n- **Trigger to reverse:** <observable metric>\n- **Bounded migration path:** <how to swap>\n"
+            },
+        )
+
+        p_cpp_alias = _t0_profile()
+        p_cpp_alias["stack"]["language"] = "c++"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_cpp_alias)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, f"Canonical c++ alias should pass: {proc.stdout}")
+
+    def test_engine_rd_overloaded_slice_collision_requires_scope_adr(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["goal_lens"] = "engine_rd"
+        p["team"] = {"size": 1, "timeline_months": 6.0, "experience": "veteran"}
+        self._assert_fails(p, "150% of engine_rd capacity")
+
+    def test_rejects_symmetric_dimension_meshlet_platform_and_custom_renderer_issues(self) -> None:
+        p = _t3_studio_open_world_profile()
+        p["capabilities"]["rendering_pipeline"] = "sprite_batch"
+        self._assert_fails(p, "3d dimension incompatible")
+
+        p2 = _t3_studio_open_world_profile()
+        p2["capabilities"]["physics"] = "2d_rigid"
+        self._assert_fails(p2, "2d_rigid")
+
+        p3 = _t1_rollback_profile()
+        p3["capabilities"]["dimension"] = "2.5d"
+        p3["capabilities"]["meshlets"] = True
+        self._assert_fails(p3, "2.5d")
+
+        p4 = _t3_studio_open_world_profile()
+        p4["capabilities"]["rendering_pipeline"] = "forward_plus"
+        self._assert_fails(p4, "meshlets incompatible")
+
+        p5 = _t3_studio_open_world_profile()
+        p5["target_platforms"] = ["linux"]
+        p5["stack"]["graphics_api"] = "dx12"
+        self._assert_fails(p5, "dx12")
+
+        p6 = _t1_rollback_profile()
+        p6["stack"]["physics"] = "none"
+        self._assert_fails(p6, "stack.physics")
+
+        p7 = _t0_profile()
+        p7["capabilities"]["rendering_pipeline"] = "custom_renderer"
+        self._assert_fails(p7, "custom_renderer")
+
+    def test_rejects_dangling_scope_adr_traversal_duplicate_ids_and_nan(self) -> None:
+        p = _t0_profile()
+        p["feasibility"] = {"verdict": "acknowledged_risk", "notes": "Custom check.", "scope_adr": "ADR-9999"}
+        self._assert_fails(p, "scope_adr")
+
+        # Valid 2D chunked streaming uses lower streaming cost (1.5 pm) than 3D open-world (4.5 pm)
+        import validate_contract as vc
+        p_2d_stream = _t0_profile()["capabilities"]
+        p_2d_stream["streaming"] = True
+        p_3d_stream = dict(p_2d_stream, dimension="3d", rendering_pipeline="forward_plus")
+        self.assertLess(vc.estimate_cost_pm(p_2d_stream), vc.estimate_cost_pm(p_3d_stream))
+
+        p2 = _t3_rd_renderer_profile()
+        p2["adrs"][0]["file"] = "../escape.md"
+        self._assert_fails(p2, "path traversal")
+
+        p3 = _t0_profile()
+        p3["milestones"].append(copy.deepcopy(p3["milestones"][0]))
+        self._assert_fails(p3, "duplicate milestone")
+
+        p4 = _t3_rd_renderer_profile()
+        self._assert_fails(
+            p4,
+            "exit ramp",
+            adrs={"adrs/0001-rust-wgpu-stack.md": "# ADR-0001\n\n<!-- ## Exit Ramp -->\n\n## Exit Ramp\n\n"},
+        )
+
+        p5 = _t0_profile()
+        p5["milestones"][0]["id"] = "M0\n"
+        self._assert_fails(p5, "pattern")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), _t0_profile())
+            text = (engine_dir / "profile.json").read_text(encoding="utf-8").replace("16.6", "NaN")
+            (engine_dir / "profile.json").write_text(text, encoding="utf-8")
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("nan", proc.stdout.lower() + proc.stderr.lower())
+
+    def test_ship_game_cost_gate_catches_short_solo_multiplayer_t2(self) -> None:
+        p = _t0_profile()
+        p["team"] = {"size": 1, "timeline_months": 6.0, "experience": "indie"}
+        p["tier_anchor"] = "T2_modern_3d_aa"
+        p["capabilities"].update({
+            "dimension": "3d",
+            "rendering_pipeline": "forward_plus",
+            "pbr_materials": True,
+            "physics": "3d_rigid",
+            "networking": "client_server",
+        })
+        p["modules"][1]["owns_capabilities"].append("pbr_materials")
+        p["modules"].append({"name": "net", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["networking"], "hot_path": True})
+        p["milestones"][1]["delivers_capabilities"].extend(["pbr_materials", "networking"])
+        self._assert_fails(p, "65% of ship_game capacity")
+
+    def test_rejects_missing_docs_and_adr_without_exit_ramp(self) -> None:
+        self._assert_fails(_t0_profile(), "architecture.md", include_arch=False)
+        self._assert_fails(_t0_profile(), "roadmap.md", include_roadmap=False)
+
+        p = _t3_rd_renderer_profile()
+        self._assert_fails(p, "0001-rust-wgpu-stack.md", adrs={})
+        self._assert_fails(p, "exit ramp", adrs={"adrs/0001-rust-wgpu-stack.md": _make_adr_text("No ramp", exit_ramp=False)})
+
+    def test_rejects_non_default_language_without_stack_adr(self) -> None:
+        p = _t3_rd_renderer_profile()
+        p["adrs"] = []
+        self._assert_fails(p, "adr")
+
+    def test_probe_host_json_shape(self) -> None:
+        proc = self._run_validator(["--probe-host"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertIn("platform", payload)
+        self.assertIn("arch", payload)
+        self.assertIn("cpu_count", payload)
+        self.assertIsInstance(payload["tools"], dict)
+        self.assertIn("python", payload["tools"])
+        for tool_info in payload["tools"].values():
+            self.assertIsInstance(tool_info["found"], bool)
+            self.assertIn("path", tool_info)
+            self.assertIn("version", tool_info)
+
+    def test_cross_skill_shader_none_and_bare_physx_pass(self) -> None:
+        p_2d = _t0_profile()
+        p_2d["stack"]["shader_language"] = "none"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_2d)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        p_3d = _t0_profile()
+        p_3d["team"] = {"size": 2, "timeline_months": 18.0, "experience": "veteran"}
+        p_3d["tier_anchor"] = "T2_modern_3d_aa"
+        p_3d["stack"]["physics"] = "physx"
+        p_3d["capabilities"].update({
+            "dimension": "3d",
+            "rendering_pipeline": "forward_plus",
+            "physics": "3d_rigid",
+            "world_scale": "chunked",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_3d)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
