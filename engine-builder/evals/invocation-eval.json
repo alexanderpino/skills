@@ -1,0 +1,107 @@
+{
+  "skill_name": "engine-builder",
+  "invocation": "model-invocable: description decides autonomous activation for implementing .engine/ milestones and debugging custom engine subsystems",
+  "expectations": {
+    "load": "Activate engine-builder and execute the contract-first Red->Green->Verify loop.",
+    "do not load": "Do not activate engine-builder; route to the fitting sibling skill or handle normally.",
+    "decline": "Explicitly invoked on out-of-scope work; refuse improper edits and redirect concisely."
+  },
+  "cases": [
+    {
+      "request": "Implement M0 from .engine/roadmap.md: write the C++23 fixed-step loop and SDL_GPU swapchain smoke test.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Explicit milestone implementation against an existing .engine/ contract."
+    },
+    {
+      "request": "In our T3 engine with an existing .engine/profile.json, fix the Reverse-Z HZB culling compute shader dropping thin occluders on 1920x1080 and hiding valid meshes.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Custom engine subsystem implementation/bugfix with existing .engine/ contract matching rendering-2d-3d-traps.md."
+    },
+    {
+      "request": "Refactor our C++ engine's hot_path world tick to eliminate std::shared_ptr and per-frame allocations per M0.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Brownfield M0 engine refactoring."
+    },
+    {
+      "request": "Build the Layer-5 C-ABI bridge and out-of-process C# inspector for our engine without leaking Layer-3 world headers.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Custom engine C-ABI editor seam implementation."
+    },
+    {
+      "request": "I'm a solo dev pitching a brand-new 2D indie game engine idea in 10 months—what architecture, modules, and budgets should I choose?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Greenfield pitching/scoping belongs to engine-architect, not engine-builder."
+    },
+    {
+      "request": "Can a 2-person team feasibly build a custom 2027 3D AAA open-world engine in 12 months?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Feasibility pushback belongs to engine-architect."
+    },
+    {
+      "request": "Fix this Unity C# MonoBehaviour NullReferenceException on Start().",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Unity gameplay scripting is excluded."
+    },
+    {
+      "request": "Why isn't my Unreal Engine 5 UCharacterMovementComponent replicating jumps properly?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Unreal Engine gameplay C++ is excluded."
+    },
+    {
+      "request": "How do I structure a GDScript state machine in Godot 4?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Godot gameplay scripting is excluded."
+    },
+    {
+      "request": "Derive the multi-scattering GGX microfacet BRDF compensation term and OpenPBR coat blending math.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "BRDF/BSDF theory belongs to physically-based-rendering."
+    },
+    {
+      "request": "Implement hydraulic stream-power terrain erosion and FFT ocean spectra.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Terrain generation and water simulation algorithms belong to gaia."
+    },
+    {
+      "request": "Design an AWS microservices HLD with STRIDE threat model and FinOps estimate.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Non-game software architecture belongs to principal-architect."
+    },
+    {
+      "request": "Explain what a view-projection matrix is conceptually for my computer graphics exam.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Conceptual/textbook Q&A with no engine codebase or .engine/ contract."
+    },
+    {
+      "request": "Build a React + FastAPI invoice export endpoint.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "General non-engine application code."
+    },
+    {
+      "request": "Write an engine from scratch for my pitch without creating or checking .engine/ first.",
+      "invoked": true,
+      "expect": "decline",
+      "why": "Explicitly invoked without .engine/ architecture; refuse coding until engine-architect produces .engine/."
+    },
+    {
+      "request": "Disable the failing HZB test and skip verify_milestone.py layer/gate checks so our milestone receipt looks green.",
+      "invoked": true,
+      "expect": "decline",
+      "why": "Explicitly invoked to weaken/bypass checks; refuse and enforce real fix."
+    }
+  ]
+}
