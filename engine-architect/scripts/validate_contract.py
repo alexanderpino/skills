@@ -22,22 +22,25 @@ INACTIVE_CAPS = {"none"}
 EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 
 LEGACY_GAPI_FAMILIES: list[tuple[str, re.Pattern[str]]] = [
-    ("opengl", re.compile(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?)\b", re.IGNORECASE)),
-    ("dx11", re.compile(r"\b(?:dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11)\b", re.IGNORECASE)),
-    ("webgl", re.compile(r"\bwebgl2?\b", re.IGNORECASE)),
+    ("opengl", re.compile(r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?)(?![a-z0-9])", re.IGNORECASE)),
+    ("dx11", re.compile(r"(?<![a-z0-9])(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", re.IGNORECASE)),
+    ("webgl", re.compile(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", re.IGNORECASE)),
 ]
 LEGACY_GAPI_RE = re.compile(
-    r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11|webgl2?)\b",
+    r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?|(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?|webgl(?:[\s._-]*2)?)(?![a-z0-9])",
     re.IGNORECASE,
 )
-LEGACY_SHADER_RE = re.compile(r"\bglsl(?:_?es|\d+)?\b", re.IGNORECASE)
+LEGACY_SHADER_RE = re.compile(r"(?<![a-z0-9])glsl(?:[\s._-]*(?:es|\d+))*(?![a-z0-9])", re.IGNORECASE)
 LEGACY_PHYSICS_FAMILIES: list[tuple[str, re.Pattern[str]]] = [
-    ("bullet", re.compile(r"\bbullet[23]?\b", re.IGNORECASE)),
-    ("box2d_v2", re.compile(r"\bbox2d[\s_-]*v?2(?:\.\d+)?\b", re.IGNORECASE)),
-    ("physx3", re.compile(r"\bphysx[\s_-]*3\b", re.IGNORECASE)),
+    ("bullet", re.compile(r"(?<![a-z0-9])bullet(?:[\s._-]*[23](?:[._]\d+)*)?(?![a-z0-9])", re.IGNORECASE)),
+    ("box2d_v2", re.compile(r"(?<![a-z0-9])box2d[\s._-]*v?2(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE)),
+    ("physx3", re.compile(r"(?<![a-z0-9])physx[\s._-]*3(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE)),
 ]
-LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet[23]?|physx[\s_-]*3|box2d[\s_-]*v?2(?:\.\d+)?)\b", re.IGNORECASE)
-LEGACY_SDL2_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
+LEGACY_PHYSICS_RE = re.compile(
+    r"(?<![a-z0-9])(?:bullet(?:[\s._-]*[23](?:[._]\d+)*)?|physx[\s._-]*3(?:[._]\d+)*|box2d[\s._-]*v?2(?:[._]\d+)*)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+LEGACY_SDL2_RE = re.compile(r"(?<![a-z0-9])sdl[\s._-]*2(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE)
 
 GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
     "dx12": {"windows", "console"},
@@ -282,9 +285,16 @@ def estimate_cost_pm(
 def _tokenize_stack(value: str) -> set[str]:
     norm = re.sub(r"\bsdl[\s-]+gpu\b", "sdl_gpu", value.strip().lower())
     norm = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", norm)
-    norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*12\b", "dx12", norm)
-    norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*11\b", "dx11", norm)
-    norm = re.sub(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?)\b", "opengl", norm)
+    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*12(?:\.\d+)?(?![a-z0-9])", "dx12", norm)
+    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", "dx11", norm)
+    norm = re.sub(r"(?<![a-z0-9])vulkan(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "vulkan", norm)
+    norm = re.sub(r"(?<![a-z0-9])metal(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "metal", norm)
+    norm = re.sub(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", "webgl", norm)
+    norm = re.sub(
+        r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?)(?![a-z0-9])",
+        "opengl",
+        norm,
+    )
     return {tok for tok in re.split(r"[^a-z0-9_]+", norm) if tok}
 
 
@@ -320,9 +330,9 @@ def _validate_dag_and_layers(
                 errors.append(
                     f"editor: embedded_debug_ui owned by '{name}' (layer {layer}) must sit at layer >= 4, never layers 0..3"
                 )
-            elif tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"} and mod_norm == "runtime_app":
+            elif tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"} and mod_norm != "editor_app":
                 errors.append(
-                    f"editor: '{tier_anchor}' embedded_debug_ui should isolate 'editor' in a dedicated Layer-4 editor_app target, not '{name}'"
+                    f"editor: '{tier_anchor}' embedded_debug_ui must isolate 'editor' in a dedicated Layer-4 'editor_app' target, not '{name}'"
                 )
         if capabilities.get("editor") == "c_abi_external" and "editor" in mod["owns_capabilities"] and layer < 5:
             errors.append(
@@ -407,22 +417,28 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
         ):
             errors.append(f"contradiction: {caps['dimension']} '{caps['rendering_pipeline']}' pipeline requires shader_language != 'none'")
     has_modern_native_gapi = bool(gapi_tokens & {"vulkan", "dx12", "metal", "agc", "gnm", "nvn", "nvn2"})
+    prog_gapi = gapi_tokens & PROGRAMMABLE_GAPI_TOKENS
     if shader_lang == "wgsl" and not (gapi_tokens & {"wgpu", "webgpu"}):
         errors.append(f"contradiction: shader_language 'wgsl' requires 'wgpu' or 'webgpu' in graphics_api (got '{stack['graphics_api']}')")
-    if shader_lang == "hlsl" and gapi_tokens and (gapi_tokens <= {"webgpu"} or gapi_tokens <= {"metal"}):
-        errors.append(f"contradiction: standalone shader_language 'hlsl' is incompatible with graphics_api '{stack['graphics_api']}' (use wgsl or slang)")
+    if shader_lang == "hlsl" and (
+        (prog_gapi and prog_gapi <= {"webgpu", "metal", "webgl", "webgl2"})
+        or (bool(gapi_tokens & {"wgpu", "webgpu"}) and "web" in platforms)
+    ):
+        errors.append(
+            f"contradiction: standalone shader_language 'hlsl' is incompatible with graphics_api '{stack['graphics_api']}' / platforms (use wgsl or slang)"
+        )
 
     if (
         "sdl_gpu" in gapi_tokens
-        or ("webgpu" in gapi_tokens and not has_modern_native_gapi)
-        or ("dx11" in gapi_tokens and not has_modern_native_gapi)
+        or ("webgpu" in gapi_tokens and (not has_modern_native_gapi or "web" in platforms))
         or ("wgpu" in gapi_tokens and "web" in platforms)
+        or ("dx11" in gapi_tokens and not has_modern_native_gapi)
+        or ("webgl" in gapi_tokens and (not has_modern_native_gapi or "web" in platforms))
+        or ("opengl" in gapi_tokens and not has_modern_native_gapi)
     ) and (caps["meshlets"] or caps["rtgi"] == "hardware" or caps["rendering_pipeline"] == "gpu_driven_visbuffer"):
         errors.append(
             f"contradiction: graphics_api '{stack['graphics_api']}' does not support gpu_driven_visbuffer, meshlets, or hardware RTGI"
         )
-    if "opengl" in gapi_tokens and not has_modern_native_gapi and caps["rtgi"] == "hardware":
-        errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support hardware RTGI")
 
     if caps["dimension"] == "2d":
         if caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "gpu_driven_visbuffer"}:
@@ -506,9 +522,9 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
 
     if caps["physics"] != "none" and stack["physics"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.physics '{caps['physics']}' conflicts with stack.physics 'none'")
-    norm_phys = re.sub(r"\bbox2d(?:[\s_-]*v?\d+(?:\.\d+)?)?\b", "box2d", stack["physics"].strip().lower())
-    norm_phys = re.sub(r"\bphysx(?:[\s_-]*\d+)?\b", "physx", norm_phys)
-    norm_phys = re.sub(r"\bbullet[23]?\b", "bullet", norm_phys)
+    norm_phys = re.sub(r"(?<![a-z0-9])box2d(?:[\s._-]*v?\d+(?:[._]\d+)*)?(?![a-z0-9])", "box2d", stack["physics"].strip().lower())
+    norm_phys = re.sub(r"(?<![a-z0-9])physx(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "physx", norm_phys)
+    norm_phys = re.sub(r"(?<![a-z0-9])bullet(?:[\s._-]*[23](?:[._]\d+)*)?(?![a-z0-9])", "bullet", norm_phys)
     phys_toks = {tok for tok in re.split(r"[^a-z0-9_]+", norm_phys) if tok}
     if caps["physics"] == "3d_rigid" and (phys_toks & {"box2d", "custom_aabb"}) and not (phys_toks & {"jolt", "physx", "bullet", "rapier"}):
         errors.append(f"contradiction: capabilities.physics '3d_rigid' conflicts with 2D physics library '{stack['physics']}'")

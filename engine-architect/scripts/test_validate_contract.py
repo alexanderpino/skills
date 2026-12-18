@@ -1110,6 +1110,97 @@ class ValidateContractTests(unittest.TestCase):
             ss_errs = [e for e in errs if "single_screen" in e]
             self.assertEqual(len(ss_errs), 1, errs)
 
+    def test_r7_underscore_tokens_gapi_capabilities_and_t2_editor_app(self) -> None:
+        # 1. Underscore-versioned GAPI / shader / physics tokens must normalize & require ADRs
+        p_gl = _t0_profile()
+        p_gl["stack"]["graphics_api"] = "opengl_4_6"
+        p_gl["stack"]["shader_language"] = "none"
+        self._assert_fails(p_gl, "shader_language")
+        self._assert_fails(p_gl, "accepted 'rendering'")
+
+        p_vk = _t3_studio_open_world_profile()
+        p_vk["stack"]["graphics_api"] = "vulkan_1_3"
+        p_vk["stack"]["shader_language"] = "none"
+        self._assert_fails(p_vk, "shader_language")
+
+        for phys_str in ("box2d_2_4",):
+            p_2d = _t1_rollback_profile()
+            p_2d["capabilities"]["physics"] = "2d_rigid"
+            p_2d["stack"]["physics"] = phys_str
+            self._assert_fails(p_2d, "accepted 'physics'")
+
+        for phys_str in ("physx_3_4", "bullet_3"):
+            p_3d = _t3_studio_open_world_profile()
+            p_3d["stack"]["physics"] = phys_str
+            self._assert_fails(p_3d, "accepted 'physics'")
+
+        p_glsl = _t1_rollback_profile()
+        p_glsl["stack"]["shader_language"] = "glsl_450"
+        self._assert_fails(p_glsl, "accepted 'rendering'")
+
+        # 2. HLSL compatibility with composite WebGPU/Metal and wgpu + web
+        for bad_gapi, plats in (
+            ("webgpu + sdl3", ["windows"]),
+            ("metal (apple)", ["macos"]),
+            ("webgpu + metal", ["windows", "macos"]),
+            ("wgpu", ["windows", "web"]),
+        ):
+            p_hl = _t3_rd_renderer_profile()
+            p_hl["stack"]["graphics_api"] = bad_gapi
+            p_hl["stack"]["shader_language"] = "hlsl"
+            p_hl["target_platforms"] = plats
+            p_hl["capabilities"].update({"meshlets": False, "virtual_shadow_maps": False, "rtgi": "none", "rendering_pipeline": "forward_plus"})
+            self._assert_fails(p_hl, "hlsl")
+
+        # 3. WebGL2, OpenGL, and vulkan + webgpu on web cannot claim meshlets / VisBuffer / HW RTGI
+        p_wgl = _t3_rd_renderer_profile()
+        p_wgl["stack"]["graphics_api"] = "webgl2"
+        p_wgl["stack"]["shader_language"] = "glsl"
+        p_wgl["target_platforms"] = ["web"]
+        p_wgl["adrs"] = [
+            {"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-wgl.md"}
+        ]
+        self._assert_fails(p_wgl, "gpu_driven_visbuffer", adrs={"adrs/0001-wgl.md": "# ADR 1\n\n## Exit Ramp\nMigrate to WebGPU in M3 once targets settle.\n"})
+
+        p_ogl_m = _t3_rd_renderer_profile()
+        p_ogl_m["stack"]["graphics_api"] = "opengl"
+        p_ogl_m["capabilities"].update({"rtgi": "none", "rendering_pipeline": "forward_plus", "meshlets": True})
+        p_ogl_m["adrs"] = [
+            {"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-gl.md"}
+        ]
+        self._assert_fails(p_ogl_m, "gpu_driven_visbuffer", adrs={"adrs/0001-gl.md": "# ADR 1\n\n## Exit Ramp\nMigrate to Vulkan 1.3 before beta milestone.\n"})
+
+        p_vk_web = _t3_rd_renderer_profile()
+        p_vk_web["stack"]["graphics_api"] = "vulkan + webgpu"
+        p_vk_web["target_platforms"] = ["windows", "web"]
+        self._assert_fails(p_vk_web, "gpu_driven_visbuffer")
+
+        # 4. T2 embedded_debug_ui owned by Layer-4 game_app must fail; editor_app passes
+        p_t2_game = _t3_studio_open_world_profile()
+        p_t2_game["tier_anchor"] = "T2_modern_3d_aa"
+        p_t2_game["capabilities"].update({
+            "rendering_pipeline": "forward_plus", "meshlets": False, "virtual_shadow_maps": False,
+            "rtgi": "none", "world_scale": "chunked", "streaming": False, "large_world_coords": False,
+            "threading": "worker_pool", "editor": "embedded_debug_ui", "water_terrain_seam": "none", "networking": "none",
+        })
+        p_t2_game["modules"] = [m for m in p_t2_game["modules"] if m["layer"] <= 4]
+        p_t2_game["modules"][2]["owns_capabilities"] = ["pbr_materials", "upscaling_seam"]
+        p_t2_game["modules"][3]["owns_capabilities"] = ["world_scale"]
+        p_t2_game["modules"][4]["owns_capabilities"] = ["physics", "audio"]
+        p_t2_game["modules"][-1] = {
+            "name": "game_app", "layer": 4,
+            "depends_on": [m["name"] for m in p_t2_game["modules"][:-1]],
+            "owns_capabilities": ["editor"], "hot_path": False,
+        }
+        p_t2_game["milestones"] = [{"id": "M0", "title": "All", "delivers_capabilities": ["dimension", "rendering_pipeline", "pbr_materials", "upscaling_seam", "world_scale", "threading", "determinism", "physics", "audio", "editor"], "headless_gates": ["ctest --output-on-failure"], "non_goals": []}]
+        self._assert_fails(p_t2_game, "editor_app")
+
+        p_t2_game["modules"][-1]["name"] = "editor_app"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_t2_game)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

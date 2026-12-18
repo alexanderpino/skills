@@ -1494,7 +1494,7 @@ class VerifyMilestoneTests(unittest.TestCase):
             self.assertIn("vk::binding", reasons)
             self.assertIn("sampler -> texture -> buffer", reasons)
             self.assertIn("space4", reasons)
-            self.assertIn("Work Graphs", reasons)
+            self.assertIn("Work Graph", reasons)
 
         # Clean sdl_gpu shader on "baremetal" compiles without targeting metallib/metal
         with tempfile.TemporaryDirectory() as tmp:
@@ -1587,25 +1587,29 @@ class VerifyMilestoneTests(unittest.TestCase):
             ])
             self.assertEqual(proc_ok_mm.returncode, 0, proc_ok_mm.stdout + proc_ok_mm.stderr)
 
-        # 3. OpenGL ADR with ## Exit Ramp does NOT unlock <d3d11.h>
+        # 3. OpenGL ADR with ## Exit Ramp unlocks <GL/glew.h> for opengl_4_6, but does NOT unlock <d3d11.h>
         p_gl = _t1_2d_profile(pass_cmd)
         p_gl["stack"]["graphics_api"] = "opengl_4_6"
-        p_gl["adrs"] = [{"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": ".engine/adrs/0001-gl.md"}]
+        p_gl["adrs"] = [{"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-gl.md"}]
         with tempfile.TemporaryDirectory() as tmp:
             proj = _write_project(
                 Path(tmp),
                 p_gl,
                 {
                     ".engine/adrs/0001-gl.md": "# ADR 0001: OpenGL 4.6\n\n## Decision\nUse OpenGL 4.6.\n\n## Exit Ramp\nMigrate to SDL_GPU in M4.\n",
-                    "src/render2d/dx11_leak.cpp": '#include <d3d11.h>\n',
+                    "src/render2d/gl_ok.cpp": "#include <GL/glew.h>\n",
                 },
             )
+            proc_gl_ok = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_gl_ok.returncode, 0, proc_gl_ok.stdout + proc_gl_ok.stderr)
+
+            (proj / "src" / "render2d" / "dx11_leak.cpp").write_text("#include <d3d11.h>\n", encoding="utf-8")
             proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
             self.assertEqual(proc.returncode, 1)
             r = self._parse_receipt(proc)
             self.assertEqual(r["legacy_trap_check"]["status"], "fail")
 
-        # 4. C# inline Sim.WorldState.Step() & multi-using upward import
+        # 4. C# inline Sim.WorldState.Step() & multi-using upward import caught while lowercase locals pass
         p_cs = _t1_2d_profile(pass_cmd)
         p_cs["stack"]["language"] = "csharp"
         p_cs["modules"].append({"name": "sim", "layer": 2, "depends_on": ["core"], "owns_capabilities": [], "hot_path": True})
@@ -1616,8 +1620,17 @@ class VerifyMilestoneTests(unittest.TestCase):
                 {
                     "src/core/Clock.cs": "namespace Core { public static class Clock {} }\n",
                     "src/sim/WorldState.cs": "namespace Sim { public static class WorldState { public static void Step() {} } }\n",
-                    "src/render2d/Bad.cs": "using Core, Sim;\nnamespace Render2D { class Bad { void F() { Sim.WorldState.Step(); } } }\n",
+                    "src/render2d/GoodLocals.cs": (
+                        "using Core;\nnamespace Render2D { class Batch { int Draw(string world) { var core = 1; var x = core.ToString(); return world.Length + x.Length; } } }\n"
+                    ),
                 },
+            )
+            proc_cs_ok = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc_cs_ok.returncode, 0, proc_cs_ok.stdout + proc_cs_ok.stderr)
+
+            (proj / "src" / "render2d" / "Bad.cs").write_text(
+                "using Core;\nusing Sim;\nnamespace Render2D { class Bad { void F() { Sim.WorldState.Step(); } } }\n",
+                encoding="utf-8",
             )
             proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
             self.assertEqual(proc.returncode, 1)
@@ -1737,6 +1750,192 @@ class VerifyMilestoneTests(unittest.TestCase):
                 (proj / ".engine" / "profile.json").write_text(json.dumps(p_win, indent=2), encoding="utf-8")
                 proc = self._run_verifier([str(proj), "--milestone", "M0", "--run-gates", "--json"])
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_r7_underscore_gapi_slang_sdl_gpu_cabi_and_csharp_precision(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # 1. vulkan_1_3 (baremetal) selects spirv (NOT dxil or metal) under --compile-shaders
+        p_vk = _t3_aaa_profile(pass_cmd, language="c++23")
+        p_vk["stack"]["graphics_api"] = "vulkan_1_3 (baremetal)"
+        p_vk["stack"]["shader_language"] = "hlsl"
+        p_vk["target_platforms"] = ["linux"]
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_vk,
+                {"shaders/tri.vs.hlsl": "float4 main() : SV_Position { return float4(0, 0, 0, 1); }\n"},
+            )
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--json",
+            ])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            r = self._parse_receipt(proc)
+            targets = {run["target"] for run in r["shader_check"]["compiler_runs"]}
+            self.assertTrue(any("spirv" in t for t in targets), targets)
+            self.assertFalse(any("dxil" in t or "metal" in t for t in targets), targets)
+
+        # 2. SDL_GPU Slang binding edge cases + compute u-slot order + single-line ';' split + non-VS/FS/CS stages
+        p_sdl = _t1_2d_profile(pass_cmd)
+        p_sdl["stack"]["graphics_api"] = "sdl_gpu"
+        p_sdl["stack"]["shader_language"] = "slang"
+        bad_cases = {
+            "shaders/s_only.slang": (
+                '[[vk::binding(0, 2)]] Sampler2D g_albedo : register(s0, space2);\n'
+                '[shader("fragment")] float4 fs_main() : SV_Target { return float4(1, 1, 1, 1); }\n'
+            ),
+            "shaders/vs_sp0_noreg.slang": (
+                '[[vk::binding(0, 0)]] Sampler2D g_disp;\n'
+                '[shader("vertex")] float4 vs_main() : SV_Position { return float4(0, 0, 0, 1); }\n'
+            ),
+            "shaders/slot_mismatch.slang": (
+                '[[vk::binding(1, 2)]] Sampler2D g_tex : register(t0, space2) : register(s0, space2);\n'
+                '[shader("fragment")] float4 fs_main() : SV_Target { return float4(1, 1, 1, 1); }\n'
+            ),
+            "shaders/vk_order.slang": (
+                '[[vk::binding(1, 2)]] Sampler2D g_tex : register(t0, space2) : register(s0, space2);\n'
+                '[[vk::binding(0, 2)]] StructuredBuffer<float4> g_buf : register(t1, space2);\n'
+                '[shader("fragment")] float4 fs_main() : SV_Target { return float4(1, 1, 1, 1); }\n'
+            ),
+            "shaders/mesh_bad.slang": '[shader("mesh")] void ms_main() {}\n',
+            "shaders/ray_bad.slang": '[shader("raygeneration")] void rg_main() {}\n',
+            "shaders/cs_uorder.slang": (
+                '[[vk::binding(0, 1)]] RWStructuredBuffer<float4> rwBuf : register(u0, space1);\n'
+                '[[vk::binding(1, 1)]] RWTexture2D<float4> rwTex : register(u1, space1);\n'
+                '[shader("compute")] [numthreads(8,8,1)] void cs_main() {}\n'
+            ),
+            "shaders/oneline_bad.slang": (
+                '[[vk::binding(0, 2)]] StructuredBuffer<float4> b : register(t0, space2); [[vk::binding(1, 2)]] Texture2D t : register(t1, space2);\n'
+                '[shader("fragment")] float4 fs_main() : SV_Target { return float4(1, 1, 1, 1); }\n'
+            ),
+        }
+        for rel_shader, content in bad_cases.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                proj = _write_project(Path(tmp), p_sdl, {rel_shader: content})
+                proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+                self.assertEqual(proc.returncode, 1, f"{rel_shader} unexpectedly passed: {proc.stdout}")
+                r = self._parse_receipt(proc)
+                self.assertGreaterEqual(len(r["shader_check"]["hygiene_violations"]), 1, rel_shader)
+
+        # Helper module (stage_count == 0) with u0, space1 passes cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_sdl,
+                {
+                    "shaders/helper_cs.slang": (
+                        '[[vk::binding(0, 1)]] RWTexture2D<float4> outTex : register(u0, space1);\n'
+                        'float4 helper_fn() { return float4(1, 1, 1, 1); }\n'
+                    ),
+                    "shaders/main.slang": (
+                        '[[vk::binding(0, 2)]] Sampler2D tex : register(t0, space2) : register(s0, space2);\n'
+                        '[shader("fragment")] float4 fs_main() : SV_Target { return tex.Sample(float2(0, 0)); }\n'
+                    ),
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # 3. Commented // implementing foo; must not bypass --require-shader-compilers
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), p_sdl, {"shaders/empty.slang": "// implementing shared;\nstruct Foo { float x; };\n"})
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--require-shader-compilers", "--json",
+            ])
+            self.assertEqual(proc.returncode, 1)
+
+        # 4. Stray .hlsl under shader_language == "wgsl" fails --check-shaders
+        p_wgsl = _t1_2d_profile(pass_cmd)
+        p_wgsl["stack"]["graphics_api"] = "wgpu"
+        p_wgsl["stack"]["shader_language"] = "wgsl"
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(Path(tmp), p_wgsl, {"shaders/stray.hlsl": "float4 PSMain() : SV_Target { return 0; }\n"})
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            r = self._parse_receipt(proc)
+            self.assertIn("wgsl", r["shader_check"]["hygiene_violations"][0]["reason"].lower())
+
+        # 5. L5 C-ABI catches multi-line ref prototype, inline { return x; }, anonymous enum : uint32_t, enum struct;
+        #    while standalone else if (a & b) passes
+        p_abi = _t3_aaa_profile(pass_cmd, language="c++23")
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_abi,
+                {
+                    "src/editor_abi/good.h": (
+                        "#include <stdint.h>\n"
+                        "static inline uint32_t branch_ok(uint32_t a, uint32_t b) {\n"
+                        "    if (a == 1) {\n"
+                        "        return 1;\n"
+                        "    }\n"
+                        "    else if (a & b) {\n"
+                        "        return a & b;\n"
+                        "    }\n"
+                        "    return 0;\n"
+                        "}\n"
+                    ),
+                },
+            )
+            proc_ok = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+
+            (proj / "src" / "editor_abi" / "bad.h").write_text(
+                "void bad_ml(\n"
+                "    const struct Foo& bar,\n"
+                "    int flags);\n"
+                "static inline int bad_inline(int& x) { return x; }\n"
+                "enum : uint32_t { ANON_FLAG = 1 };\n"
+                "enum struct BadScoped { ZERO = 0 };\n",
+                encoding="utf-8",
+            )
+            proc_bad = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_bad.returncode, 1)
+            r = self._parse_receipt(proc_bad)
+            bad_lines = [v["line"] for v in r["legacy_trap_check"]["violations"] if v["file"] == "editor_abi/bad.h"]
+            self.assertGreaterEqual(len(bad_lines), 4, r["legacy_trap_check"]["violations"])
+
+        # 6. Commented/placeholder Exit Ramp ADR does NOT unlock OpenGL;
+        #    Zig RwLock/lockShared, Box2D b2_body.h, cold-path fiber_tls, and non-greedy #include
+        p_gl2 = _t1_2d_profile(pass_cmd)
+        p_gl2["stack"]["graphics_api"] = "opengl_4_6"
+        p_gl2["adrs"] = [{"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-gl.md"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_gl2,
+                {
+                    ".engine/adrs/0001-gl.md": "# ADR 1\n<!--\n## Exit Ramp\nMigrate soon.\n-->\n## Exit Ramp\n<observable metric>\n",
+                    "src/render2d/gl.cpp": "#include <GL/gl.h>\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+
+        p_hyg = _t3_aaa_profile(pass_cmd, language="zig")
+        p_hyg["modules"].append({"name": "editor_shell_extra", "layer": 6, "depends_on": ["editor_abi"], "owns_capabilities": [], "hot_path": False})
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_hyg,
+                {
+                    "src/physics/rw.zig": "var rw: std.Thread.RwLock = .{};\npub fn step() void { rw.lockShared(); }\n",
+                    "src/world/box2d_old.cpp": "#include <box2d/b2_body.h>\n",
+                    "src/rhi/cold_tls_bypass.cpp": "thread_local int g_slot = 0; // cold-path\n",
+                    "src/editor_shell/app.cpp": '#include "editor_shell/core/helper.h"\n',
+                    "src/editor_shell/core/helper.h": "#pragma once\n",
+                },
+            )
+            proc = self._run_verifier([
+                str(proj), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json",
+            ])
+            self.assertEqual(proc.returncode, 1)
+            r = self._parse_receipt(proc)
+            # Non-greedy include: editor_shell/core/helper.h must NOT emit upward/undeclared 'core' import
+            self.assertEqual(r["layer_check"]["status"], "pass", r["layer_check"])
+            pats = [v["pattern"] for v in r["legacy_trap_check"]["violations"]]
+            self.assertIn("zig_lock", pats)
+            self.assertIn("legacy_physics_api", pats)
+            self.assertIn("fiber_tls", pats)
 
 
 if __name__ == "__main__":
