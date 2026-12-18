@@ -21,7 +21,10 @@ DEFAULT_LANGUAGES = {"c++", "cpp", "c++20", "c++23", "c++26"}
 INACTIVE_CAPS = {"none"}
 EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 
-LEGACY_GAPI_RE = re.compile(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
+LEGACY_GAPI_RE = re.compile(
+    r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11|webgl2?)\b",
+    re.IGNORECASE,
+)
 LEGACY_SHADER_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
 LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v?2(?:\.\d+)?)\b", re.IGNORECASE)
 LEGACY_SDL2_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
@@ -54,6 +57,10 @@ CANONICAL_BACKEND = {
     "dx12": "dx12",
     "d3d12": "dx12",
     "direct3d12": "dx12",
+    "dx11": "dx11",
+    "d3d11": "dx11",
+    "direct3d11": "dx11",
+    "opengl": "opengl",
     "vulkan": "vulkan",
     "metal": "metal",
     "wgpu": "wgpu",
@@ -382,8 +389,10 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
         "sdl_gpu" in gapi_tokens
         or (gapi_tokens and gapi_tokens <= {"webgpu"})
         or ("wgpu" in gapi_tokens and "web" in platforms)
-    ) and (caps["meshlets"] or caps["rtgi"] == "hardware"):
-        errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support meshlets or hardware RTGI")
+    ) and (caps["meshlets"] or caps["rtgi"] == "hardware" or caps["rendering_pipeline"] == "gpu_driven_visbuffer"):
+        errors.append(
+            f"contradiction: graphics_api '{stack['graphics_api']}' does not support gpu_driven_visbuffer, meshlets, or hardware RTGI"
+        )
 
     if caps["dimension"] == "2d":
         if caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "gpu_driven_visbuffer"}:
@@ -439,6 +448,12 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
     if caps["streaming"] and budgets["streaming_io_mb_s"] <= 0:
         errors.append("contradiction: streaming = true requires budgets.streaming_io_mb_s > 0")
 
+    if caps["streaming"] and caps["world_scale"] == "single_screen":
+        errors.append("contradiction: streaming = true incompatible with world_scale = 'single_screen'")
+
+    if caps["streaming"] and caps["world_scale"] == "single_screen":
+        errors.append("contradiction: streaming = true incompatible with world_scale = 'single_screen'")
+
     if caps["world_scale"] == "open_world":
         if not caps["streaming"]:
             errors.append("contradiction: open_world requires capabilities.streaming = true")
@@ -463,7 +478,9 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
 
     if caps["physics"] != "none" and stack["physics"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.physics '{caps['physics']}' conflicts with stack.physics 'none'")
-    phys_toks = {tok for tok in re.split(r"[^a-z0-9_]+", stack["physics"].strip().lower()) if tok}
+    norm_phys = re.sub(r"\bbox2d(?:[\s_-]*v?\d+(?:\.\d+)?)?\b", "box2d", stack["physics"].strip().lower())
+    norm_phys = re.sub(r"\bphysx(?:[\s_-]*\d+)?\b", "physx", norm_phys)
+    phys_toks = {tok for tok in re.split(r"[^a-z0-9_]+", norm_phys) if tok}
     if caps["physics"] == "3d_rigid" and (phys_toks & {"box2d", "custom_aabb"}) and not (phys_toks & {"jolt", "physx", "bullet", "rapier"}):
         errors.append(f"contradiction: capabilities.physics '3d_rigid' conflicts with 2D physics library '{stack['physics']}'")
     if caps["physics"] == "2d_rigid" and (phys_toks & {"jolt", "physx", "bullet"}) and not (phys_toks & {"box2d", "rapier"}):
@@ -621,7 +638,9 @@ def _validate_coverage_feasibility_and_docs(
         if not _has_valid_exit_ramp(adr_text):
             errors.append(f"adrs.{adr_id}: '{adr['file']}' must define a concrete non-empty '## Exit Ramp' section")
         elif adr["status"] == "accepted":
-            accepted_adr_texts.append((adr["topic"], adr_text))
+            cleaned_adr = re.sub(r"<!--.*?-->", "", adr_text, flags=re.DOTALL)
+            cleaned_adr = re.sub(r"(?ims)^##\s+Alternatives Considered\b.*?(?=^##\s+|\Z)", "", cleaned_adr)
+            accepted_adr_texts.append((adr["topic"], cleaned_adr))
 
     accepted_topics = {topic for topic, _ in accepted_adr_texts}
     lang = profile["stack"]["language"].strip().lower()
@@ -643,9 +662,8 @@ def _validate_coverage_feasibility_and_docs(
         errors.append("combining rigid-body physics with bit_exact_rollback requires an accepted ADR ('physics' or 'architecture')")
 
     def _has_legacy_adr(dedicated_topics: set[str], pattern: re.Pattern[str]) -> bool:
-        if accepted_topics & dedicated_topics:
-            return True
-        return any(topic == "stack" and bool(pattern.search(text)) for topic, text in accepted_adr_texts)
+        allowed_topics = dedicated_topics | {"stack"}
+        return any(topic in allowed_topics and bool(pattern.search(text)) for topic, text in accepted_adr_texts)
 
     # Legacy training-data trap gates (stack ADR only counts if its text explicitly justifies the legacy token)
     if LEGACY_GAPI_RE.search(profile["stack"]["graphics_api"]) and not _has_legacy_adr({"rendering"}, LEGACY_GAPI_RE):

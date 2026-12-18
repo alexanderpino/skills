@@ -34,7 +34,7 @@ Read only the references matching the active branch:
 | `references/capability-matrix.md` | Always when profiling capabilities, checking cost bands, or choosing/overriding stack |
 | `references/feasibility-and-brownfield.md` | Always before locking scope (`ship_game` capacity or `engine_rd` collision check), Brownfield Audit, or ADR Evolution |
 | `references/2d-indie-patterns.md` | Only when `dimension` is `2d` or `2.5d` (`T0`, `T1`, 2D hybrids, HD-2D seams) |
-| `references/3d-aa-patterns.md` | When `dimension` is `3d` (`T2` baseline + shared seams for `T3`), `2d` with `streaming`, OR `2.5d` enabling `forward_plus`/`deferred_pbr`/`pbr_materials`/`upscaling_seam`/`streaming`/`water_terrain_seam` |
+| `references/3d-aa-patterns.md` | When `dimension` is `3d` (`T2` baseline + shared seams for `T3`), OR `2.5d` enabling `forward_plus`/`deferred_pbr`/`custom_renderer`/`pbr_materials`/`upscaling_seam`/`streaming`/`water_terrain_seam`/`physics: "3d_rigid"`/`editor: "embedded_debug_ui"` |
 | `references/2027-aaa-patterns.md` | In addition to `3d-aa-patterns.md`, only when `tier_anchor` is `T3_2027_3d_aaa` or enabling `gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `rtgi`, `open_world`, `large_world_coords`, `fiber_dag`, or `c_abi_external` |
 | `assets/profile.schema.json` & `assets/adr-template.md` | When authoring `.engine/profile.json` and `.engine/adrs/NNNN-*.md` |
 

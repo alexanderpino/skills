@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 import re
 import subprocess
 import sys
@@ -439,7 +440,7 @@ class VerifyMilestoneTests(unittest.TestCase):
                 Path(tmp),
                 p_adr,
                 {
-                    ".engine/adrs/0001-legacy-gl.md": "# ADR-0001\n\n## Exit Ramp\nMigrate to SDL_GPU when GLES drops.\n",
+                    ".engine/adrs/0001-legacy-gl.md": "# ADR-0001\nUse OpenGL legacy profile.\n## Exit Ramp\nMigrate to SDL_GPU when GLES drops.\n",
                     ".engine/adrs/0002-legacy-bullet.md": "# ADR-0002\n\n## Exit Ramp\nSwap Bullet behind physics layer.\n",
                     "src/world/sim.cpp": "#include <btBulletDynamicsCommon.h>\n",
                     "src/render2d/gl.cpp": "#include <GL/glew.h>\n",
@@ -1323,6 +1324,133 @@ class VerifyMilestoneTests(unittest.TestCase):
                 rt_runs = [(r["target"], r["status"]) for r in runs if r["file"] == "rt.hlsl"]
                 self.assertEqual(node_runs, [("dxil_lib_6_8", "pass")])
                 self.assertEqual(sorted(rt_runs), [("dxil_lib_6_6", "pass"), ("spirv_lib_6_6", "pass")])
+
+    def test_r5_sdl_gpu_slang_dxil_rust_cabi_and_rel_gates(self) -> None:
+        import shutil
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # 1) SDL_GPU Slang DXIL : register(..., spaceN) pass + missing register / wrong space / VS-FS UAV / __spirv__ in Slang / multi-entry target labels / Work Graphs rejections
+        with tempfile.TemporaryDirectory() as tmp:
+            p_sg = _t1_2d_profile(pass_cmd)
+            p_sg["stack"]["graphics_api"] = "sdl-gpu"
+            p_sg["stack"]["shader_language"] = "slang"
+            p_sg["capabilities"]["rendering_pipeline"] = "2d_lit"
+            valid_slang = (
+                "struct UBO { float4 tint; };\n"
+                "[[vk::binding(0, 2)]] Sampler2D g_tex : register(t0, space2) : register(s0, space2);\n"
+                "[[vk::binding(0, 3)]] ConstantBuffer<UBO> g_ubo : register(b0, space3);\n"
+                '[shader("fragment")] float4 fs(float2 uv : TEXCOORD0) : SV_Target { return g_tex.Sample(uv) * g_ubo.tint; }\n'
+            )
+            proj_ok = _write_project(Path(tmp) / "sg_ok", p_sg, {"shaders/sprite.slang": valid_slang})
+            flags = ["--compile-shaders", "--require-shader-compilers"] if shutil.which("slangc") else []
+            proc_ok = self._run_verifier([str(proj_ok), "--milestone", "M0", "--check-shaders", "shaders", *flags, "--json"])
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
+
+            bad_shaders = {
+                "shaders/missing_reg.slang": '[[vk::binding(0, 2)]] Sampler2D t;\n[shader("fragment")] float4 fs():SV_Target{return 0;}\n',
+                "shaders/spirv_guard.slang": '#if defined(__spirv__)\n[[vk::binding(0, 2)]] Sampler2D t : register(t0, space2) : register(s0, space2);\n#endif\n[shader("fragment")] float4 fs():SV_Target{return 0;}\n',
+                "shaders/uav_fs.hlsl": "RWStructuredBuffer<uint> out_buf : register(u0, space2);\nfloat4 FSMain():SV_Target{return 0;}\n",
+                "shaders/bad_fs_sp.hlsl": "ConstantBuffer<uint4> u : register(b0, space0);\nfloat4 PSMain():SV_Target{return 0;}\n",
+                "shaders/node.slang": '[shader("node")] void N(){}\n',
+            }
+            for srel, scont in bad_shaders.items():
+                with self.subTest(bad_shader=srel):
+                    proj_b = _write_project(Path(tmp) / Path(srel).stem, p_sg, {srel: scont})
+                    pb = self._run_verifier([str(proj_b), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+                    self.assertEqual(pb.returncode, 1, f"{srel} must fail sdl_gpu check")
+
+            self.assertEqual(vm._detect_hlsl_entries("float4 FSMain():SV_Target{return 0;}\n"), [("ps_6_6", "FSMain")])
+
+            # Vulkan-only lib_6_8 fails cleanly; header-only dir fails --require-shader-compilers
+            p_vk = _t3_aaa_profile(pass_cmd)
+            proj_vk_wg = _write_project(Path(tmp) / "vk_wg", p_vk, {"shaders/wg.hlsl": '[Shader("node")][NodeLaunch("broadcasting")][numthreads(32,1,1)] void N(){}\n'})
+            p_vwg = self._run_verifier([str(proj_vk_wg), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--json"])
+            self.assertEqual(p_vwg.returncode, 1)
+            self.assertIn("lib_6_8", p_vwg.stdout)
+
+            proj_hdr = _write_project(Path(tmp) / "hdr_only", p_sg, {"shaders/common.slangh": "#pragma once\n"})
+            p_hdr = self._run_verifier([str(proj_hdr), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--require-shader-compilers", "--json"])
+            self.assertEqual(p_hdr.returncode, 1)
+
+            if shutil.which("slangc"):
+                multi_slang = (
+                    '[shader("vertex")] float4 vs() : SV_Position { return float4(0,0,0,1); }\n'
+                    '[shader("fragment")] float4 fs() : SV_Target { return float4(1,0,0,1); }\n'
+                )
+                p_vk2 = _t3_aaa_profile(pass_cmd)
+                proj_ms = _write_project(Path(tmp) / "ms", p_vk2, {"shaders/both.slang": multi_slang})
+                p_ms = self._run_verifier([str(proj_ms), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--require-shader-compilers", "--json"])
+                self.assertEqual(p_ms.returncode, 0, p_ms.stdout + p_ms.stderr)
+                tgts = {r["target"] for r in self._parse_receipt(p_ms)["shader_check"]["compiler_runs"]}
+                self.assertEqual(tgts, {"spirv:vs", "spirv:fs"})
+
+        # 2) Strict ADR parity: non-legacy rendering ADR / comment / Alternatives / missing ADR file MUST NOT bypass legacy checks
+        with tempfile.TemporaryDirectory() as tmp:
+            p_nl = _t1_2d_profile(pass_cmd)
+            p_nl["stack"]["graphics_api"] = "opengl"
+            p_nl["adrs"] = [
+                {"id": "ADR-0001", "file": "adrs/0001-rad.md", "status": "accepted", "topic": "rendering"},
+                {"id": "ADR-0002", "file": "adrs/0002-opengl-missing.md", "status": "accepted", "topic": "stack"},
+            ]
+            proj_nl = _write_project(
+                Path(tmp),
+                p_nl,
+                {
+                    ".engine/adrs/0001-rad.md": "# 2.5D Radiance Cascades\n<!-- opengl -->\n## Alternatives Considered\n- OpenGL: Rejected\n## Exit Ramp\nSwap.\n",
+                    "src/render2d/gl.cpp": "#include <GL/glew.h>\n",
+                },
+            )
+            proc_nl = self._run_verifier([str(proj_nl), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_nl.returncode, 1)
+
+        # 3) C# @$"..." / """...""" / global:: / studio ns, C++ <vanguard3d/world/e.hpp>, Rust external brace / #[cfg] / cold RwLock / thread_local!,
+        # Zig smp_allocator, L5 C11 enum/_Static_assert/if(a&&b) safe vs East-const / struct ref / nullptr caught, relative .bat gate without suffix
+        with tempfile.TemporaryDirectory() as tmp:
+            p_mix = _t3_aaa_profile(pass_cmd)
+            p_mix["modules"].append({"name": "game_ok", "layer": 4, "depends_on": ["core", "world"], "owns_capabilities": [], "hot_path": False})
+            proj_mix = _write_project(
+                Path(tmp),
+                p_mix,
+                {
+                    "src/physics/cs_ok.cs": 'class P { string s = @$"C:\\dir\\"; string r = """\nusing Engine.World;\n"""; }\n',
+                    "src/physics/cs_bad.cs": "using global::Vanguard3D.World;\nusing Studio.Vanguard3D.RenderFeatures;\n",
+                    "src/rhi/angled_leak.cpp": "#include <vanguard3d/world/e.hpp>\n",
+                    "src/rhi/rust_ok.rs": "use bevy_ecs::{world::World, query::Query};\nfn init() { let _ = RwLock::new(1); } // cold-path\nfn step(io_buf: &Reader) { let _ = io_buf.read(); }\n",
+                    "src/rhi/rust_bad.rs": "#[cfg(test)] use crate::{core, world};\nuse crate::rhi::{self, super::audio::Mix};\nthread_local! { static X: u32 = 0; }\n",
+                    "src/physics/zig_smp.zig": "const a = std.heap.smp_allocator;\n",
+                    "src/editor_abi/abi_ok_bad.h": (
+                        "enum { M = (FLAG_A & FLAG_B) };\n"
+                        "_Static_assert((F & M) == 0, \"ok\");\n"
+                        "static inline int h(int a, int b) {\n"
+                        "  if (a && b) {\n"
+                        "    return (a & b);\n"
+                        "  }\n"
+                        "  return 0;\n"
+                        "}\n"
+                        "void east(Item const &x);\n"
+                        "struct Bad { int& r; };\n"
+                        "void *p = nullptr;\n"
+                    ),
+                },
+            )
+            proc_mix = self._run_verifier([str(proj_mix), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_mix.returncode, 1)
+            rm = self._parse_receipt(proc_mix)
+            l_files = sorted(Path(v["file"]).name for v in rm["layer_check"]["violations"])
+            self.assertEqual(l_files, ["angled_leak.cpp", "cs_bad.cs", "cs_bad.cs", "rust_bad.rs", "rust_bad.rs"], rm["layer_check"]["violations"])
+            h_pats = sorted(v["pattern"] for v in rm["legacy_trap_check"]["violations"])
+            self.assertEqual(h_pats, ["c_abi_leak", "c_abi_leak", "c_abi_leak", "fiber_tls", "zig_heap_alloc"], rm["legacy_trap_check"]["violations"])
+
+            # Relative gate resolution without extension on Windows
+            if os.name == "nt":
+                (proj_mix / "build").mkdir()
+                (proj_mix / "build" / "smoke.bat").write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+                p_mix["milestones"][0]["headless_gates"] = ["build/smoke --headless"]
+                (proj_mix / ".engine" / "profile.json").write_text(json.dumps(p_mix, indent=2), encoding="utf-8")
+                proc_rel = self._run_verifier([str(proj_mix), "--milestone", "M0", "--run-gates", "--json"])
+                self.assertEqual(proc_rel.returncode, 0, proc_rel.stdout + proc_rel.stderr)
 
 
 if __name__ == "__main__":

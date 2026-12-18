@@ -566,7 +566,7 @@ class ValidateContractTests(unittest.TestCase):
                 p_leg_ok = copy.deepcopy(p_leg)
                 p_leg_ok["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-legacy.md", "status": "accepted", "topic": topic}]
                 with tempfile.TemporaryDirectory() as tmp:
-                    engine_dir = _write_contract(Path(tmp), p_leg_ok, adrs={"adrs/0001-legacy.md": _make_adr_text("Legacy target")})
+                    engine_dir = _write_contract(Path(tmp), p_leg_ok, adrs={"adrs/0001-legacy.md": _make_adr_text(f"Legacy {slot} {val}")})
                     proc = self._run_validator([str(engine_dir), "--json"])
                     self.assertEqual(proc.returncode, 0, f"Legacy {slot}={val} with ADR should pass: {proc.stdout}")
 
@@ -978,6 +978,53 @@ class ValidateContractTests(unittest.TestCase):
         p_cabi_owner["modules"][-1]["owns_capabilities"] = []
         p_cabi_owner["modules"][-3]["owns_capabilities"] = ["editor"]
         self._assert_fails(p_cabi_owner, "layer >= 5")
+
+        # Non-legacy rendering ADR, HTML-comment/Alternatives mentions MUST NOT bypass legacy checks
+        p_25d_leg = _t0_profile()
+        p_25d_leg["team"] = {"size": 2, "timeline_months": 12.0, "experience": "veteran"}
+        p_25d_leg["stack"]["graphics_api"] = "opengl"
+        p_25d_leg["stack"]["shader_language"] = "glsl"
+        p_25d_leg["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-rad.md", "status": "accepted", "topic": "rendering"}]
+        self._assert_fails(
+            p_25d_leg,
+            "legacy",
+            adrs={"adrs/0001-rad.md": _make_adr_text("2.5D Radiance Cascades") + "\n<!-- glsl -->\n## Alternatives Considered\n- OpenGL: Rejected.\n"},
+        )
+
+        # Direct3D 11 triggers legacy check; box2d_v3 + 3d_rigid, physx5 + 2d_rigid, single_screen + streaming, sdl_gpu + visbuffer fail
+        p_d3d11 = _t0_profile()
+        p_d3d11["target_platforms"] = ["windows"]
+        p_d3d11["stack"]["graphics_api"] = "Direct3D 11"
+        p_d3d11["stack"]["shader_language"] = "hlsl"
+        self._assert_fails(p_d3d11, "legacy")
+
+        p_b2v3 = _t3_studio_open_world_profile()
+        p_b2v3["stack"]["physics"] = "box2d_v3"
+        self._assert_fails(p_b2v3, "2D physics library")
+
+        p_px5 = _t1_rollback_profile()
+        p_px5["capabilities"]["physics"] = "2d_rigid"
+        p_px5["stack"]["physics"] = "physx5"
+        self._assert_fails(p_px5, "3D physics library")
+
+        p_ss = _t0_profile()
+        p_ss["capabilities"]["world_scale"] = "single_screen"
+        p_ss["capabilities"]["streaming"] = True
+        p_ss["capabilities"]["threading"] = "worker_pool"
+        p_ss["budgets"]["streaming_io_mb_s"] = 100
+        self._assert_fails(p_ss, "single_screen")
+
+        p_sg_vb = _t3_rd_renderer_profile()
+        p_sg_vb["capabilities"]["meshlets"] = False
+        p_sg_vb["stack"]["graphics_api"] = "sdl_gpu"
+        self._assert_fails(p_sg_vb, "gpu_driven_visbuffer")
+
+        import validate_contract as vc
+        p_vk = _t1_rollback_profile()
+        c1 = vc.estimate_cost_pm(p_vk["capabilities"], p_vk["stack"], ["windows"])
+        s2 = dict(p_vk["stack"], graphics_api="opengl + vulkan")
+        c2 = vc.estimate_cost_pm(p_vk["capabilities"], s2, ["windows"])
+        self.assertEqual(round(c2 - c1, 2), 2.0)
 
 
 if __name__ == "__main__":

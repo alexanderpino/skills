@@ -17,7 +17,7 @@ Execute one milestone at a time:
 2. **Brownfield `M0` first:** In `mode: "brownfield"` projects, break observed dependency cycles, upward layer edges, and hot-path allocations scheduled in `M0` before building new features.
 3. **Red first:** Author or execute a failing headless test reproducing one deliverable in `milestones[M].headless_gates`, confirming it fails for the intended reason.
 4. **Implement within bounds:** Build strictly `milestones[M].delivers_capabilities`, keeping `non_goals` untouched and maintaining `budgets.hot_path_allocs_per_frame == 0` in `hot_path: true` modules.
-5. **Drive green cleanly:** Fix root causes and run `scripts/verify_milestone.py` (`references/verification-gates.md`) until `verdict == "pass"`.
+5. **Drive green cleanly:** Fix root causes and run `scripts/verify_milestone.py` (`references/verification-gates.md`, passing `--module-map` for root entrypoints such as `src/main.cpp`, `src/main.zig`, or `src/Program.cs`) until `verdict == "pass"`.
 
 ## 3. Escalation Triggers (-> `engine-architect`)
 

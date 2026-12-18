@@ -1,6 +1,6 @@
 # 3D AA & Shared Hybrid Patterns (`T2_modern_3d_aa` + `2.5d` HD-2D)
 
-Load this file for `3d` (`T2_modern_3d_aa` and shared `T3` baselines) or `2.5d` hybrids enabling `forward_plus`/`deferred_pbr`/`pbr_materials`/`upscaling_seam`/`streaming`/`water_terrain_seam`.
+Load this file for `3d` (`T2_modern_3d_aa` and shared `T3` baselines) or `2.5d` hybrids enabling `forward_plus`/`deferred_pbr`/`custom_renderer`/`pbr_materials`/`upscaling_seam`/`streaming`/`water_terrain_seam`/`physics: "3d_rigid"`/`editor: "embedded_debug_ui"`.
 
 ## 1. Module Topology & Tooling Split (`T2` / HD-2D)
 

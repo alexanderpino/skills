@@ -1,6 +1,6 @@
 ---
 name: engine-builder
-description: Implements and verifies custom game engine milestones (2D indie through 2027 3D AAA) from an .engine/ contract. Activates when implementing agreed milestones in .engine/roadmap.md, hardening engine subsystems, or refactoring brownfield engine debt; excludes greenfield engine pitching (use engine-architect), non-game software (use principal-architect), Unity/Unreal/Godot gameplay scripting, conceptual/textbook Q&A, BRDF shader math (use physically-based-rendering), and terrain/water algorithms (use gaia).
+description: Implements and verifies custom game engine milestones (2D indie through 2027 3D AAA) from an .engine/ contract. Activates when implementing agreed milestones in .engine/roadmap.md, debugging or fixing engine subsystems, or refactoring brownfield engine debt; excludes greenfield engine pitching (use engine-architect), non-game software (use principal-architect), Unity/Unreal/Godot gameplay scripting, conceptual/textbook Q&A, BRDF shader math (use physically-based-rendering), and terrain/water algorithms (use gaia).
 ---
 
 # Engine Builder
@@ -26,7 +26,7 @@ Read only the files matching the target milestone and `.engine/profile.json` cap
 | `references/milestone-loop.md` | Always at start (intake order, Red->Green workflow, brownfield `M0`, escalation & hygiene) |
 | `references/verification-gates.md` | Always before building or verifying (gate matrix, `verify_milestone.py` CLI, legacy trap rules) |
 | `references/core-sim-traps.md` | Layer 0–3 core containers, allocators, jobs, fixed-step, ECS, rollback, lag-comp, quats, or audio |
-| `references/rendering-2d-3d-traps.md` | Rendering/shaders (`1a` 2D, `1b` 2.5D HD-2D, `2` Shared GPU/Shader/FG/Swapchain when `shader_language != "none"` or non-`sdl_renderer`, `3` 3D AA/AAA + lit 2.5D, `4` Water Authority) |
+| `references/rendering-2d-3d-traps.md` | Rendering/shaders (`1a` `2d` & `2.5d` `sprite_batch`/`2d_lit` atlases, `1b` `2.5d` depth/billboards, `2` Shared GPU/Shader/FG/Swapchain & `SDL_GPU` contract when programmable GPU/`shader_language != "none"`, `3` 3D AA/AAA + lit 2.5D, `4` Water Authority) |
 | `references/streaming-editor-traps.md` | Only when `streaming`, `large_world_coords`, `editor: "c_abi_external"`, or `2.5d`/`3d` offline cooking is enabled |
 | `assets/verification-receipt.schema.json` | Validating or inspecting JSON output from `scripts/verify_milestone.py` |
 
