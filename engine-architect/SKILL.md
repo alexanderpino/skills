@@ -33,8 +33,9 @@ Read only the references matching the active branch:
 | `references/invariants.md` | Always before emitting or auditing `.engine/` |
 | `references/capability-matrix.md` | Always when profiling capabilities, checking cost bands, or choosing/overriding stack |
 | `references/feasibility-and-brownfield.md` | Always before locking scope (`ship_game` capacity or `engine_rd` collision check), Brownfield Audit, or ADR Evolution |
-| `references/2d-indie-patterns.md` | Only when `dimension` is `2d` or `2.5d` (`T0`, `T1`, or 2D hybrids) |
-| `references/2027-aaa-patterns.md` | Only when `dimension` is `3d` (`T2` AA through `T3` 2027 AAA, streaming, PBR/water/upscaling seams) |
+| `references/2d-indie-patterns.md` | Only when `dimension` is `2d` or `2.5d` (`T0`, `T1`, 2D hybrids, HD-2D seams) |
+| `references/3d-aa-patterns.md` | When `dimension` is `3d` (`T2`), OR `2.5d` enabling `forward_plus`/`deferred_pbr`/`pbr_materials`/`upscaling_seam`/`streaming`/`water_terrain_seam` |
+| `references/2027-aaa-patterns.md` | Only when `tier_anchor` is `T3_2027_3d_aaa` or enabling `gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `rtgi`, `open_world`, `large_world_coords`, `fiber_dag`, or `c_abi_external` |
 | `assets/profile.schema.json` & `assets/adr-template.md` | When authoring `.engine/profile.json` and `.engine/adrs/NNNN-*.md` |
 
 ## Execution Protocol

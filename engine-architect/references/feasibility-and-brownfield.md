@@ -6,20 +6,22 @@ Sum `cost_pm` using the canonical table in `references/capability-matrix.md`. Co
 
 `effective_capacity_pm = team.size * team.timeline_months * experience_factor`
 
-Where `team.size` counts **engine-programming engineers** (exclude art/design/QA headcount) and `experience_factor` is: `solo_hobby: 0.5`, `indie: 0.8`, `veteran: 1.0`, `studio: 0.85`.
+Where `team.size` counts **engine-capable programmers** (exclude pure art/design/QA headcount) and `experience_factor` is: `solo_hobby: 0.5`, `indie: 0.8`, `veteran: 1.0`, `studio: 0.85`.
 
 | Lens | Threshold (Enforced by `validate_contract.py`) | Required Action |
 | --- | --- | --- |
-| `ship_game` | `cost_pm > 0.65 * effective_capacity_pm` (at least 35% of capacity must remain for gameplay, content, and QA) | **Stop and push back** before writing `.engine/`. Present the gap explicitly, propose 2–3 pruned paths (lower tier, chunked world, drop RTGI/VSM/external editor), and note once if an off-the-shelf engine fits the deadline better. Emit an overscoped `ship_game` contract only if the user insists AND records an accepted `scope` ADR (`feasibility.verdict: "acknowledged_risk"`). |
+| `ship_game` | `cost_pm > 0.50 * effective_capacity_pm` (reserve >= 50% of programmer capacity for gameplay, UI, content tooling, and shipping polish) | **Stop and push back** before writing `.engine/`. Present the gap explicitly, propose 2–3 pruned paths (lower tier, chunked world, drop RTGI/VSM/external editor), and note once if an off-the-shelf engine fits the deadline better. Emit an overscoped `ship_game` contract only if the user insists AND records an accepted `scope` ADR (`feasibility.verdict: "acknowledged_risk"`). |
 | `engine_rd` | `cost_pm > 1.50 * effective_capacity_pm` (multiple orthogonal `T3` deep slices collide) | Prune every unrelated production subsystem (`physics`, `networking`, `audio`, `editor` -> `"none"`; `streaming` -> `false` unless streaming is the R&D slice) and lock milestone `non_goals`. If multiple target R&D slices still exceed `1.50x`, stop and prioritize one slice first (or require an accepted `scope` ADR). |
 
 ### Worked Scoping Examples
 
 | Prompt | Lens & Tier | Kept Capabilities | Pruned / Refused |
 | --- | --- | --- | --- |
-| `"Solo 2D top-down Zelda action RPG, 10 months"` (`8.0 pm` eff; 65% = `5.2 pm`) | `ship_game`, `T1_modern_2d` | `2d_lit`, `aabb_grid`, `worker_pool`, `level_load`, `basic_mixer`, `hot_reload_data` (`1.60 pm`) | Pruned: 3D, ECS, external editor, Vulkan abstraction, netcode |
-| "Solo 2027 AAA VisBuffer + VSM renderer showcase, 9 months" (`9.0 pm` eff; R&D cap = `13.5 pm`) | `engine_rd`, `T3_2027_3d_aaa` | `gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `pbr_materials` seam, `taa`, `worker_pool` (`12.5 pm`) | Pruned: `physics`, `networking`, `audio`, `streaming`, `c_abi_external` editor |
-| "Solo open-world 2027 3D AAA RPG to ship on Steam in 14 months" (`11.2 pm` eff; 65% = `7.3 pm`) | `ship_game` -> **Pushback** | Present cost gap (`~28+ pm` vs `7.3 pm`); propose chunked `T2` AA or off-the-shelf engine | Refused silent full `T3` `profile.json` unless user confirms descoping or signs `scope` ADR |
+| `"Solo 2D top-down Zelda action RPG, 10 months"` (`8.0 pm` eff; 50% = `4.0 pm`) | `ship_game`, `T1_modern_2d` | `2d_lit`, `aabb_grid`, `single_thread`, `level_load`, `basic_mixer`, `hot_reload_data` (`1.25 pm`) | Pruned: 3D, ECS, worker threads, external editor, Vulkan abstraction, netcode |
+| `"4-dev HD-2D tactical RPG, 18 months"` (`57.6 pm` eff; 50% = `28.8 pm`) | `ship_game`, `2.5d` (`forward_plus`) | `2.5d`, `forward_plus`, `pbr_materials`, `taa`, `heightfield`, `3d_rigid`, `worker_pool`, `spatial_bus`, `embedded_debug_ui` (`10.95 pm`) | Pruned: VisBuffer, meshlets, VSM, open-world streaming, external C-ABI |
+| `"6-studio-dev 3D AA co-op extraction shooter, 20 months"` (`102.0 pm` eff; 50% = `51.0 pm`) | `ship_game`, `T2_modern_3d_aa` | `3d`, `deferred_pbr`, `pbr_materials`, `taa`, `chunked` + `streaming`, `worker_pool`, `3d_rigid`, `coop_relay`, `spatial_bus`, `embedded_debug_ui` (`15.50 pm`) | Pruned: meshlets, VSM, RTGI, open-world LWC, fiber DAG, external C-ABI |
+| `"Solo 2027 AAA VisBuffer + VSM renderer showcase, 9 months"` (`9.0 pm` eff; R&D cap = `13.5 pm`) | `engine_rd`, `T3_2027_3d_aaa` | `gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `pbr_materials` seam, `taa`, `worker_pool` (`13.0 pm`) | Pruned: `physics`, `networking`, `audio`, `streaming`, `c_abi_external` editor |
+| `"Solo open-world 2027 3D AAA RPG to ship on Steam in 14 months"` (`11.2 pm` eff; 50% = `5.6 pm`) | `ship_game` -> **Pushback** | Present cost gap (`~57+ pm` with AAA multiplier vs `5.6 pm`); propose chunked `T2` AA or off-the-shelf engine | Refused silent full `T3` `profile.json` unless user confirms descoping or signs `scope` ADR |
 
 Record the feasibility outcome cleanly in `profile.json`'s optional `feasibility.verdict` (`"feasible"` when within cap, `"pruned"` when trimmed from an initially larger pitch, or `"acknowledged_risk"` with a `scope_adr` when proceeding above cap).
 

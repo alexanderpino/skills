@@ -14,9 +14,9 @@ Assign every module in `profile.json` a layer rank `0` through `6`. Dependencies
 | `3` | Simulation world, ECS/archetypes, scene state, game loop | `sim`, `world`, `scene` | Layer `4..6` |
 | `4` | Runtime application composition, platform pump, asset boot | `runtime_app`, `game_app` | Editor UI internals (`6`) |
 | `5` | C-ABI / serialization boundary for external tools | `editor_abi`, `debug_ipc` | Never depended on by `0..4` |
-| `6` | Out-of-process editor shell / asset browser | `editor_shell` | Layers `0..4` directly when `editor == c_abi_external` |
+| `6` | Out-of-process or modular editor shell / asset browser | `editor_shell`, `editor_ui` | Layers `0..4` directly when `editor == c_abi_external` (`<= 6`, requires at least one Layer-5 dependency) |
 
-Break accidental cycles by introducing handle tables, callback interfaces at lower layers, or ring-buffer command queues rather than merging modules. Confine OS/console/API `#if` platform switches strictly to Layer 0 (`pal`) and Layer 1 (`rhi`); never leak platform macros into Layers `2..6`.
+Break accidental cycles by introducing handle tables, callback interfaces at lower layers, or ring-buffer command queues rather than merging modules. Confine OS/console/API `#if` switches to Layer 0 (`pal`), Layer 1 (`rhi`), and thin platform adapters (`DirectStorage`/`io_uring` at L2, entrypoints at L4, `dllexport` at L5); never leak platform macros into simulation or gameplay rules.
 
 ## 2. DOD Hot Path vs SOLID Cold Path
 
@@ -34,12 +34,13 @@ Keep simulation time stepped at fixed `1 / budgets.sim_hz` intervals (`budgets.s
 
 Specify handedness, up-axis, and unit scale once in `.engine/architecture.md` and keep them immutable.
 - **2D (`dimension: "2d"`):** define pixel-to-world scale, Y-axis convention, and integer snap rules (pixel-art vs subpixel camera) before asset layout.
+- **2.5D (`dimension: "2.5d"`):** freeze 3D handedness/up-axis AND `pixels_per_unit` + bottom-center billboard anchor; mandate Reverse-Z `[1..0]` on perspective HD-2D cameras, or explicit near/far depth-bias rules on orthographic/oblique cameras to prevent ground-decal Z-fighting.
 - **3D (`dimension: "3d"`):** mandate **Reverse-Z** floating-point depth (`near -> 1.0`, `far -> 0.0` or infinite far) so floating-point precision balances across distance orders of magnitude.
-- **Open World (`large_world_coords: true`):** store world coordinates at double precision (or 64-bit sector + local float offset) on CPU and subtract camera origin before packing float32 transforms for GPU/physics.
+- **Open World (`large_world_coords: true`):** store world coordinates at double precision (or 64-bit sector + local float offset) on CPU; subtract camera origin before packing `float32` transforms/motion vectors for GPU, while keeping persistent physics bodies in `JPH_DOUBLE_PRECISION` (`RVec3`) or discrete sector shifts rather than per-frame physics coordinate rebasing.
 
 ## 5. Explicit Memory Ownership & Zero Hot-Path Heap Allocations
 
-Require `budgets.hot_path_allocs_per_frame == 0`. Every hot-path module declares its arena, frame-scratch allocator, pool, or ring-buffer strategy in `.engine/architecture.md`. General heap allocation happens only at load/level-transition/resize/streaming-commit boundaries inside bounded budgets.
+Require `budgets.hot_path_allocs_per_frame == 0` and mark at least one Layer `0..3` simulation or rendering module `hot_path: true`. Isolate general heap allocation strictly to cold load/level-transition/resize/arena-backing boundaries outside per-frame ticks.
 
 ## 6. Headless Deterministic CI Seam
 

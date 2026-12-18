@@ -52,8 +52,8 @@ def _t0_profile() -> dict:
         "stack": {
             "language": "c++23",
             "build_system": "cmake",
-            "graphics_api": "sdl_gpu",
-            "shader_language": "hlsl",
+            "graphics_api": "sdl_renderer",
+            "shader_language": "none",
             "windowing": "sdl3",
             "physics": "custom_aabb",
             "audio": "miniaudio",
@@ -119,10 +119,12 @@ def _t1_rollback_profile() -> dict:
     p["project_name"] = "PixelFighter"
     p["tier_anchor"] = "T1_modern_2d"
     p["team"] = {"size": 2, "timeline_months": 12.0, "experience": "indie"}
+    p["stack"]["graphics_api"] = "sdl_gpu"
+    p["stack"]["shader_language"] = "slang"
     p["capabilities"].update({
         "rendering_pipeline": "2d_lit",
         "world_scale": "level_load",
-        "physics": "2d_rigid",
+        "physics": "aabb_grid",
         "determinism": "bit_exact_rollback",
         "networking": "deterministic_rollback",
         "editor": "embedded_debug_ui",
@@ -233,7 +235,7 @@ def _t3_studio_open_world_profile() -> dict:
         "stack": {
             "language": "c++23",
             "build_system": "cmake",
-            "graphics_api": "vulkan",
+            "graphics_api": "vulkan + dx12",
             "shader_language": "slang",
             "windowing": "sdl3",
             "physics": "jolt",
@@ -509,8 +511,10 @@ class ValidateContractTests(unittest.TestCase):
 
         # 'baremetal' custom backend string must NOT false-trigger 'metal' check
         p_bare = _t0_profile()
+        p_bare["team"]["timeline_months"] = 2.0
         p_bare["target_platforms"] = ["linux"]
         p_bare["stack"]["graphics_api"] = "baremetal"
+        p_bare["stack"]["shader_language"] = "slang"
         with tempfile.TemporaryDirectory() as tmp:
             engine_dir = _write_contract(Path(tmp), p_bare)
             proc = self._run_validator([str(engine_dir), "--json"])
@@ -518,6 +522,7 @@ class ValidateContractTests(unittest.TestCase):
 
         # Web-only + 'vulkan + gl' fails cleanly
         p_web_vk = _t0_profile()
+        p_web_vk["team"]["timeline_months"] = 4.0
         p_web_vk["target_platforms"] = ["web"]
         p_web_vk["stack"]["graphics_api"] = "vulkan + gl"
         self._assert_fails(p_web_vk, "web")
@@ -546,6 +551,7 @@ class ValidateContractTests(unittest.TestCase):
         ]:
             with self.subTest(legacy=f"{slot}={val}"):
                 p_leg = _t0_profile()
+                p_leg["team"]["timeline_months"] = 2.0
                 p_leg["stack"][slot] = val
                 self._assert_fails(p_leg, "legacy")
 
@@ -724,7 +730,7 @@ class ValidateContractTests(unittest.TestCase):
         p["modules"][1]["owns_capabilities"].append("pbr_materials")
         p["modules"].append({"name": "net", "layer": 2, "depends_on": ["core"], "owns_capabilities": ["networking"], "hot_path": True})
         p["milestones"][1]["delivers_capabilities"].extend(["pbr_materials", "networking"])
-        self._assert_fails(p, "65% of ship_game capacity")
+        self._assert_fails(p, "50% of ship_game capacity")
 
     def test_rejects_missing_docs_and_adr_without_exit_ramp(self) -> None:
         self._assert_fails(_t0_profile(), "architecture.md", include_arch=False)
@@ -755,15 +761,23 @@ class ValidateContractTests(unittest.TestCase):
 
     def test_cross_skill_shader_none_and_bare_physx_pass(self) -> None:
         p_2d = _t0_profile()
-        p_2d["stack"]["shader_language"] = "none"
         with tempfile.TemporaryDirectory() as tmp:
             engine_dir = _write_contract(Path(tmp), p_2d)
             proc = self._run_validator([str(engine_dir), "--json"])
             self.assertEqual(proc.returncode, 0, proc.stdout)
 
+        # sdl_gpu with shader_language='none' MUST fail!
+        p_bad_sdl = _t0_profile()
+        p_bad_sdl["team"]["timeline_months"] = 2.0
+        p_bad_sdl["stack"]["graphics_api"] = "sdl_gpu"
+        self._assert_fails(p_bad_sdl, "sdl_gpu")
+
+        # bare 'physx' succeeds cleanly at T2
         p_3d = _t0_profile()
-        p_3d["team"] = {"size": 2, "timeline_months": 18.0, "experience": "veteran"}
+        p_3d["team"] = {"size": 3, "timeline_months": 18.0, "experience": "veteran"}
         p_3d["tier_anchor"] = "T2_modern_3d_aa"
+        p_3d["stack"]["graphics_api"] = "vulkan"
+        p_3d["stack"]["shader_language"] = "slang"
         p_3d["stack"]["physics"] = "physx"
         p_3d["capabilities"].update({
             "dimension": "3d",
@@ -775,6 +789,90 @@ class ValidateContractTests(unittest.TestCase):
             engine_dir = _write_contract(Path(tmp), p_3d)
             proc = self._run_validator([str(engine_dir), "--json"])
             self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_domain_specialist_25d_rollback_l6_hygiene_gates_and_cost(self) -> None:
+        # Valid 2.5d HD-2D profile with forward_plus + pbr + heightfield + taa passes
+        p_hd2d = _t0_profile()
+        p_hd2d["team"] = {"size": 4, "timeline_months": 18.0, "experience": "indie"}
+        p_hd2d["tier_anchor"] = "T1_modern_2d"
+        p_hd2d["stack"]["graphics_api"] = "sdl_gpu"
+        p_hd2d["stack"]["shader_language"] = "slang"
+        p_hd2d["stack"]["physics"] = "jolt"
+        p_hd2d["capabilities"].update({
+            "dimension": "2.5d",
+            "rendering_pipeline": "forward_plus",
+            "pbr_materials": True,
+            "upscaling_seam": "taa",
+            "physics": "3d_rigid",
+            "water_terrain_seam": "heightfield",
+            "threading": "worker_pool",
+        })
+        p_hd2d["modules"][1]["owns_capabilities"].extend(["pbr_materials", "upscaling_seam"])
+        p_hd2d["modules"][3]["owns_capabilities"].append("water_terrain_seam")
+        p_hd2d["milestones"][1]["delivers_capabilities"].extend(["pbr_materials", "upscaling_seam", "water_terrain_seam"])
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_hd2d)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # 2.5d sprite_batch + pbr_materials fails; 2.5d software rtgi fails without rendering ADR and passes WITH it
+        p_bad_25d = copy.deepcopy(p_hd2d)
+        p_bad_25d["capabilities"]["rendering_pipeline"] = "sprite_batch"
+        self._assert_fails(p_bad_25d, "2.5d")
+
+        p_rt_25d = copy.deepcopy(p_hd2d)
+        p_rt_25d["capabilities"]["rtgi"] = "software"
+        p_rt_25d["modules"][1]["owns_capabilities"].append("rtgi")
+        p_rt_25d["milestones"][1]["delivers_capabilities"].append("rtgi")
+        self._assert_fails(p_rt_25d, "rendering")
+        p_rt_25d["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-25d-gi.md", "status": "accepted", "topic": "rendering"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_rt_25d, adrs={"adrs/0001-25d-gi.md": _make_adr_text("2.5D Radiance Cascades")})
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # Box2D 2d_rigid + bit_exact_rollback requires physics/architecture ADR
+        p_rb_box = _t1_rollback_profile()
+        p_rb_box["capabilities"]["physics"] = "2d_rigid"
+        p_rb_box["stack"]["physics"] = "box2d"
+        self._assert_fails(p_rb_box, "bit_exact_rollback")
+
+        # Layer-6 -> Layer-6 editor module split passes alongside L6 -> L5
+        p_l6 = _t3_studio_open_world_profile()
+        p_l6["modules"].append({"name": "editor_ui", "layer": 6, "depends_on": ["editor_shell"], "owns_capabilities": [], "hot_path": False})
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_l6)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        # No hot_path=true in L0..3 fails; overlapping delivers/non_goals fails; shell && chain fails; SDL2 fails without ADR
+        p_nohot = _t0_profile()
+        for m in p_nohot["modules"]:
+            m["hot_path"] = False
+        self._assert_fails(p_nohot, "hot_path = true")
+
+        p_ov = _t0_profile()
+        p_ov["milestones"][0]["non_goals"] = ["dimension"]
+        self._assert_fails(p_ov, "overlaps")
+
+        p_chain = _t0_profile()
+        p_chain["milestones"][0]["headless_gates"] = ["cmake --build build && ctest --test-dir build"]
+        self._assert_fails(p_chain, "runnable")
+
+        p_sdl2 = _t0_profile()
+        p_sdl2["team"]["timeline_months"] = 2.0
+        p_sdl2["stack"]["windowing"] = "sdl2"
+        self._assert_fails(p_sdl2, "sdl2")
+
+        # Unrelated stack ADR (Rust) must NOT bypass legacy OpenGL check
+        p_bleed = _t3_rd_renderer_profile()
+        p_bleed["stack"]["graphics_api"] = "opengl"
+        self._assert_fails(p_bleed, "legacy", adrs={"adrs/0001-rust-wgpu-stack.md": _make_adr_text("Rust wgpu stack")})
+
+        # 3 indies / 22 months shipping full T3 open-world MUST push back via cost multiplier
+        p_small_t3 = _t3_studio_open_world_profile()
+        p_small_t3["team"] = {"size": 3, "timeline_months": 22.0, "experience": "indie"}
+        self._assert_fails(p_small_t3, "50% of ship_game capacity")
 
 
 if __name__ == "__main__":

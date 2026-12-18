@@ -23,6 +23,7 @@ EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 LEGACY_GAPI_RE = re.compile(r"\b(?:opengl(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
 LEGACY_SHADER_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
 LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v2)\b", re.IGNORECASE)
+LEGACY_SDL2_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
 
 GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
     "dx12": {"windows", "console"},
@@ -31,13 +32,25 @@ GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
     "dx11": {"windows", "console"},
     "d3d11": {"windows", "console"},
     "metal": {"macos", "mobile", "xr"},
-    "vulkan": {"windows", "linux", "mobile", "console", "xr"},
+    "vulkan": {"windows", "linux", "mobile", "xr"},
     "webgl": {"web"},
     "webgl2": {"web"},
     "opengl": {"windows", "linux", "macos", "mobile"},
-    "sdl_gpu": {"windows", "linux", "macos", "mobile", "console", "xr"},
+    "sdl_renderer": {"windows", "linux", "macos", "mobile", "console", "xr"},
+    "sdl_gpu": {"windows", "linux", "macos", "mobile", "xr"},
     "wgpu": {"windows", "linux", "macos", "web", "mobile", "xr"},
     "webgpu": {"windows", "linux", "macos", "web", "mobile"},
+}
+CANONICAL_BACKEND = {
+    "dx12": "dx12",
+    "d3d12": "dx12",
+    "direct3d12": "dx12",
+    "vulkan": "vulkan",
+    "metal": "metal",
+    "wgpu": "wgpu",
+    "webgpu": "wgpu",
+    "sdl_gpu": "sdl_gpu",
+    "sdl_renderer": "sdl_renderer",
 }
 
 PROSE_PHRASES = {
@@ -78,6 +91,8 @@ PROBE_TOOLS = [
     ("glslc", ["glslc", "--version"]),
     ("spirv-val", ["spirv-val", "--version"]),
     ("vulkaninfo", ["vulkaninfo", "--summary"]),
+    ("naga", ["naga", "--version"]),
+    ("shadercross", ["shadercross", "--version"]),
     ("python", [sys.executable, "--version"]),
     ("git", ["git", "--version"]),
 ]
@@ -170,40 +185,70 @@ def _active_capabilities(caps: dict[str, Any]) -> set[str]:
     return active
 
 
-def estimate_cost_pm(caps: dict[str, Any]) -> float:
+def estimate_cost_pm(
+    caps: dict[str, Any],
+    stack: dict[str, Any] | None = None,
+    target_platforms: list[str] | None = None,
+) -> float:
     """Canonical additive cost estimate matching references/capability-matrix.md."""
     dim = caps["dimension"]
-    cost = {"2d": 0.15, "2.5d": 0.6, "3d": 1.5}[dim]
+    cost = {"2d": 0.15, "2.5d": 0.7, "3d": 2.0}[dim]
     pipe_cost = {
         "sprite_batch": 0.1,
-        "2d_lit": 0.8,
-        "forward_plus": 2.0,
-        "deferred_pbr": 2.5,
+        "2d_lit": 1.0,
+        "forward_plus": 2.5,
+        "deferred_pbr": 3.0,
         "gpu_driven_visbuffer": 4.5,
-        "custom_renderer": 3.0,
+        "custom_renderer": 3.5,
     }
     cost += pipe_cost[caps["rendering_pipeline"]]
+    gapi_tokens = _tokenize_stack(stack["graphics_api"]) if stack else set()
+    if caps["rendering_pipeline"] == "sprite_batch" and stack and "sdl_renderer" not in gapi_tokens:
+        cost += 0.35
     if caps["meshlets"]:
         cost += 2.0
     if caps["virtual_shadow_maps"]:
         cost += 2.5
-    cost += {"none": 0.0, "software": 3.0, "hardware": 4.5}[caps["rtgi"]]
+    cost += {"none": 0.0, "software": 3.5, "hardware": 5.5}[caps["rtgi"]]
     if caps["pbr_materials"]:
         cost += 1.0
-    cost += {"none": 0.0, "taa": 0.5, "temporal_neural": 1.0}[caps["upscaling_seam"]]
+    cost += {"none": 0.0, "taa": 0.5, "temporal_neural": 1.25}[caps["upscaling_seam"]]
     if caps["world_scale"] == "open_world":
-        cost += 4.5
+        cost += 6.0
     elif caps["streaming"]:
-        cost += 1.5 if dim in {"2d", "2.5d"} else 4.5
+        cost += 1.5 if dim in {"2d", "2.5d"} else 2.5
     if caps["large_world_coords"]:
-        cost += 1.0
-    cost += {"single_thread": 0.0, "worker_pool": 0.5, "fiber_dag": 2.0}[caps["threading"]]
-    cost += {"none": 0.0, "aabb_grid": 0.05, "2d_rigid": 0.5, "3d_rigid": 1.5}[caps["physics"]]
-    cost += {"none": 0.0, "heightfield": 1.0, "water_and_terrain": 2.5}[caps["water_terrain_seam"]]
-    cost += {"none": 0.0, "fixed_step": 0.0, "bit_exact_rollback": 1.0}[caps["determinism"]]
-    cost += {"none": 0.0, "coop_relay": 1.5, "client_server": 4.0, "deterministic_rollback": 2.0}[caps["networking"]]
-    cost += {"none": 0.0, "basic_mixer": 0.05, "spatial_bus": 1.0}[caps["audio"]]
-    cost += {"none": 0.0, "hot_reload_data": 0.05, "embedded_debug_ui": 0.5, "c_abi_external": 3.5}[caps["editor"]]
+        cost += 1.5
+    cost += {"single_thread": 0.0, "worker_pool": 0.5, "fiber_dag": 2.5}[caps["threading"]]
+    cost += {"none": 0.0, "aabb_grid": 0.05, "2d_rigid": 0.6, "3d_rigid": 2.0}[caps["physics"]]
+    cost += {"none": 0.0, "heightfield": 1.25, "water_and_terrain": 3.0}[caps["water_terrain_seam"]]
+    cost += {"none": 0.0, "fixed_step": 0.0, "bit_exact_rollback": 1.5}[caps["determinism"]]
+    cost += {"none": 0.0, "coop_relay": 2.0, "client_server": 5.0, "deterministic_rollback": 2.5}[caps["networking"]]
+    cost += {"none": 0.0, "basic_mixer": 0.05, "spatial_bus": 1.25}[caps["audio"]]
+    cost += {"none": 0.0, "hot_reload_data": 0.05, "embedded_debug_ui": 0.75, "c_abi_external": 4.5}[caps["editor"]]
+
+    if gapi_tokens:
+        backends = {CANONICAL_BACKEND[t] for t in gapi_tokens if t in CANONICAL_BACKEND}
+        if len(backends) >= 2:
+            cost += 2.0
+    if target_platforms and "console" in {p.lower() for p in target_platforms}:
+        cost += 3.0
+
+    t3_render_pillars = (
+        (1 if caps["rendering_pipeline"] == "gpu_driven_visbuffer" else 0)
+        + (1 if caps["meshlets"] else 0)
+        + (1 if caps["virtual_shadow_maps"] else 0)
+        + (1 if caps["rtgi"] != "none" else 0)
+    )
+    t3_pillars = (
+        t3_render_pillars
+        + (1 if caps["world_scale"] == "open_world" else 0)
+        + (1 if caps["threading"] == "fiber_dag" else 0)
+        + (1 if caps["editor"] == "c_abi_external" else 0)
+    )
+    if t3_pillars >= 4 or (caps["world_scale"] == "open_world" and t3_render_pillars >= 2):
+        cost *= 1.35
+
     return round(cost, 2)
 
 
@@ -221,12 +266,15 @@ def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[s
 
     layer5_mods = [m["name"] for m in modules if m["layer"] == 5]
     layer6_mods = [m for m in modules if m["layer"] == 6]
+    if not any(m["layer"] <= 3 and m["hot_path"] for m in modules):
+        errors.append("modules: at least one layer 0..3 simulation or rendering module must set hot_path = true")
     if capabilities.get("editor") == "c_abi_external":
         if not layer5_mods:
             errors.append("editor: c_abi_external requires at least one layer-5 C-ABI boundary module")
         if not layer6_mods:
             errors.append("editor: c_abi_external requires at least one layer-6 external editor module")
 
+    has_l6_to_l5 = False
     for mod in modules:
         name = mod["name"]
         layer = mod["layer"]
@@ -250,10 +298,15 @@ def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[s
             if not mod["depends_on"]:
                 errors.append(f"editor module '{name}' (layer 6) must depend on a layer-5 C-ABI module")
             for dep in mod["depends_on"]:
-                if dep in by_name and by_name[dep]["layer"] != 5:
-                    errors.append(
-                        f"editor module '{name}' (layer 6) must depend only on layer-5 C-ABI bridge, not '{dep}' (layer {by_name[dep]['layer']})"
-                    )
+                if dep in by_name:
+                    if by_name[dep]["layer"] == 5:
+                        has_l6_to_l5 = True
+                    elif by_name[dep]["layer"] < 5:
+                        errors.append(
+                            f"editor module '{name}' (layer 6) must depend only on layer-5 C-ABI bridge (or another layer-6 editor module), not '{dep}' (layer {by_name[dep]['layer']})"
+                        )
+    if capabilities.get("editor") == "c_abi_external" and layer6_mods and layer5_mods and not has_l6_to_l5:
+        errors.append("editor: at least one layer-6 module must depend on a layer-5 C-ABI bridge")
 
     state: dict[str, int] = {}
 
@@ -280,6 +333,19 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
     stack = profile["stack"]
     platforms = {p.lower() for p in profile["target_platforms"]}
     gapi_tokens = _tokenize_stack(stack["graphics_api"])
+    shader_lang = stack["shader_language"].strip().lower()
+
+    if "sdl_renderer" in gapi_tokens:
+        if caps["dimension"] == "3d" or caps["rendering_pipeline"] not in {"sprite_batch", "2d_lit"}:
+            errors.append("contradiction: sdl_renderer supports only 2d/2.5d sprite_batch or 2d_lit pipelines")
+        if caps["pbr_materials"] or caps["meshlets"] or caps["virtual_shadow_maps"] or caps["rtgi"] != "none" or caps["upscaling_seam"] == "temporal_neural":
+            errors.append("contradiction: sdl_renderer cannot enable PBR, meshlets, VSM, RTGI, or temporal_neural")
+    if "sdl_gpu" in gapi_tokens and shader_lang == "none":
+        errors.append("contradiction: sdl_gpu requires compiled shaders (shader_language != 'none'); use sdl_renderer for shaderless 2D")
+    if caps["rendering_pipeline"] == "2d_lit" and shader_lang == "none":
+        errors.append("contradiction: 2d_lit rendering requires custom shaders (shader_language != 'none')")
+    if ("sdl_gpu" in gapi_tokens or (gapi_tokens and gapi_tokens <= {"webgpu"})) and (caps["meshlets"] or caps["rtgi"] == "hardware"):
+        errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support meshlets or hardware RTGI")
 
     if caps["dimension"] == "2d":
         if caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "gpu_driven_visbuffer"}:
@@ -298,19 +364,22 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
             errors.append("contradiction: 2d dimension incompatible with 3d_rigid physics")
         if caps["upscaling_seam"] == "temporal_neural":
             errors.append("contradiction: 2d dimension incompatible with 3d temporal_neural upscaling")
-        if caps["rendering_pipeline"] == "2d_lit" and budgets["vram_mb"] <= 0:
-            errors.append("budgets.vram_mb: 2d_lit lighting requires positive VRAM budget")
+        if (caps["rendering_pipeline"] == "2d_lit" or "sdl_renderer" not in gapi_tokens) and budgets["vram_mb"] <= 0:
+            errors.append("budgets.vram_mb: 2d GPU/2d_lit rendering requires positive VRAM budget")
 
     if caps["dimension"] == "2.5d":
         if caps["rendering_pipeline"] == "gpu_driven_visbuffer":
             errors.append("contradiction: 2.5d dimension incompatible with gpu_driven_visbuffer")
         if caps["meshlets"]:
             errors.append("contradiction: 2.5d dimension cannot enable 3d meshlets")
-        if caps["virtual_shadow_maps"]:
-            errors.append("contradiction: 2.5d dimension cannot enable 3d virtual_shadow_maps")
-        if caps["rtgi"] != "none":
-            errors.append("contradiction: 2.5d dimension cannot enable 3d rtgi")
-        if caps["rendering_pipeline"] != "sprite_batch" and budgets["vram_mb"] <= 0:
+        if caps["rtgi"] == "hardware":
+            errors.append("contradiction: 2.5d dimension cannot enable hardware rtgi")
+        if caps["rendering_pipeline"] in {"sprite_batch", "2d_lit"}:
+            if caps["pbr_materials"] or caps["upscaling_seam"] == "temporal_neural" or caps["water_terrain_seam"] == "water_and_terrain":
+                errors.append(
+                    f"contradiction: 2.5d '{caps['rendering_pipeline']}' cannot enable pbr_materials, temporal_neural, or water_and_terrain without forward_plus/deferred_pbr"
+                )
+        if ("sdl_renderer" not in gapi_tokens or caps["rendering_pipeline"] != "sprite_batch") and budgets["vram_mb"] <= 0:
             errors.append("budgets.vram_mb: 2.5d rendering requires positive VRAM budget")
 
     if caps["dimension"] == "3d":
@@ -382,11 +451,17 @@ def _is_runnable_gate(gate: str) -> bool:
     s = gate.strip()
     if not s or s.lower() in PROSE_PHRASES:
         return False
+    if re.search(r"(?:^|\s)(?:&&|\|\||[;|><])(?:\s|$)", s):
+        return False
     try:
         tokens = shlex.split(s, posix=os.name != "nt")
     except ValueError:
         return False
     if not tokens:
+        return False
+    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
+        return False
+    if any(tok in {"&&", "||", ";", "|", ">", ">>", "<"} or tok.startswith((">", "<", "|")) for tok in tokens):
         return False
 
     was_quoted = s.startswith(('"', "'"))
@@ -458,6 +533,9 @@ def _validate_coverage_feasibility_and_docs(
             if cap not in profile["capabilities"]:
                 errors.append(f"milestones.{ms_id}: unknown capability '{cap}'")
             delivered.add(cap)
+        overlap = sorted(set(ms["delivers_capabilities"]) & set(ms["non_goals"]))
+        if overlap:
+            errors.append(f"milestones.{ms_id}: overlaps between delivers_capabilities and non_goals: {', '.join(overlap)}")
         for gate in ms["headless_gates"]:
             if not _is_runnable_gate(gate):
                 errors.append(
@@ -471,6 +549,7 @@ def _validate_coverage_feasibility_and_docs(
 
     root_resolved = engine_dir.resolve()
     adr_by_id: dict[str, dict[str, Any]] = {}
+    accepted_adr_texts: list[tuple[str, str]] = []
     for adr in profile["adrs"]:
         adr_id = adr["id"]
         if adr_id in adr_by_id:
@@ -483,10 +562,13 @@ def _validate_coverage_feasibility_and_docs(
         if not adr_path.is_file():
             errors.append(f"adrs.{adr_id}: missing ADR file '{adr['file']}'")
             continue
-        if not _has_valid_exit_ramp(adr_path.read_text(encoding="utf-8")):
+        adr_text = adr_path.read_text(encoding="utf-8")
+        if not _has_valid_exit_ramp(adr_text):
             errors.append(f"adrs.{adr_id}: '{adr['file']}' must define a concrete non-empty '## Exit Ramp' section")
+        elif adr["status"] == "accepted":
+            accepted_adr_texts.append((adr["topic"], adr_text))
 
-    accepted_topics = {a["topic"] for a in profile["adrs"] if a["status"] == "accepted"}
+    accepted_topics = {topic for topic, _ in accepted_adr_texts}
     lang = profile["stack"]["language"].strip().lower()
     if lang not in DEFAULT_LANGUAGES and "stack" not in accepted_topics:
         errors.append(
@@ -494,19 +576,38 @@ def _validate_coverage_feasibility_and_docs(
         )
     if profile["capabilities"]["rendering_pipeline"] == "custom_renderer" and not (accepted_topics & {"rendering", "stack"}):
         errors.append("capabilities.rendering_pipeline 'custom_renderer' requires an accepted ADR with topic 'rendering' or 'stack'")
+    if profile["capabilities"]["dimension"] == "2.5d" and (
+        profile["capabilities"]["virtual_shadow_maps"] or profile["capabilities"]["rtgi"] == "software"
+    ) and "rendering" not in accepted_topics:
+        errors.append("2.5d virtual_shadow_maps or software rtgi requires an accepted ADR with topic 'rendering'")
+    if (
+        profile["capabilities"]["determinism"] == "bit_exact_rollback"
+        and profile["capabilities"]["physics"] in {"2d_rigid", "3d_rigid"}
+        and not (accepted_topics & {"physics", "architecture"})
+    ):
+        errors.append("combining rigid-body physics with bit_exact_rollback requires an accepted ADR ('physics' or 'architecture')")
 
-    # Legacy training-data trap gates (handles both snake_case and space-separated strings)
-    if LEGACY_GAPI_RE.search(profile["stack"]["graphics_api"]) and not (accepted_topics & {"stack", "rendering"}):
+    def _has_legacy_adr(dedicated_topics: set[str], pattern: re.Pattern[str]) -> bool:
+        if accepted_topics & dedicated_topics:
+            return True
+        return any(topic == "stack" and bool(pattern.search(text)) for topic, text in accepted_adr_texts)
+
+    # Legacy training-data trap gates (stack ADR only counts if its text explicitly justifies the legacy token)
+    if LEGACY_GAPI_RE.search(profile["stack"]["graphics_api"]) and not _has_legacy_adr({"rendering"}, LEGACY_GAPI_RE):
         errors.append(
-            f"legacy stack.graphics_api '{profile['stack']['graphics_api']}' requires an accepted ADR ('stack' or 'rendering') justifying legacy choice"
+            f"legacy stack.graphics_api '{profile['stack']['graphics_api']}' requires an accepted 'rendering' (or legacy-specific 'stack') ADR justifying legacy choice"
         )
-    if LEGACY_SHADER_RE.search(profile["stack"]["shader_language"]) and not (accepted_topics & {"stack", "rendering"}):
+    if LEGACY_SHADER_RE.search(profile["stack"]["shader_language"]) and not _has_legacy_adr({"rendering"}, LEGACY_SHADER_RE):
         errors.append(
-            f"legacy stack.shader_language '{profile['stack']['shader_language']}' requires an accepted ADR ('stack' or 'rendering') justifying legacy choice"
+            f"legacy stack.shader_language '{profile['stack']['shader_language']}' requires an accepted 'rendering' (or legacy-specific 'stack') ADR justifying legacy choice"
         )
-    if LEGACY_PHYSICS_RE.search(profile["stack"]["physics"]) and not (accepted_topics & {"stack", "physics"}):
+    if LEGACY_PHYSICS_RE.search(profile["stack"]["physics"]) and not _has_legacy_adr({"physics"}, LEGACY_PHYSICS_RE):
         errors.append(
-            f"legacy stack.physics '{profile['stack']['physics']}' requires an accepted ADR ('stack' or 'physics') justifying legacy choice"
+            f"legacy stack.physics '{profile['stack']['physics']}' requires an accepted 'physics' (or legacy-specific 'stack') ADR justifying legacy choice"
+        )
+    if LEGACY_SDL2_RE.search(profile["stack"]["windowing"]) and not _has_legacy_adr({"architecture"}, LEGACY_SDL2_RE):
+        errors.append(
+            f"legacy stack.windowing '{profile['stack']['windowing']}' requires an accepted 'architecture' (or legacy-specific 'stack') ADR justifying SDL2 over SDL3"
         )
 
     feas = profile.get("feasibility")
@@ -524,10 +625,10 @@ def _validate_coverage_feasibility_and_docs(
 
     team = profile["team"]
     effective_pm = team["size"] * team["timeline_months"] * EXP_FACTOR[team["experience"]]
-    cost_pm = estimate_cost_pm(profile["capabilities"])
-    if profile["goal_lens"] == "ship_game" and cost_pm > 0.65 * effective_pm and not scope_adr_ok:
+    cost_pm = estimate_cost_pm(profile["capabilities"], profile["stack"], profile["target_platforms"])
+    if profile["goal_lens"] == "ship_game" and cost_pm > 0.50 * effective_pm and not scope_adr_ok:
         errors.append(
-            f"feasibility: estimated engine cost (~{cost_pm} pm) exceeds 65% of ship_game capacity "
+            f"feasibility: estimated engine cost (~{cost_pm} pm) exceeds 50% of ship_game capacity "
             f"({effective_pm:.1f} pm); prune capabilities or record an accepted 'scope' scope_adr"
         )
     elif profile["goal_lens"] == "engine_rd" and cost_pm > 1.50 * effective_pm and not scope_adr_ok:
@@ -574,10 +675,36 @@ def _extract_version(name: str, text: str) -> str | None:
     return None
 
 
+def _find_msvc_cl() -> str | None:
+    exe = shutil.which("cl")
+    if exe:
+        return exe
+    if platform.system() != "Windows":
+        return None
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+        if not base:
+            continue
+        vswhere = Path(base) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+        if vswhere.is_file():
+            try:
+                proc = subprocess.run(
+                    [str(vswhere), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"],
+                    capture_output=True, text=True, timeout=3, check=False,
+                )
+                inst = proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
+                if inst:
+                    cands = sorted((Path(inst) / "VC" / "Tools" / "MSVC").glob("*/bin/Hostx64/x64/cl.exe"), reverse=True)
+                    if cands:
+                        return str(cands[0])
+            except (OSError, subprocess.TimeoutExpired, IndexError):
+                pass
+    return None
+
+
 def probe_host() -> dict[str, Any]:
     tools: dict[str, dict[str, Any]] = {}
     for name, cmd in PROBE_TOOLS:
-        exe = cmd[0] if os.path.isabs(cmd[0]) else shutil.which(cmd[0])
+        exe = cmd[0] if os.path.isabs(cmd[0]) else (_find_msvc_cl() if name == "cl" else shutil.which(cmd[0]))
         if not exe:
             tools[name] = {"found": False, "path": None, "version": None}
             continue

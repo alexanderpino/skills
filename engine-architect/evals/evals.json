@@ -101,6 +101,27 @@
         "Legacy OpenGL/GLSL defaults rejected in favor of modern Vulkan/Slang/SDL_GPU compute seams",
         "validate_contract.py passed with exit 0"
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "We're a 4-person indie team building an HD-2D tactical RPG (2.5d sprites on lit 3D PBR terrain with heightfield + TAA + C++23 + SDL_GPU) in 18 months.",
+      "expected_output": "Loads both 2d-indie-patterns.md (2.5D seams: alpha-cutout depth prepass, bottom-center billboard anchor, shadow casters) AND 3d-aa-patterns.md (PBR/heightfield/TAA seams, Clustered Forward+, offline cooking), locks 2.5d Reverse-Z/ortho projection rules, and passes validate_contract.py exit 0.",
+      "expectations": [
+        "Both 2d-indie-patterns.md and 3d-aa-patterns.md consulted for 2.5d lit PBR/heightfield/TAA seams",
+        "invariants.md Law 4 2.5d coordinate/billboard-anchor + projection rules defined",
+        "2d_rigid or 3d_rigid physics chosen cleanly (no sdl_renderer + pbr_materials contradiction)",
+        "validate_contract.py passed with exit 0"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "Our 6-engineer studio has 20 months to build a 3D AA co-op shooter (Deferred PBR, Clustered lighting/CSM, Jolt, skeletal animation, discrete chunked zones, in-engine ImGui editor target) for Windows and Linux.",
+      "expected_output": "Uses 3d-aa-patterns.md (Deferred PBR + CSM texel snapping, Jolt JobSystem bridge, Layer-2 skeletal skinning + server hitboxes, offline DDC/cooking, headless coop dedicated server, isolated Layer-4 editor_app), fits within 50% ship_game engine capacity, and passes validate_contract.py exit 0.",
+      "expectations": [
+        "Uses 3d-aa-patterns.md instead of T3 VisBuffer/VSM/Open-World bloat",
+        "Separates Layer-4 editor_app from shippable runtime_app and isolates headless coop server target",
+        "Fits within 50% ship_game engine capacity with validate_contract.py exit 0"
+      ]
     }
   ]
 }
