@@ -16,16 +16,22 @@ from typing import Any
 
 SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".rs", ".zig", ".cs"}
 CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
-SHADER_EXTS = {".hlsl", ".hlsli", ".slang", ".wgsl", ".glsl", ".vert", ".frag", ".comp"}
+HEADER_EXTS = {".h", ".hh", ".hpp", ".hxx"}
+SHADER_EXTS = {".hlsl", ".hlsli", ".slang", ".slangh", ".wgsl", ".glsl", ".vert", ".frag", ".comp"}
 RAW_GLSL_EXTS = {".glsl", ".vert", ".frag", ".comp"}
+SKIP_SUBDIRS = {"third_party", "vendor", "external", "tests", "test"}
 
 CPP_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]')
+CPP_MODULE_IMPORT_RE = re.compile(r"^\s*(?:export\s+)?import\s+([A-Za-z_][A-Za-z0-9_.:]*)\s*;")
+IMGUI_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*[<"](?:imgui[^">]*|implot[^">]*)[>"]', re.IGNORECASE)
 RUST_USE_START_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]+\))?\s+)?use\s+(.+)$")
 RUST_MOD_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]+\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;")
+RUST_INLINE_FQN_RE = re.compile(r"\b(?:crate|super)::([A-Za-z_][A-Za-z0-9_]*)::")
 ZIG_IMPORT_RE = re.compile(r'@import\(\s*"([^"]+)"\s*\)')
 CSHARP_USING_RE = re.compile(
     r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*;"
 )
+CSHARP_INLINE_FQN_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*)")
 STD_CSHARP_ROOTS = {"system", "microsoft", "unityengine", "godot"}
 
 VK_ATTR_RE = re.compile(r"\[\[\s*vk::[^\]]+\]\]")
@@ -39,16 +45,32 @@ HOT_PATH_TRAPS = [
 ]
 CPP_HOT_PATH_TRAPS = [
     ("cpp_exceptions", re.compile(r"\bthrow\b"), "C++ exception throwing prohibited on hot_path=true module"),
+    ("std::make_unique", re.compile(r"\bstd::make_unique\b"), "heap unique_ptr allocation prohibited on hot_path=true module"),
+    ("std::unordered_map", re.compile(r"\bstd::unordered_(?:map|set)\b"), "node-based unordered container prohibited on hot_path=true module (breaks determinism/cache)"),
+    ("std::function", re.compile(r"\bstd::function\b"), "type-erased std::function may heap-allocate on hot_path=true module"),
+    ("raw_new", re.compile(r"(?<!operator)\bnew\s+(?!\()[A-Za-z_:]"), "unbounded heap 'new' prohibited on hot_path=true module (placement new(...) allowed)"),
 ]
+RUST_HOT_PATH_TRAPS = [
+    ("rust_arc_box", re.compile(r"\b(?:Arc|Rc|Box)::(?:new|new_uninit|try_new)\s*\("), "heap Arc/Rc/Box allocation prohibited on hot_path=true module"),
+    ("rust_mutex", re.compile(r"\b(?:Mutex|RwLock)::new\s*\("), "blocking lock allocation prohibited on hot_path=true module"),
+]
+CSHARP_HOT_PATH_TRAPS = [
+    ("csharp_lock", re.compile(r"\block\s*\("), "blocking lock prohibited on hot_path=true module"),
+    ("csharp_linq", re.compile(r"\busing\s+System\.Linq\s*;"), "allocating System.Linq query prohibited on hot_path=true module"),
+]
+COLD_PATH_STEM_RE = re.compile(r"_(?:init|boot|setup|loader|cook|test)s?\Z", re.IGNORECASE)
+C_ABI_HEADER_TRAP_RE = re.compile(r"\bstd::|\btemplate\s*<|\bclass\s+|\bnamespace\s+|\bvirtual\s+|\bthrow\b")
 LEGACY_RENDER_TRAP_RE = re.compile(
     r'#\s*include\s*[<"](?:GL/glew\.h|GL/gl\.h|glad/glad\.h|glad/gl\.h|d3d11\.h)[>"]',
     re.IGNORECASE,
 )
+LEGACY_SDL2_TRAP_RE = re.compile(r'#\s*include\s*[<"]SDL2/[^">]+[>"]', re.IGNORECASE)
 LEGACY_BULLET_BOX_RE = re.compile(
-    r'#\s*include\s*[<"](?:btBulletDynamicsCommon\.h|(?:bullet|BulletDynamics|BulletCollision|LinearMath)/[^">]+|Box2D/Box2D\.h)[>"]',
+    r'#\s*include\s*[<"](?:btBulletDynamicsCommon\.h|(?:bullet|BulletDynamics|BulletCollision|LinearMath)/[^">]+|Box2D/Box2D\.h|box2d/b2_world\.h)[>"]',
 )
 PHYSX_HEADER_RE = re.compile(r'#\s*include\s*[<"]PxPhysicsAPI\.h[>"]')
 LEGACY_GAPI_DECL_RE = re.compile(r"\b(?:opengl(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
+LEGACY_SDL2_DECL_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
 LEGACY_PHYS_DECL_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v2)\b", re.IGNORECASE)
 MODERN_PHYSX_DECL_RE = re.compile(r"\bphysx(?![\s_-]*[123]\b)(?:[\s_-]*(?:4|5))?\b", re.IGNORECASE)
 LEGACY_SHADER_DECL_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
@@ -59,8 +81,8 @@ def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"Non-standard JSON constant '{token}' is not allowed")
 
 
-def _strip_comments_preserve_lines(text: str, ext: str = "") -> str:
-    """State-machine comment stripper safe against Rust lifetimes and strings."""
+def _strip_comments_preserve_lines(text: str, ext: str = "", *, strip_strings: bool = False) -> str:
+    """State-machine comment stripper safe against Rust lifetimes, optionally blanking string interiors."""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -91,24 +113,26 @@ def _strip_comments_preserve_lines(text: str, ext: str = "") -> str:
                 out.append(" ")
                 i += 1
         elif in_dq:
-            out.append(ch)
             if ch == "\\" and i + 1 < n:
-                out.append(nxt)
+                out.extend((" ", " ") if strip_strings else (ch, nxt))
                 i += 2
             elif ch == '"':
+                out.append(ch)
                 in_dq = False
                 i += 1
             else:
+                out.append("\n" if ch == "\n" else (" " if strip_strings else ch))
                 i += 1
         elif in_sq:
-            out.append(ch)
             if ch == "\\" and i + 1 < n:
-                out.append(nxt)
+                out.extend((" ", " ") if strip_strings else (ch, nxt))
                 i += 2
             elif ch == "'" or ch == "\n":
+                out.append(ch)
                 in_sq = False
                 i += 1
             else:
+                out.append(" " if strip_strings else ch)
                 i += 1
         else:
             if ch == "/" and nxt == "/":
@@ -207,20 +231,26 @@ def _normalize_key(name: str) -> str:
 
 def _build_module_lookup(
     profile: dict[str, Any], custom_map: dict[str, str] | None
-) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[tuple[tuple[str, ...], str]]]:
+) -> tuple[dict[str, dict[str, Any]], dict[str, str], list[tuple[tuple[str, ...], str]], dict[str, str]]:
     mods_by_name = {m["name"]: m for m in profile["modules"]}
     seg_to_mod: dict[str, str] = {_normalize_key(m["name"]): m["name"] for m in profile["modules"]}
     prefix_to_mod: list[tuple[tuple[str, ...], str]] = []
+    file_to_mod: dict[str, str] = {}
     for folder, mod_name in (custom_map or {}).items():
         if mod_name not in mods_by_name:
             continue
-        parts = tuple(_normalize_key(p) for p in Path(folder).parts if p not in {"", "."})
+        p = Path(folder)
+        if p.suffix.lower() in SOURCE_EXTS:
+            file_to_mod[p.as_posix().lower()] = mod_name
+            file_to_mod[p.name.lower()] = mod_name
+            continue
+        parts = tuple(_normalize_key(part) for part in p.parts if part not in {"", "."})
         if len(parts) > 1:
             prefix_to_mod.append((parts, mod_name))
         elif len(parts) == 1:
             seg_to_mod[parts[0]] = mod_name
     prefix_to_mod.sort(key=lambda item: len(item[0]), reverse=True)
-    return mods_by_name, seg_to_mod, prefix_to_mod
+    return mods_by_name, seg_to_mod, prefix_to_mod, file_to_mod
 
 
 def _infer_file_module(
@@ -228,7 +258,12 @@ def _infer_file_module(
     project_rel_path: Path,
     seg_to_mod: dict[str, str],
     prefix_to_mod: list[tuple[tuple[str, ...], str]],
+    file_to_mod: dict[str, str] | None = None,
 ) -> str | None:
+    if file_to_mod:
+        for key in (project_rel_path.as_posix().lower(), rel_path.as_posix().lower(), rel_path.name.lower()):
+            if key in file_to_mod:
+                return file_to_mod[key]
     for candidate in (project_rel_path, rel_path):
         dir_parts = tuple(_normalize_key(p) for p in candidate.parts[:-1])
         for prefix, mod_name in prefix_to_mod:
@@ -238,6 +273,9 @@ def _infer_file_module(
         for part in (_normalize_key(p) for p in candidate.parts[:-1]):
             if part in seg_to_mod:
                 return seg_to_mod[part]
+    stem_norm = _normalize_key(rel_path.stem)
+    if stem_norm in seg_to_mod:
+        return seg_to_mod[stem_norm]
     return None
 
 
@@ -247,6 +285,7 @@ def _match_import_path(
     prefix_to_mod: list[tuple[tuple[str, ...], str]],
     *,
     allow_stem: bool = False,
+    first_dir_only: bool = False,
 ) -> list[str]:
     p = Path(raw_path)
     norm_dirs = tuple(_normalize_key(part) for part in p.parts[:-1] if part not in {".", ".."})
@@ -255,7 +294,8 @@ def _match_import_path(
             if norm_dirs[start : start + len(prefix)] == prefix:
                 return [mod_name]
     hits: list[str] = []
-    for seg in norm_dirs:
+    scan_dirs = norm_dirs[:1] if (first_dir_only and norm_dirs) else norm_dirs
+    for seg in scan_dirs:
         if seg in seg_to_mod:
             hits.append(seg_to_mod[seg])
     if allow_stem and not hits and p.stem:
@@ -350,14 +390,27 @@ def _iter_source_imports(
                         norm = _normalize_key(m2.group(1))
                         if norm in seg_to_mod:
                             found.append((lineno, seg_to_mod[norm]))
+                    for fqn_mod in RUST_INLINE_FQN_RE.findall(part):
+                        norm = _normalize_key(fqn_mod)
+                        if norm in seg_to_mod:
+                            found.append((lineno, seg_to_mod[norm]))
         return found
 
     for lineno, line in enumerate(lines, start=1):
-        if ext in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}:
+        if ext in CPP_EXTS:
             m = CPP_INCLUDE_RE.match(line)
             if m:
-                for tgt in _match_import_path(m.group(2), seg_to_mod, prefix_to_mod, allow_stem=False):
+                is_quote = m.group(1) == '"'
+                for tgt in _match_import_path(
+                    m.group(2), seg_to_mod, prefix_to_mod, allow_stem=is_quote, first_dir_only=not is_quote,
+                ):
                     found.append((lineno, tgt))
+            else:
+                m_imp = CPP_MODULE_IMPORT_RE.match(line)
+                if m_imp:
+                    root_seg = _normalize_key(re.split(r"[.:]+", m_imp.group(1))[0])
+                    if root_seg in seg_to_mod:
+                        found.append((lineno, seg_to_mod[root_seg]))
         elif ext == ".zig":
             for raw_imp in ZIG_IMPORT_RE.findall(line):
                 for tgt in _match_import_path(raw_imp, seg_to_mod, prefix_to_mod, allow_stem=True):
@@ -369,8 +422,6 @@ def _iter_source_imports(
                 first_norm = _normalize_key(raw_segs[0])
                 if raw_segs[0].lower() in STD_CSHARP_ROOTS:
                     continue
-                # Match direct module roots (`using World;`) OR project/engine-rooted namespaces (`using Engine.World;`)
-                # so third-party libraries like `using Silk.NET.Core;` or `using Avalonia.Input;` don't false-trigger.
                 if first_norm in seg_to_mod:
                     found.append((lineno, seg_to_mod[first_norm]))
                 elif first_norm in project_root_ns:
@@ -378,6 +429,14 @@ def _iter_source_imports(
                         norm = _normalize_key(seg)
                         if norm in seg_to_mod:
                             found.append((lineno, seg_to_mod[norm]))
+            else:
+                for fqn in CSHARP_INLINE_FQN_RE.findall(line):
+                    segs = fqn.split(".")
+                    if _normalize_key(segs[0]) in project_root_ns:
+                        for seg in segs[1:]:
+                            norm = _normalize_key(seg)
+                            if norm in seg_to_mod:
+                                found.append((lineno, seg_to_mod[norm]))
     return found
 
 
@@ -387,7 +446,7 @@ def run_layer_check(
     profile: dict[str, Any],
     custom_map: dict[str, str] | None,
 ) -> dict[str, Any]:
-    mods_by_name, seg_to_mod, prefix_to_mod = _build_module_lookup(profile, custom_map)
+    mods_by_name, seg_to_mod, prefix_to_mod, file_to_mod = _build_module_lookup(profile, custom_map)
     editor_mode = profile["capabilities"].get("editor")
     project_root_ns = {"engine", _normalize_key(profile["project_name"])}
     violations: list[dict[str, Any]] = []
@@ -407,14 +466,16 @@ def run_layer_check(
             ext = path.suffix.lower()
             if not path.is_file() or ext not in SOURCE_EXTS:
                 continue
+            rel = path.relative_to(src_root)
+            if any(part.lower() in SKIP_SUBDIRS for part in rel.parts[:-1]):
+                continue
             files_scanned += 1
             root_files += 1
-            rel = path.relative_to(src_root)
             try:
                 proj_rel = path.relative_to(project_root)
             except ValueError:
                 proj_rel = rel
-            from_mod = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod)
+            from_mod = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod, file_to_mod)
             if not from_mod:
                 violations.append({
                     "file": str(rel.as_posix()), "line": 1,
@@ -428,6 +489,16 @@ def run_layer_check(
             declared_deps = set(from_info.get("depends_on", []))
             cleaned = _strip_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"), ext)
 
+            if editor_mode == "embedded_debug_ui" and from_layer <= 3 and ext in CPP_EXTS:
+                for lineno, line in enumerate(cleaned.splitlines(), start=1):
+                    if IMGUI_INCLUDE_RE.match(line):
+                        violations.append({
+                            "file": str(rel.as_posix()), "line": lineno,
+                            "from_module": from_mod, "from_layer": from_layer,
+                            "to_module": "editor", "to_layer": 4,
+                            "reason": f"ImGui headers restricted to layer >= 4 (embedded_debug_ui), prohibited in L{from_layer} '{from_mod}'",
+                        })
+
             for lineno, to_mod in _iter_source_imports(cleaned, ext, seg_to_mod, prefix_to_mod, project_root_ns):
                 if to_mod == from_mod:
                     continue
@@ -440,12 +511,12 @@ def run_layer_check(
                         "to_module": to_mod, "to_layer": to_layer,
                         "reason": f"upward layer dependency: '{from_mod}' (L{from_layer}) imports '{to_mod}' (L{to_layer})",
                     })
-                elif from_layer == 6 and editor_mode == "c_abi_external" and to_layer != 5:
+                elif from_layer == 6 and editor_mode == "c_abi_external" and to_layer not in {5, 6}:
                     violations.append({
                         "file": str(rel.as_posix()), "line": lineno,
                         "from_module": from_mod, "from_layer": from_layer,
                         "to_module": to_mod, "to_layer": to_layer,
-                        "reason": f"C-ABI editor bypass: L6 '{from_mod}' may import only L5 ABI modules, not '{to_mod}' (L{to_layer})",
+                        "reason": f"C-ABI editor bypass: L6 '{from_mod}' may import only L5 ABI (or sibling L6) modules, not '{to_mod}' (L{to_layer})",
                     })
                 elif to_mod not in declared_deps:
                     violations.append({
@@ -537,8 +608,8 @@ def _check_hlsl_spirv_guards(shader_path: Path, rel_str: str) -> list[dict[str, 
     return violations
 
 
-def _detect_hlsl_entries(cleaned_text: str) -> list[tuple[str, str]]:
-    """Detect (shader_model, entry_name) across mixed HLSL shader stages using per-function attributes."""
+def _detect_hlsl_entries(cleaned_text: str, rel_str: str = "", default_sm: str = "6_6") -> list[tuple[str, str]]:
+    """Detect (shader_model, entry_name) across mixed HLSL shader stages and stage-suffixed files."""
     entries: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 
@@ -547,13 +618,12 @@ def _detect_hlsl_entries(cleaned_text: str) -> list[tuple[str, str]]:
             seen.add((model, func))
             entries.append((model, func))
 
-    # Match leading attribute block + return type + function name
     attr_fn_re = re.compile(
         r"((?:\[[^\]]+\][\s\r\n]*)+)\b([A-Za-z_][A-Za-z0-9_<>,\s]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
     )
     stage_map = {
-        "vertex": "vs_6_6", "pixel": "ps_6_6", "fragment": "ps_6_6",
-        "compute": "cs_6_6", "mesh": "ms_6_6", "amplification": "as_6_6",
+        "vertex": f"vs_{default_sm}", "pixel": f"ps_{default_sm}", "fragment": f"ps_{default_sm}",
+        "compute": f"cs_{default_sm}", "mesh": "ms_6_6", "amplification": "as_6_6",
         "raygeneration": "lib_6_6", "closesthit": "lib_6_6", "miss": "lib_6_6",
         "anyhit": "lib_6_6", "intersection": "lib_6_6", "callable": "lib_6_6",
     }
@@ -563,19 +633,43 @@ def _detect_hlsl_entries(cleaned_text: str) -> list[tuple[str, str]]:
         if sh and sh.group(1).lower() in stage_map:
             add(stage_map[sh.group(1).lower()], func)
         elif "[numthreads(" in attrs:
-            add("ms_6_6" if "[outputtopology(" in attrs else "cs_6_6", func)
+            add("ms_6_6" if "[outputtopology(" in attrs else f"cs_{default_sm}", func)
 
-    for name, model in (("CSMain", "cs_6_6"), ("VSMain", "vs_6_6"), ("PSMain", "ps_6_6"), ("MSMain", "ms_6_6"), ("ASMain", "as_6_6")):
+    for name, model in (
+        ("CSMain", f"cs_{default_sm}"), ("cs_main", f"cs_{default_sm}"),
+        ("VSMain", f"vs_{default_sm}"), ("vs_main", f"vs_{default_sm}"),
+        ("PSMain", f"ps_{default_sm}"), ("ps_main", f"ps_{default_sm}"), ("fs_main", f"ps_{default_sm}"),
+        ("MSMain", "ms_6_6"), ("ASMain", "as_6_6"),
+    ):
         if re.search(rf"\b[A-Za-z_][A-Za-z0-9_<>]*\s+{name}\s*\(", cleaned_text):
             add(model, name)
+
+    low_rel = rel_str.lower()
+    suffix_stage = None
+    for sfx, mdl in (
+        (".vs.hlsl", f"vs_{default_sm}"),
+        (".ps.hlsl", f"ps_{default_sm}"),
+        (".fs.hlsl", f"ps_{default_sm}"),
+        (".cs.hlsl", f"cs_{default_sm}"),
+        (".ms.hlsl", "ms_6_6"),
+        (".as.hlsl", "as_6_6"),
+        (".rt.hlsl", "lib_6_6"),
+    ):
+        if low_rel.endswith(sfx):
+            suffix_stage = mdl
+            break
+    if suffix_stage and re.search(r"\b[A-Za-z_][A-Za-z0-9_<>]*\s+main\s*\(", cleaned_text):
+        add(suffix_stage, "main")
     return entries
 
 
-def _select_shader_targets(gapi: str, ext: str) -> list[tuple[str, list[str]]]:
-    has_vk = ("vulkan" in gapi or "sdl_gpu" in gapi or "wgpu" in gapi)
+def _select_shader_targets(gapi: str, ext: str, target_platforms: list[str] | None = None) -> list[tuple[str, list[str]]]:
+    plats = {p.lower() for p in (target_platforms or [])}
+    is_sdl_gpu = "sdl_gpu" in gapi
+    has_vk = ("vulkan" in gapi or "wgpu" in gapi or is_sdl_gpu)
     has_wgpu = ("wgpu" in gapi or "webgpu" in gapi)
-    has_dx = ("dx12" in gapi or "d3d12" in gapi or "sdl_gpu" in gapi)
-    has_mtl = "metal" in gapi
+    has_dx = ("dx12" in gapi or "d3d12" in gapi or (is_sdl_gpu and (not plats or bool(plats & {"windows", "console"}))))
+    has_mtl = ("metal" in gapi or (is_sdl_gpu and bool(plats & {"macos", "mobile", "xr"})))
     if ext == ".slang":
         slang_tgts: list[tuple[str, list[str]]] = []
         if has_vk:
@@ -591,7 +685,7 @@ def _select_shader_targets(gapi: str, ext: str) -> list[tuple[str, list[str]]]:
     if has_dx or not has_vk:
         dxc_tgts.append(("dxil", []))
     if has_vk:
-        dxc_tgts.append(("spirv", ["-spirv", "-fspv-target-env=vulkan1.3"]))
+        dxc_tgts.append(("spirv", ["-spirv", "-fspv-target-env=vulkan1.3", "-fvk-use-scalar-layout"]))
     return dxc_tgts
 
 
@@ -611,15 +705,22 @@ def _exec_shader_tool(tool: str, target: str, cmd: list[str], rel_str: str) -> d
 
 
 def _maybe_compile_shader(
-    shader_path: Path, rel_str: str, shader_dir: Path, profile: dict[str, Any], require_compilers: bool
+    shader_path: Path,
+    rel_str: str,
+    shader_dir: Path,
+    profile: dict[str, Any],
+    require_compilers: bool,
+    shader_defines: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     runs: list[dict[str, Any]] = []
     hygiene: list[dict[str, Any]] = []
     ext = shader_path.suffix.lower()
-    if ext == ".hlsli":
+    if ext in {".hlsli", ".slangh"}:
         return hygiene, runs
     cleaned = _strip_comments_preserve_lines(shader_path.read_text(encoding="utf-8", errors="replace"), ext)
     gapi = profile["stack"]["graphics_api"].lower()
+    platforms = profile.get("target_platforms", [])
+    define_flags = [f"-D{d}" for d in (shader_defines or []) if d]
 
     if ext == ".wgsl":
         naga = shutil.which("naga")
@@ -642,7 +743,7 @@ def _maybe_compile_shader(
                 return hygiene, runs
             hygiene.append({"file": rel_str, "line": 1, "reason": "no [shader(...)] entry or module/implementing declaration found for Slang"})
             return hygiene, runs
-        targets = _select_shader_targets(gapi, ".slang")
+        targets = _select_shader_targets(gapi, ".slang", platforms)
         slangc = shutil.which("slangc")
         if not slangc:
             for tgt_name, _ in targets:
@@ -658,20 +759,23 @@ def _maybe_compile_shader(
                     for tgt_name, flags in targets:
                         out_bin = Path(tmp) / f"out_{idx}.{tgt_name}"
                         entry_flags = ["-entry", func] if func else []
-                        cmd = [slangc, str(shader_path), "-I", str(shader_dir), *flags, *entry_flags, "-o", str(out_bin)]
+                        cmd = [
+                            slangc, str(shader_path), "-I", str(shader_dir),
+                            "-warnings-as-errors", "all", *define_flags, *flags, *entry_flags, "-o", str(out_bin),
+                        ]
                         runs.append(_exec_shader_tool("slangc", tgt_name, cmd, rel_str))
     elif ext == ".hlsl":
-        entries = _detect_hlsl_entries(cleaned)
+        tier = profile.get("tier_anchor", "")
+        default_sm = "6_0" if ("sdl_gpu" in gapi and tier in {"T0_minimal_2d", "T1_modern_2d"}) else "6_6"
+        entries = _detect_hlsl_entries(cleaned, rel_str, default_sm=default_sm)
         if not entries:
             hygiene.append({"file": rel_str, "line": 1, "reason": "no detectable HLSL stage/entry point for dxc compilation"})
             return hygiene, runs
-        targets = _select_shader_targets(gapi, ".hlsl")
+        targets = _select_shader_targets(gapi, ".hlsl", platforms)
         dxc = shutil.which("dxc")
         if not dxc:
             for model, _ in entries:
                 for tgt_name, _ in targets:
-                    if model == "lib_6_6" and tgt_name == "spirv":
-                        continue
                     runs.append({
                         "tool": "dxc", "target": f"{tgt_name}_{model}", "file": rel_str,
                         "status": "fail" if require_compilers else "skipped_not_installed",
@@ -681,11 +785,9 @@ def _maybe_compile_shader(
         with tempfile.TemporaryDirectory() as tmp:
             for model, entry in entries:
                 for tgt_name, flags in targets:
-                    if model == "lib_6_6" and tgt_name == "spirv":
-                        continue
                     out_bin = Path(tmp) / f"{tgt_name}_{model}_{entry}.bin"
                     entry_flags = [] if model == "lib_6_6" else ["-E", entry]
-                    cmd = [dxc, *flags, "-T", model, *entry_flags, "-WX", "-I", str(shader_dir), "-Fo", str(out_bin), str(shader_path)]
+                    cmd = [dxc, *flags, "-T", model, *entry_flags, "-WX", *define_flags, "-I", str(shader_dir), "-Fo", str(out_bin), str(shader_path)]
                     runs.append(_exec_shader_tool("dxc", f"{tgt_name}_{model}", cmd, rel_str))
     return hygiene, runs
 
@@ -695,6 +797,7 @@ def run_shader_check(
     profile: dict[str, Any],
     compile_shaders: bool,
     require_compilers: bool,
+    shader_defines: list[str] | None = None,
 ) -> dict[str, Any]:
     shader_lang = profile["stack"]["shader_language"].strip().lower()
     accepted_topics = {a["topic"] for a in profile["adrs"] if a["status"] == "accepted"}
@@ -728,7 +831,9 @@ def run_shader_check(
         if ext in {".hlsl", ".hlsli"}:
             violations.extend(_check_hlsl_spirv_guards(spath, rel_str))
         if compile_shaders:
-            extra_hygiene, runs = _maybe_compile_shader(spath, rel_str, shader_dir, profile, require_compilers)
+            extra_hygiene, runs = _maybe_compile_shader(
+                spath, rel_str, shader_dir, profile, require_compilers, shader_defines,
+            )
             violations.extend(extra_hygiene)
             compiler_runs.extend(runs)
 
@@ -748,13 +853,16 @@ def run_hygiene_check(
     profile: dict[str, Any],
     custom_map: dict[str, str] | None,
 ) -> dict[str, Any]:
-    mods_by_name, seg_to_mod, prefix_to_mod = _build_module_lookup(profile, custom_map)
+    mods_by_name, seg_to_mod, prefix_to_mod, file_to_mod = _build_module_lookup(profile, custom_map)
     accepted_topics = {a["topic"] for a in profile["adrs"] if a["status"] == "accepted"}
+    editor_mode = profile["capabilities"].get("editor")
     decl_legacy_render = bool(LEGACY_GAPI_DECL_RE.search(profile["stack"]["graphics_api"]))
     decl_legacy_phys = bool(LEGACY_PHYS_DECL_RE.search(profile["stack"]["physics"]))
+    decl_legacy_sdl2 = bool(LEGACY_SDL2_DECL_RE.search(profile["stack"].get("windowing", "")))
     decl_modern_physx = bool(MODERN_PHYSX_DECL_RE.search(profile["stack"]["physics"]))
     allow_legacy_render = decl_legacy_render and bool(accepted_topics & {"rendering", "stack"})
     allow_legacy_physics = decl_legacy_phys and bool(accepted_topics & {"physics", "stack"})
+    allow_legacy_sdl2 = decl_legacy_sdl2 and bool(accepted_topics & {"architecture", "stack"})
     violations: list[dict[str, Any]] = []
     files_scanned = 0
 
@@ -771,14 +879,16 @@ def run_hygiene_check(
             ext = path.suffix.lower()
             if not path.is_file() or ext not in SOURCE_EXTS:
                 continue
+            rel = path.relative_to(src_root)
+            if any(part.lower() in SKIP_SUBDIRS for part in rel.parts[:-1]):
+                continue
             files_scanned += 1
             root_files += 1
-            rel = path.relative_to(src_root)
             try:
                 proj_rel = path.relative_to(project_root)
             except ValueError:
                 proj_rel = rel
-            mod_name = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod)
+            mod_name = _infer_file_module(rel, proj_rel, seg_to_mod, prefix_to_mod, file_to_mod)
             if not mod_name:
                 violations.append({
                     "file": str(rel.as_posix()), "line": 1, "module": "unknown",
@@ -786,32 +896,74 @@ def run_hygiene_check(
                     "reason": "unmapped source path prevents hot-path hygiene check (map via --module-map)",
                 })
                 continue
-            is_hot = mods_by_name[mod_name].get("hot_path", False)
-            cleaned = _strip_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"), ext)
+            mod_info = mods_by_name[mod_name]
+            is_hot = mod_info.get("hot_path", False) and not COLD_PATH_STEM_RE.search(path.stem)
+            is_l5_abi_header = (editor_mode == "c_abi_external" and mod_info.get("layer") == 5 and ext in HEADER_EXTS)
 
-            for lineno, line in enumerate(cleaned.splitlines(), start=1):
-                if is_hot:
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
+            raw_lines = raw_text.splitlines()
+            comment_stripped = _strip_comments_preserve_lines(raw_text, ext, strip_strings=False).splitlines()
+            code_only_lines = _strip_comments_preserve_lines(raw_text, ext, strip_strings=True).splitlines()
+
+            in_cold_block = False
+            for lineno, (raw_ln, c_ln, code_ln) in enumerate(zip(raw_lines, comment_stripped, code_only_lines), start=1):
+                if "// cold-path-begin" in raw_ln:
+                    in_cold_block = True
+                elif "// cold-path-end" in raw_ln:
+                    in_cold_block = False
+                    continue
+                line_is_cold = in_cold_block or ("// cold-path" in raw_ln) or ("/* cold-path */" in raw_ln)
+
+                if is_hot and not line_is_cold:
                     for pat_name, pat_re, reason in HOT_PATH_TRAPS:
-                        if pat_re.search(line):
+                        if pat_re.search(code_ln):
                             violations.append({
                                 "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
                                 "pattern": pat_name, "reason": reason,
                             })
                     if ext in CPP_EXTS:
                         for pat_name, pat_re, reason in CPP_HOT_PATH_TRAPS:
-                            if pat_re.search(line):
+                            if pat_re.search(code_ln):
                                 violations.append({
                                     "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
                                     "pattern": pat_name, "reason": reason,
                                 })
-                if not allow_legacy_render and LEGACY_RENDER_TRAP_RE.search(line):
+                    elif ext == ".rs":
+                        for pat_name, pat_re, reason in RUST_HOT_PATH_TRAPS:
+                            if pat_re.search(code_ln):
+                                violations.append({
+                                    "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                                    "pattern": pat_name, "reason": reason,
+                                })
+                    elif ext == ".cs":
+                        for pat_name, pat_re, reason in CSHARP_HOT_PATH_TRAPS:
+                            if pat_re.search(code_ln):
+                                violations.append({
+                                    "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                                    "pattern": pat_name, "reason": reason,
+                                })
+
+                if is_l5_abi_header and C_ABI_HEADER_TRAP_RE.search(code_ln):
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                        "pattern": "c_abi_leak",
+                        "reason": "Layer-5 C-ABI header must be strict C11 POD without std::, classes, templates, namespaces, or exceptions",
+                    })
+
+                if not allow_legacy_render and LEGACY_RENDER_TRAP_RE.search(c_ln):
                     violations.append({
                         "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
                         "pattern": "legacy_render_api",
                         "reason": "legacy OpenGL/GLAD/DX11 header requires legacy graphics_api in profile.json + accepted rendering/stack ADR",
                     })
+                if not allow_legacy_sdl2 and LEGACY_SDL2_TRAP_RE.search(c_ln):
+                    violations.append({
+                        "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
+                        "pattern": "legacy_sdl2",
+                        "reason": "legacy SDL2 header prohibited when SDL3 is selected (requires explicit ADR)",
+                    })
                 if not allow_legacy_physics:
-                    if LEGACY_BULLET_BOX_RE.search(line) or (PHYSX_HEADER_RE.search(line) and not decl_modern_physx):
+                    if LEGACY_BULLET_BOX_RE.search(c_ln) or (PHYSX_HEADER_RE.search(c_ln) and not decl_modern_physx):
                         violations.append({
                             "file": str(rel.as_posix()), "line": lineno, "module": mod_name,
                             "pattern": "legacy_physics_api",
@@ -971,7 +1123,11 @@ def verify_project(args: argparse.Namespace) -> dict[str, Any]:
         receipt["layer_check"] = run_layer_check(layer_dirs, project_root, profile, custom_map)
     if args.check_shaders:
         receipt["shader_check"] = run_shader_check(
-            _resolve_path(project_root, args.check_shaders), profile, args.compile_shaders, args.require_shader_compilers,
+            _resolve_path(project_root, args.check_shaders),
+            profile,
+            args.compile_shaders,
+            args.require_shader_compilers,
+            getattr(args, "shader_define", None),
         )
     if args.check_hygiene:
         hyg_dirs = [_resolve_path(project_root, d) for d in (args.check_hygiene if isinstance(args.check_hygiene, list) else [args.check_hygiene])]
@@ -1003,6 +1159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--module-map", metavar="JSON", help="Optional JSON mapping folder names to profile modules")
     parser.add_argument("--check-shaders", metavar="DIR", help="Check HLSL/Slang/WGSL hygiene under DIR (skipped if not applicable)")
     parser.add_argument("--compile-shaders", action="store_true", help="Run available dxc/slangc/naga compilers when applicable")
+    parser.add_argument("--shader-define", action="append", default=[], metavar="KEY=VAL", help="Forward -D macro define to dxc/slangc (repeatable)")
     parser.add_argument("--require-shader-compilers", action="store_true", help="Fail if matching shader compiler is absent")
     parser.add_argument("--check-hygiene", nargs="+", metavar="DIR", help="Check hot-path and legacy training-data traps under one or more DIRs")
     parser.add_argument("--run-gates", action="store_true", help="Execute headless_gates for --milestone")

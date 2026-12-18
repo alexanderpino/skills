@@ -104,6 +104,26 @@
         "Struct-returning HLSL VSMain passes without false missing-entry failure",
         "Any absent compiler binary is reported transparently as skipped_not_installed unless --require-shader-compilers is set"
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "Build M1 for our 2.5d HD-2D tactical RPG (C++23, sdl_gpu + slang, forward_plus, pbr_materials, taa): alpha-cutout depth prepass + sorted translucent sprite pass + bottom-center billboards on sloped 3D terrain.",
+      "expected_output": "Loads rendering-2d-3d-traps.md sections 1b, 2, and 3; avoids blended-alpha depth holes, zero-thickness billboard shadow failure, and pixel-art TAA/ACES shimmer; passes verify_milestone.py --check-shaders --compile-shaders with SDL_GPU target discipline.",
+      "expectations": [
+        "Consulted rendering-2d-3d-traps.md Sections 1b, 2, and 3 for 2.5d lit PBR/TAA",
+        "Separated cutout depth prepass from sorted translucent edges and anchored billboards at bottom-center",
+        "verify_milestone.py checked Slang/SDL_GPU shaders cleanly with zero layer/hygiene violations"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "Implement M1 for our T2_modern_3d_aa shooter: Clustered Forward+ light culling + CSM directional shadows + Jolt JobSystem + Layer-2 skeletal skinning before culling, verified with verify_milestone.py.",
+      "expected_output": "Implements Reverse-Z depth slices with light-list clamp, texel-snapped CSM frustum spheres, Jolt JobSystem worker bridge + MoveKinematic, skinning before culling, and passes verify_milestone.py --check-layers --check-hygiene --run-gates.",
+      "expectations": [
+        "CSM light-space texel snapping and frustum-sphere bounds prevent shadow crawl",
+        "Jolt uses worker_pool JobSystem bridge and MoveKinematic without mutating BodyInterface mid-step",
+        "GPU/palette skinning runs before frustum culling and verify_milestone.py passes exit 0"
+      ]
     }
   ]
 }

@@ -60,7 +60,7 @@ def _t1_2d_profile(gate_cmd: str) -> dict:
         "stack": {
             "language": "c++23",
             "build_system": "cmake",
-            "graphics_api": "sdl_gpu",
+            "graphics_api": "sdl_renderer",
             "shader_language": "none",
             "windowing": "sdl3",
             "physics": "box2d",
@@ -968,6 +968,111 @@ class VerifyMilestoneTests(unittest.TestCase):
         self.assertIn(("wgsl", ["-target", "wgsl"]), vm._select_shader_targets("wgpu", ".slang"))
         self.assertEqual(vm._select_shader_targets("webgpu", ".slang"), [("wgsl", ["-target", "wgsl"])])
         self.assertEqual(vm._select_shader_targets("metal", ".hlsl"), [("dxil", [])])
+
+    def test_domain_specialist_hardening_and_live_rt_spirv(self) -> None:
+        import shutil
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # 1) Cold-path exemptions, string safety, vendor skip, angled 3rd-party include (<Jolt/Core/Memory.h>),
+        # flat files, L6->L6 allowed, and real traps (new Widget, Rust Arc, C# lock, flat world.hpp, C++23 import,
+        # Rust crate::world::, C# inline Engine.World., ImGui in L3, C-ABI C++ leak, SDL2/Box2D 2.4)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _t3_aaa_profile(pass_cmd)
+            p["modules"].append({"name": "editor_ui", "layer": 6, "depends_on": ["editor_shell"], "owns_capabilities": [], "hot_path": False})
+            proj = _write_project(
+                Path(tmp),
+                p,
+                {
+                    "src/core/core_init.cpp": "int* p = new int(1);\n",
+                    "src/core/arena.cpp": (
+                        "const char* msg = \"std::shared_ptr malloc new Foo\";\n"
+                        "void* cold = malloc(64); // cold-path\n"
+                        "// cold-path-begin\nvoid grow() { throw 1; }\n// cold-path-end\n"
+                        "void* in_place = new (cold) int(5);\n"
+                    ),
+                    "src/core/third_party/stb.cpp": "void* p = malloc(8);\n",
+                    "src/physics/jolt_ok.cpp": "#include <Jolt/Core/Memory.h>\n",
+                    "src/physics/bad_hot.cpp": "auto x = new Collider();\nstd::unordered_map<int,int> m;\n",
+                    "src/render_features/flat_leak.cpp": '#include "world.hpp"\nimport world;\n',
+                    "src/editor_abi/abi.h": "#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\ntypedef struct { unsigned size; } AbiInfo;\n#ifdef __cplusplus\n}\n#endif\n",
+                    "src/editor_abi/bad_abi.hpp": "#include <string>\nclass Leak {};\n",
+                    "src/editor_shell/Shell.cs": "namespace S {}\n",
+                    "src/editor_ui/Panel.cs": "using Engine.EditorShell;\n",
+                    "src/world/cs_inline.cs": "using System;\nclass C { void F() { var e = Vanguard3D.RenderFeatures.Pass.Create(); } }\n",
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            receipt = self._parse_receipt(proc)
+            # Layer violations: flat_leak.cpp ("world.hpp" + import world), cs_inline.cs upward FQN, plus detected cycle!
+            layer_viol_reasons = " | ".join(v["reason"] for v in receipt["layer_check"]["violations"])
+            self.assertEqual(len(receipt["layer_check"]["violations"]), 4, receipt["layer_check"]["violations"])
+            self.assertIn("world", layer_viol_reasons)
+            self.assertIn("cycle detected", layer_viol_reasons)
+            # Hygiene violations: bad_hot.cpp (raw_new + unordered_map) + bad_abi.hpp (c_abi_leak) ONLY!
+            hyg_pats = sorted(v["pattern"] for v in receipt["legacy_trap_check"]["violations"])
+            self.assertEqual(hyg_pats, ["c_abi_leak", "raw_new", "std::unordered_map"], receipt["legacy_trap_check"]["violations"])
+
+        # 2) Embedded debug UI ImGui ban in L0..3 + flat Zig/Rust files + SDL2/Box2D 2.4 + Rust/C# hot traps
+        with tempfile.TemporaryDirectory() as tmp:
+            p2d = _t1_2d_profile(pass_cmd)
+            p2d["capabilities"]["editor"] = "embedded_debug_ui"
+            p2d["stack"]["language"] = "rust"
+            proj2 = _write_project(
+                Path(tmp),
+                p2d,
+                {
+                    "src/core.zig": "pub const ok = 1;\n",
+                    "src/render2d.rs": "fn draw() { let a = Arc::new(1); crate::world::spawn(); }\n",
+                    "src/world/bad.cpp": "#include <imgui.h>\n#include <SDL2/SDL.h>\n#include <box2d/b2_world.h>\n",
+                    "src/physics/p.cs": "void Step() { lock (obj) {} }\n",
+                },
+            )
+            proc2 = self._run_verifier([str(proj2), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc2.returncode, 1)
+            r2 = self._parse_receipt(proc2)
+            l2_reasons = " | ".join(v["reason"] for v in r2["layer_check"]["violations"])
+            self.assertIn("ImGui", l2_reasons)
+            self.assertIn("world", l2_reasons)
+            h2_pats = sorted(v["pattern"] for v in r2["legacy_trap_check"]["violations"])
+            self.assertEqual(h2_pats, ["csharp_lock", "legacy_physics_api", "legacy_sdl2", "rust_arc_box"])
+
+        # 3) Stage-suffixed quad.vs.hlsl + .slangh + sdl_gpu platform-aware targets + live dxc SPIR-V lib_6_6 RT + slangc -warnings-as-errors
+        sdl_tgts = vm._select_shader_targets("sdl_gpu", ".slang", ["windows", "macos"])
+        self.assertEqual([t[0] for t in sdl_tgts], ["spirv", "dxil", "metal"])
+        dxc_spirv_flags = dict(vm._select_shader_targets("vulkan", ".hlsl", ["windows", "linux"]))["spirv"]
+        self.assertIn("-fvk-use-scalar-layout", dxc_spirv_flags)
+
+        if shutil.which("dxc") and shutil.which("slangc"):
+            with tempfile.TemporaryDirectory() as tmp:
+                p_rt = _t3_aaa_profile(pass_cmd)
+                p_rt["stack"]["graphics_api"] = "vulkan + dx12"
+                p_rt["capabilities"]["rtgi"] = "hardware"
+                proj_rt = _write_project(
+                    Path(tmp),
+                    p_rt,
+                    {
+                        "shaders/defs.slangh": "#pragma once\n",
+                        "shaders/quad.vs.hlsl": "#ifdef USE_TEST\nfloat4 main() : SV_Position { return float4(0,0,0,1); }\n#endif\n",
+                        "shaders/rt.hlsl": '[shader("raygeneration")] void RayGen() {}\n',
+                        "shaders/pass.slang": '[shader("fragment")] float4 fs() : SV_Target { return float4(1,0,0,1); }\n',
+                    },
+                )
+                proc_rt = self._run_verifier([
+                    str(proj_rt), "--milestone", "M0", "--check-shaders", "shaders",
+                    "--compile-shaders", "--shader-define", "USE_TEST=1",
+                    "--require-shader-compilers", "--json",
+                ])
+                self.assertEqual(proc_rt.returncode, 0, proc_rt.stdout + proc_rt.stderr)
+                r_rt = self._parse_receipt(proc_rt)
+                self.assertEqual(r_rt["verdict"], "pass", r_rt)
+                runs = {(r["tool"], r["target"], r["status"]) for r in r_rt["shader_check"]["compiler_runs"]}
+                self.assertIn(("dxc", "spirv_lib_6_6", "pass"), runs)
+                self.assertIn(("dxc", "dxil_lib_6_6", "pass"), runs)
+                self.assertIn(("dxc", "spirv_vs_6_6", "pass"), runs)
+                self.assertIn(("slangc", "spirv", "pass"), runs)
 
 
 if __name__ == "__main__":
