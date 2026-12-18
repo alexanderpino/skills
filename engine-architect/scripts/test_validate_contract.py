@@ -560,6 +560,17 @@ class ValidateContractTests(unittest.TestCase):
                         p_leg["target_platforms"] = ["windows"]
                 elif slot == "shader_language":
                     p_leg["stack"]["graphics_api"] = "sdl_gpu"
+                elif slot == "physics":
+                    if "box2d" in val.lower():
+                        p_leg["team"]["timeline_months"] = 3.0
+                        p_leg["capabilities"]["physics"] = "2d_rigid"
+                    else:
+                        p_leg["team"]["timeline_months"] = 20.0
+                        p_leg["capabilities"]["dimension"] = "3d"
+                        p_leg["capabilities"]["rendering_pipeline"] = "forward_plus"
+                        p_leg["capabilities"]["physics"] = "3d_rigid"
+                        p_leg["stack"]["graphics_api"] = "vulkan"
+                        p_leg["stack"]["shader_language"] = "hlsl"
                 p_leg["stack"][slot] = val
                 self._assert_fails(p_leg, "legacy")
 
@@ -1005,7 +1016,7 @@ class ValidateContractTests(unittest.TestCase):
         p_px5 = _t1_rollback_profile()
         p_px5["capabilities"]["physics"] = "2d_rigid"
         p_px5["stack"]["physics"] = "physx5"
-        self._assert_fails(p_px5, "3D physics library")
+        self._assert_fails(p_px5, "physics library")
 
         p_ss = _t0_profile()
         p_ss["capabilities"]["world_scale"] = "single_screen"
@@ -1025,6 +1036,79 @@ class ValidateContractTests(unittest.TestCase):
         s2 = dict(p_vk["stack"], graphics_api="opengl + vulkan")
         c2 = vc.estimate_cost_pm(p_vk["capabilities"], s2, ["windows"])
         self.assertEqual(round(c2 - c1, 2), 2.0)
+
+        # R6 checks: family-specific legacy ADR, opengles+none, 2.5d+rtgi, wgsl/hlsl mismatch,
+        # 2d_rigid+custom_aabb, aabb_grid+box2d, webgpu+sdl3+meshlets, T2 runtime_app+editor, quoted (), 1 error per check
+        p_ogl_dx11 = _t0_profile()
+        p_ogl_dx11["target_platforms"] = ["windows"]
+        p_ogl_dx11["stack"]["graphics_api"] = "dx11"
+        p_ogl_dx11["stack"]["shader_language"] = "hlsl"
+        p_ogl_dx11["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-ogl.md", "status": "accepted", "topic": "rendering"}]
+        self._assert_fails(p_ogl_dx11, "dx11", adrs={"adrs/0001-ogl.md": _make_adr_text("OpenGL compatibility")})
+
+        p_gles_none = _t0_profile()
+        p_gles_none["stack"]["graphics_api"] = "opengles"
+        self._assert_fails(p_gles_none, "shader_language != 'none'")
+
+        p_25_rt = _t1_rollback_profile()
+        p_25_rt["capabilities"]["dimension"] = "2.5d"
+        p_25_rt["capabilities"]["rtgi"] = "software"
+        p_25_rt["modules"][1]["owns_capabilities"].append("rtgi")
+        p_25_rt["milestones"][1]["delivers_capabilities"].append("rtgi")
+        self._assert_fails(p_25_rt, "rtgi")
+
+        p_wgsl_bad = _t1_rollback_profile()
+        p_wgsl_bad["stack"]["shader_language"] = "wgsl"
+        self._assert_fails(p_wgsl_bad, "wgsl")
+
+        p_web_hlsl = _t3_rd_renderer_profile()
+        p_web_hlsl["target_platforms"] = ["web"]
+        p_web_hlsl["capabilities"]["meshlets"] = False
+        p_web_hlsl["stack"]["graphics_api"] = "webgpu"
+        p_web_hlsl["stack"]["shader_language"] = "hlsl"
+        self._assert_fails(p_web_hlsl, "hlsl")
+
+        p_2d_ca = _t1_rollback_profile()
+        p_2d_ca["capabilities"]["physics"] = "2d_rigid"
+        p_2d_ca["stack"]["physics"] = "custom_aabb"
+        self._assert_fails(p_2d_ca, "physics")
+
+        p_ag_bx = _t1_rollback_profile()
+        p_ag_bx["stack"]["physics"] = "box2d"
+        self._assert_fails(p_ag_bx, "rigid-body")
+
+        p_wgpu_comp = _t3_rd_renderer_profile()
+        p_wgpu_comp["stack"]["graphics_api"] = "webgpu + sdl3"
+        self._assert_fails(p_wgpu_comp, "meshlets")
+
+        p_t2_ed = _t3_studio_open_world_profile()
+        p_t2_ed["tier_anchor"] = "T2_modern_3d_aa"
+        p_t2_ed["capabilities"].update({
+            "rendering_pipeline": "forward_plus", "meshlets": False, "virtual_shadow_maps": False,
+            "rtgi": "none", "world_scale": "chunked", "streaming": False, "large_world_coords": False,
+            "threading": "worker_pool", "editor": "embedded_debug_ui", "water_terrain_seam": "none", "networking": "none",
+        })
+        p_t2_ed["modules"] = [m for m in p_t2_ed["modules"] if m["layer"] <= 4]
+        p_t2_ed["modules"][2]["owns_capabilities"] = ["pbr_materials", "upscaling_seam"]
+        p_t2_ed["modules"][3]["owns_capabilities"] = ["world_scale"]
+        p_t2_ed["modules"][4]["owns_capabilities"] = ["physics", "audio"]
+        p_t2_ed["modules"][-1]["owns_capabilities"] = ["editor"]
+        p_t2_ed["milestones"] = [{"id": "M0", "title": "All", "delivers_capabilities": ["dimension", "rendering_pipeline", "pbr_materials", "upscaling_seam", "world_scale", "threading", "determinism", "physics", "audio", "editor"], "headless_gates": ["ctest --output-on-failure"], "non_goals": []}]
+        self._assert_fails(p_t2_ed, "editor_app")
+
+        self.assertTrue(vc._is_runnable_gate('"C:\\Program Files (x86)\\Game\\smoke.exe" --headless'))
+
+        p_dup = _t0_profile()
+        p_dup["capabilities"]["world_scale"] = "single_screen"
+        p_dup["capabilities"]["streaming"] = True
+        p_dup["capabilities"]["threading"] = "worker_pool"
+        p_dup["budgets"]["streaming_io_mb_s"] = 50
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_dup)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            errs = json.loads(proc.stdout)["errors"]
+            ss_errs = [e for e in errs if "single_screen" in e]
+            self.assertEqual(len(ss_errs), 1, errs)
 
 
 if __name__ == "__main__":

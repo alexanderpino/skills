@@ -122,6 +122,26 @@
         "Separates Layer-4 editor_app from shippable runtime_app and isolates headless coop server target",
         "Fits within 50% ship_game engine capacity with validate_contract.py exit 0"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "Solo dev shipping a T0_minimal_2d roguelite on Windows + Web (Emscripten) using C++23, SDL3 SDL_Renderer (no shaders), aabb_grid physics, and pixel-perfect nearest scaling in 5 months.",
+      "expected_output": "Emits lean 4-6 module T0 profile with sdl_renderer, shader_language='none', web platform Emscripten RAF loop + SDL_SCALEMODE_NEAREST + COOP/COEP note, fits well within 50% capacity, and passes validate_contract.py exit 0.",
+      "expectations": [
+        "Uses T0_minimal_2d + sdl_renderer + shader_language='none' without 3D/shader bloat",
+        "Notes web Emscripten main loop + SDL_SetTextureScaleMode nearest filtering + worker COOP/COEP seam",
+        "validate_contract.py passed with exit 0"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Two indie developers building a 2D open-biome side-scroller (2d_lit normal-mapped pixel art, SDL_GPU + Slang, 2D chunked worker streaming, C++23) for Windows and Linux in 12 months.",
+      "expected_output": "Selects 2d + 2d_lit + world_scale='chunked' + streaming=true + worker_pool (no 3D HLOD/LWC bloat), models 2D chunk residency FSM with >=15% hysteresis and 2d_lit atlas tangent polarity, and passes validate_contract.py exit 0.",
+      "expectations": [
+        "Uses 2d-indie-patterns.md 2D chunk residency FSM (>=15% hysteresis) without 3d-aa/T3 open_world bloat",
+        "Selects sdl_gpu + slang with shader_language != 'none' and streaming_io_mb_s > 0",
+        "validate_contract.py passed with exit 0"
+      ]
     }
   ]
 }

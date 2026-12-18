@@ -1,6 +1,6 @@
 # Open-World Streaming & C-ABI Editor Traps
 
-Load this file when `.engine/profile.json` enables `streaming`, `large_world_coords`, `editor: "c_abi_external"`, or offline `2.5d`/`3d` asset cooking.
+Load this file when `profile.json` enables `streaming`, `large_world_coords`, `editor: "c_abi_external"`, or `3d` / 3D-lit `2.5d` offline asset cooking.
 
 ## 1. Open-World Streaming & LWC (`streaming: true` / `large_world_coords: true`)
 
@@ -15,5 +15,5 @@ Load this file when `.engine/profile.json` enables `streaming`, `large_world_coo
 
 | Boundary Rule | Common LLM Bug | Required Invariant | Verification Check |
 | --- | --- | --- | --- |
-| **ABI Surface & Crash Isolation** | Passing STL/templates/exceptions across ABI, omitting `struct_size`/`abi_version`, OR assuming an in-process DLL segfault won't kill the editor host. | Expose strict C11 `extern "C"` POD structs (`uint32_t struct_size`, `abi_version`) + integer status codes + opaque handles; keep in-process DLL fault expectations explicit OR use child-process IPC + shared `DXGI`/`VK_KHR_external_memory` surfaces for true crash isolation. | Layer-5 headers compile as strict C11 (`sizeof`/`alignof` assert); zero STL/exceptions pass `verify_milestone.py`. |
+| **ABI Surface & Crash Isolation** | Passing STL/templates/exceptions across ABI, omitting `struct_size`/`abi_version`, OR assuming an in-process DLL segfault won't kill the editor host. | Expose strict C11 `extern "C"` POD structs (`uint32_t struct_size`, `abi_version`) + integer status codes + opaque handles; keep in-process DLL fault expectations explicit OR use child-process IPC + shared `DXGI`/`VK_KHR_external_memory` surfaces for true crash isolation. | Layer-5 headers compile as strict C11 (`sizeof`/`_Alignof` `<stdalign.h>` assert); zero STL/exceptions pass `verify_milestone.py`. |
 | **Layer Isolation & Ownership** | Layer-6 editor UI importing `world/` or `rhi/` directly (`#include`, `use`, `using`), calling `new`/LINQ on hot frames, or freeing engine pointers on the editor heap. | Layer-6 (`editor_shell`, modular L6 libs allowed) imports strictly Layer 5/6; engine owns all alloc/free pairs via explicit ABI create/destroy calls. | `verify_milestone.py --check-layers --check-hygiene` confirms `0` L6->L0..4 imports and clean Layer-5 ABI headers. |

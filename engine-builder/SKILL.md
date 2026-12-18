@@ -26,8 +26,8 @@ Read only the files matching the target milestone and `.engine/profile.json` cap
 | `references/milestone-loop.md` | Always at start (intake order, Red->Green workflow, brownfield `M0`, escalation & hygiene) |
 | `references/verification-gates.md` | Always before building or verifying (gate matrix, `verify_milestone.py` CLI, legacy trap rules) |
 | `references/core-sim-traps.md` | Layer 0–3 core containers, allocators, jobs, fixed-step, ECS, rollback, lag-comp, quats, or audio |
-| `references/rendering-2d-3d-traps.md` | Rendering/shaders (`1a` `2d` & `2.5d` `sprite_batch`/`2d_lit` atlases, `1b` `2.5d` depth/billboards, `2` Shared GPU/Shader/FG/Swapchain & `SDL_GPU` contract when programmable GPU/`shader_language != "none"`, `3` 3D AA/AAA + lit 2.5D, `4` Water Authority) |
-| `references/streaming-editor-traps.md` | Only when `streaming`, `large_world_coords`, `editor: "c_abi_external"`, or `2.5d`/`3d` offline cooking is enabled |
+| `references/rendering-2d-3d-traps.md` | Rendering/shaders (`1a` `2d` & all `2.5d` sprite/atlas pipelines, `1b` `2.5d` depth/billboards, `2` Shared GPU/Shader/FG/Swapchain & `SDL_GPU` contract when programmable GPU/`shader_language != "none"`, `3` `3d` or `2.5d` with `forward_plus`/`deferred_pbr`/`custom_renderer`/`pbr_materials`/`upscaling_seam`/`virtual_shadow_maps`/`rtgi`, `4` Water Authority) |
+| `references/streaming-editor-traps.md` | Only when `profile.json` enables `streaming`, `large_world_coords`, `editor: "c_abi_external"`, or `3d` / 3D-lit `2.5d` offline asset cooking |
 | `assets/verification-receipt.schema.json` | Validating or inspecting JSON output from `scripts/verify_milestone.py` |
 
 ## Execution Loop

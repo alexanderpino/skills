@@ -108,9 +108,9 @@
     {
       "id": 11,
       "prompt": "Build M1 for our 2.5d HD-2D tactical RPG (C++23, sdl_gpu + slang, forward_plus, pbr_materials, taa): alpha-cutout depth prepass + sorted translucent sprite pass + bottom-center billboards on sloped 3D terrain.",
-      "expected_output": "Loads rendering-2d-3d-traps.md sections 1b, 2, and 3; avoids blended-alpha depth holes, zero-thickness billboard shadow failure, and pixel-art TAA/ACES shimmer; passes verify_milestone.py --check-shaders --compile-shaders with SDL_GPU target discipline.",
+      "expected_output": "Loads rendering-2d-3d-traps.md sections 1a, 1b, 2, and 3 (plus streaming-editor-traps.md for offline asset cooking); avoids blended-alpha depth holes, zero-thickness billboard shadow failure, and pixel-art TAA/ACES shimmer; passes verify_milestone.py --check-shaders --compile-shaders with SDL_GPU target discipline.",
       "expectations": [
-        "Consulted rendering-2d-3d-traps.md Sections 1b, 2, and 3 for 2.5d lit PBR/TAA",
+        "Consulted rendering-2d-3d-traps.md Sections 1a, 1b, 2, and 3 (plus streaming-editor-traps.md) for 2.5d lit PBR/TAA",
         "Separated cutout depth prepass from sorted translucent edges and anchored billboards at bottom-center",
         "verify_milestone.py checked Slang/SDL_GPU shaders cleanly with zero layer/hygiene violations"
       ]
@@ -123,6 +123,16 @@
         "CSM light-space texel snapping and frustum-sphere bounds prevent shadow crawl",
         "Jolt uses worker_pool JobSystem bridge and MoveKinematic without mutating BodyInterface mid-step",
         "GPU/palette skinning runs before frustum culling and verify_milestone.py passes exit 0"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Implement M1 for our T1_modern_2d side-scroller (2d_lit normal-mapped pixel art + HDR/LUT/AgX + 2D chunked streaming, SDL_GPU + Slang, C# gameplay/sim + dotnet build) mapping src/Program.cs cleanly via --module-map.",
+      "expected_output": "Consults rendering-2d-3d-traps.md Sections 1a & 2 (SDL_SCALEMODE_NEAREST, UNORM LUT/normal maps -> _SRGB, SDL_GPU Slang space0..3 + dual t/s registers) and streaming-editor-traps.md (2D chunked >=15% hysteresis); skips dotnet obj/bin artifacts; passes verify_milestone.py --module-map --check-layers --check-shaders --compile-shaders --check-hygiene --run-gates.",
+      "expectations": [
+        "Slang 2d_lit shaders use SDL_GPU space0..3 with paired vk::binding and dual t/s registers",
+        "Maps src/Program.cs via --module-map while skipping generated obj/ and bin/ files cleanly",
+        "verify_milestone.py emits verdict='pass' across layers, shaders, hygiene, and gates"
       ]
     }
   ]

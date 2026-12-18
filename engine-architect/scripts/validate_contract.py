@@ -21,12 +21,22 @@ DEFAULT_LANGUAGES = {"c++", "cpp", "c++20", "c++23", "c++26"}
 INACTIVE_CAPS = {"none"}
 EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 
+LEGACY_GAPI_FAMILIES: list[tuple[str, re.Pattern[str]]] = [
+    ("opengl", re.compile(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?)\b", re.IGNORECASE)),
+    ("dx11", re.compile(r"\b(?:dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11)\b", re.IGNORECASE)),
+    ("webgl", re.compile(r"\bwebgl2?\b", re.IGNORECASE)),
+]
 LEGACY_GAPI_RE = re.compile(
-    r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11|webgl2?)\b",
+    r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|direct3d[\s_-]*11|webgl2?)\b",
     re.IGNORECASE,
 )
-LEGACY_SHADER_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
-LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v?2(?:\.\d+)?)\b", re.IGNORECASE)
+LEGACY_SHADER_RE = re.compile(r"\bglsl(?:_?es|\d+)?\b", re.IGNORECASE)
+LEGACY_PHYSICS_FAMILIES: list[tuple[str, re.Pattern[str]]] = [
+    ("bullet", re.compile(r"\bbullet[23]?\b", re.IGNORECASE)),
+    ("box2d_v2", re.compile(r"\bbox2d[\s_-]*v?2(?:\.\d+)?\b", re.IGNORECASE)),
+    ("physx3", re.compile(r"\bphysx[\s_-]*3\b", re.IGNORECASE)),
+]
+LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet[23]?|physx[\s_-]*3|box2d[\s_-]*v?2(?:\.\d+)?)\b", re.IGNORECASE)
 LEGACY_SDL2_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
 
 GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
@@ -88,7 +98,7 @@ SINGLE_TOKEN_RUNNERS = {"pytest", "ctest", "unittest"}
 SUBCOMMAND_RUNNERS = {"cargo": "test", "go": "test", "dotnet": "test", "npm": "test", "pnpm": "test", "zig": "build"}
 SCRIPT_EXT_RE = re.compile(r"\.(?:py|sh|ps1|bat|cmd|exe|mjs|js)\Z", re.IGNORECASE)
 EXEC_NAME_RE = re.compile(r"^[A-Za-z0-9_./\\:+-]+\Z")
-QUOTED_EXEC_RE = re.compile(r"^[A-Za-z0-9_ ./\\:+-]+\Z")
+QUOTED_EXEC_RE = re.compile(r"^[A-Za-z0-9_ ./\\:+()-]+\Z")
 ENGLISH_VERB_OPENERS = {"verify", "check", "ensure", "look", "inspect", "confirm", "validate", "make", "go", "visually"}
 PLACEHOLDER_RE = re.compile(r"<[^>\n]{2,}>")
 
@@ -102,6 +112,7 @@ PROBE_TOOLS = [
     ("cargo", ["cargo", "--version"]),
     ("zig", ["zig", "version"]),
     ("dotnet", ["dotnet", "--version"]),
+    ("emcc", ["emcc", "--version"]),
     ("dxc", ["dxc", "--version"]),
     ("slangc", ["slangc", "-v"]),
     ("glslc", ["glslc", "--version"]),
@@ -273,11 +284,13 @@ def _tokenize_stack(value: str) -> set[str]:
     norm = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", norm)
     norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*12\b", "dx12", norm)
     norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*11\b", "dx11", norm)
-    norm = re.sub(r"\bopengl[\s_-]*\d+(?:\.\d+)*\b", "opengl", norm)
+    norm = re.sub(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles[23]?)\b", "opengl", norm)
     return {tok for tok in re.split(r"[^a-z0-9_]+", norm) if tok}
 
 
-def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[str, Any], errors: list[str]) -> None:
+def _validate_dag_and_layers(
+    modules: list[dict[str, Any]], capabilities: dict[str, Any], errors: list[str], tier_anchor: str = ""
+) -> None:
     by_name: dict[str, dict[str, Any]] = {}
     for mod in modules:
         name = mod["name"]
@@ -299,10 +312,18 @@ def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[s
     for mod in modules:
         name = mod["name"]
         layer = mod["layer"]
-        if capabilities.get("editor") == "embedded_debug_ui" and "editor" in mod["owns_capabilities"] and layer < 4:
-            errors.append(
-                f"editor: embedded_debug_ui owned by '{name}' (layer {layer}) must sit at layer >= 4, never layers 0..3"
-            )
+        mod_norm = re.sub(r"[-\s_.]+", "_", name.strip()).lower()
+        if "editor" in mod["owns_capabilities"] and mod_norm in {"runtime_server", "dedicated_server", "server_app"}:
+            errors.append(f"editor: dedicated server module '{name}' cannot own 'editor'")
+        if capabilities.get("editor") == "embedded_debug_ui" and "editor" in mod["owns_capabilities"]:
+            if layer < 4:
+                errors.append(
+                    f"editor: embedded_debug_ui owned by '{name}' (layer {layer}) must sit at layer >= 4, never layers 0..3"
+                )
+            elif tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"} and mod_norm == "runtime_app":
+                errors.append(
+                    f"editor: '{tier_anchor}' embedded_debug_ui should isolate 'editor' in a dedicated Layer-4 editor_app target, not '{name}'"
+                )
         if capabilities.get("editor") == "c_abi_external" and "editor" in mod["owns_capabilities"] and layer < 5:
             errors.append(
                 f"editor: c_abi_external owned by '{name}' (layer {layer}) must sit at layer >= 5, never layers 0..4"
@@ -385,14 +406,23 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
             caps["dimension"] == "2.5d" and caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "custom_renderer"}
         ):
             errors.append(f"contradiction: {caps['dimension']} '{caps['rendering_pipeline']}' pipeline requires shader_language != 'none'")
+    has_modern_native_gapi = bool(gapi_tokens & {"vulkan", "dx12", "metal", "agc", "gnm", "nvn", "nvn2"})
+    if shader_lang == "wgsl" and not (gapi_tokens & {"wgpu", "webgpu"}):
+        errors.append(f"contradiction: shader_language 'wgsl' requires 'wgpu' or 'webgpu' in graphics_api (got '{stack['graphics_api']}')")
+    if shader_lang == "hlsl" and gapi_tokens and (gapi_tokens <= {"webgpu"} or gapi_tokens <= {"metal"}):
+        errors.append(f"contradiction: standalone shader_language 'hlsl' is incompatible with graphics_api '{stack['graphics_api']}' (use wgsl or slang)")
+
     if (
         "sdl_gpu" in gapi_tokens
-        or (gapi_tokens and gapi_tokens <= {"webgpu"})
+        or ("webgpu" in gapi_tokens and not has_modern_native_gapi)
+        or ("dx11" in gapi_tokens and not has_modern_native_gapi)
         or ("wgpu" in gapi_tokens and "web" in platforms)
     ) and (caps["meshlets"] or caps["rtgi"] == "hardware" or caps["rendering_pipeline"] == "gpu_driven_visbuffer"):
         errors.append(
             f"contradiction: graphics_api '{stack['graphics_api']}' does not support gpu_driven_visbuffer, meshlets, or hardware RTGI"
         )
+    if "opengl" in gapi_tokens and not has_modern_native_gapi and caps["rtgi"] == "hardware":
+        errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support hardware RTGI")
 
     if caps["dimension"] == "2d":
         if caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "gpu_driven_visbuffer"}:
@@ -427,9 +457,10 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
                 or caps["upscaling_seam"] != "none"
                 or caps["water_terrain_seam"] == "water_and_terrain"
                 or caps["virtual_shadow_maps"]
+                or caps["rtgi"] != "none"
             ):
                 errors.append(
-                    f"contradiction: 2.5d '{caps['rendering_pipeline']}' cannot enable pbr_materials, upscaling, virtual_shadow_maps, or water_and_terrain without forward_plus/deferred_pbr"
+                    f"contradiction: 2.5d '{caps['rendering_pipeline']}' cannot enable pbr_materials, upscaling, virtual_shadow_maps, rtgi, or water_and_terrain without forward_plus/deferred_pbr"
                 )
         if ("sdl_renderer" not in gapi_tokens or caps["rendering_pipeline"] != "sprite_batch") and budgets["vram_mb"] <= 0:
             errors.append("budgets.vram_mb: 2.5d rendering requires positive VRAM budget")
@@ -447,9 +478,6 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
 
     if caps["streaming"] and budgets["streaming_io_mb_s"] <= 0:
         errors.append("contradiction: streaming = true requires budgets.streaming_io_mb_s > 0")
-
-    if caps["streaming"] and caps["world_scale"] == "single_screen":
-        errors.append("contradiction: streaming = true incompatible with world_scale = 'single_screen'")
 
     if caps["streaming"] and caps["world_scale"] == "single_screen":
         errors.append("contradiction: streaming = true incompatible with world_scale = 'single_screen'")
@@ -480,11 +508,14 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
         errors.append(f"contradiction: capabilities.physics '{caps['physics']}' conflicts with stack.physics 'none'")
     norm_phys = re.sub(r"\bbox2d(?:[\s_-]*v?\d+(?:\.\d+)?)?\b", "box2d", stack["physics"].strip().lower())
     norm_phys = re.sub(r"\bphysx(?:[\s_-]*\d+)?\b", "physx", norm_phys)
+    norm_phys = re.sub(r"\bbullet[23]?\b", "bullet", norm_phys)
     phys_toks = {tok for tok in re.split(r"[^a-z0-9_]+", norm_phys) if tok}
     if caps["physics"] == "3d_rigid" and (phys_toks & {"box2d", "custom_aabb"}) and not (phys_toks & {"jolt", "physx", "bullet", "rapier"}):
         errors.append(f"contradiction: capabilities.physics '3d_rigid' conflicts with 2D physics library '{stack['physics']}'")
-    if caps["physics"] == "2d_rigid" and (phys_toks & {"jolt", "physx", "bullet"}) and not (phys_toks & {"box2d", "rapier"}):
-        errors.append(f"contradiction: capabilities.physics '2d_rigid' conflicts with 3D physics library '{stack['physics']}'")
+    if caps["physics"] == "2d_rigid" and (phys_toks & {"jolt", "physx", "bullet", "custom_aabb"}) and not (phys_toks & {"box2d", "rapier"}):
+        errors.append(f"contradiction: capabilities.physics '2d_rigid' conflicts with physics library '{stack['physics']}'")
+    if caps["physics"] == "aabb_grid" and (phys_toks & {"box2d", "jolt", "physx", "bullet", "rapier"}) and not (phys_toks & {"custom_aabb", "aabb"}):
+        errors.append(f"contradiction: capabilities.physics 'aabb_grid' conflicts with rigid-body library '{stack['physics']}'")
     if caps["audio"] != "none" and stack["audio"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.audio '{caps['audio']}' conflicts with stack.audio 'none'")
     if caps["editor"] != "none" and stack["editor_strategy"].strip().lower() == "none":
@@ -665,19 +696,21 @@ def _validate_coverage_feasibility_and_docs(
         allowed_topics = dedicated_topics | {"stack"}
         return any(topic in allowed_topics and bool(pattern.search(text)) for topic, text in accepted_adr_texts)
 
-    # Legacy training-data trap gates (stack ADR only counts if its text explicitly justifies the legacy token)
-    if LEGACY_GAPI_RE.search(profile["stack"]["graphics_api"]) and not _has_legacy_adr({"rendering"}, LEGACY_GAPI_RE):
-        errors.append(
-            f"legacy stack.graphics_api '{profile['stack']['graphics_api']}' requires an accepted 'rendering' (or legacy-specific 'stack') ADR justifying legacy choice"
-        )
+    # Family-specific legacy training-data trap gates (one OpenGL ADR must NOT unlock DX11!)
+    for fam_name, fam_re in LEGACY_GAPI_FAMILIES:
+        if fam_re.search(profile["stack"]["graphics_api"]) and not _has_legacy_adr({"rendering"}, fam_re):
+            errors.append(
+                f"legacy stack.graphics_api '{profile['stack']['graphics_api']}' ({fam_name}) requires an accepted 'rendering' (or legacy-specific 'stack') ADR justifying '{fam_name}'"
+            )
     if LEGACY_SHADER_RE.search(profile["stack"]["shader_language"]) and not _has_legacy_adr({"rendering"}, LEGACY_SHADER_RE):
         errors.append(
             f"legacy stack.shader_language '{profile['stack']['shader_language']}' requires an accepted 'rendering' (or legacy-specific 'stack') ADR justifying legacy choice"
         )
-    if LEGACY_PHYSICS_RE.search(profile["stack"]["physics"]) and not _has_legacy_adr({"physics"}, LEGACY_PHYSICS_RE):
-        errors.append(
-            f"legacy stack.physics '{profile['stack']['physics']}' requires an accepted 'physics' (or legacy-specific 'stack') ADR justifying legacy choice"
-        )
+    for fam_name, fam_re in LEGACY_PHYSICS_FAMILIES:
+        if fam_re.search(profile["stack"]["physics"]) and not _has_legacy_adr({"physics"}, fam_re):
+            errors.append(
+                f"legacy stack.physics '{profile['stack']['physics']}' ({fam_name}) requires an accepted 'physics' (or legacy-specific 'stack') ADR justifying '{fam_name}'"
+            )
     if LEGACY_SDL2_RE.search(profile["stack"]["windowing"]) and not _has_legacy_adr({"architecture"}, LEGACY_SDL2_RE):
         errors.append(
             f"legacy stack.windowing '{profile['stack']['windowing']}' requires an accepted 'architecture' (or legacy-specific 'stack') ADR justifying SDL2 over SDL3"
@@ -730,7 +763,7 @@ def validate_engine_dir(engine_dir: Path) -> tuple[bool, list[str]]:
     if errors:
         return False, errors
 
-    _validate_dag_and_layers(profile["modules"], profile["capabilities"], errors)
+    _validate_dag_and_layers(profile["modules"], profile["capabilities"], errors, profile.get("tier_anchor", ""))
     _validate_contradictions(profile, errors)
     _validate_coverage_feasibility_and_docs(engine_dir, profile, errors)
     return len(errors) == 0, errors
@@ -766,7 +799,11 @@ def _find_msvc_cl() -> str | None:
                 )
                 inst = proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
                 if inst:
-                    cands = sorted((Path(inst) / "VC" / "Tools" / "MSVC").glob("*/bin/Hostx64/x64/cl.exe"), reverse=True)
+                    cands = sorted(
+                        (Path(inst) / "VC" / "Tools" / "MSVC").glob("*/bin/Hostx64/x64/cl.exe"),
+                        key=lambda p: tuple(int(x) for x in p.parts[-5].split(".") if x.isdigit()),
+                        reverse=True,
+                    )
                     if cands:
                         return str(cands[0])
             except (OSError, subprocess.TimeoutExpired, IndexError):
