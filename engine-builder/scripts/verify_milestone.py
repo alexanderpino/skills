@@ -15,8 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".rs", ".zig", ".cs"}
-CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
+SOURCE_EXTS = {".c", ".cc", ".cpp", ".cxx", ".cppm", ".ixx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".rs", ".zig", ".cs"}
+CPP_EXTS = {".c", ".cc", ".cpp", ".cxx", ".cppm", ".ixx", ".h", ".hh", ".hpp", ".hxx", ".inl"}
 HEADER_EXTS = {".h", ".hh", ".hpp", ".hxx"}
 SHADER_EXTS = {".hlsl", ".hlsli", ".slang", ".slangh", ".wgsl", ".glsl", ".vert", ".frag", ".comp"}
 RAW_GLSL_EXTS = {".glsl", ".vert", ".frag", ".comp"}
@@ -42,7 +42,7 @@ ZIG_IMPORT_RE = re.compile(r'@import\(\s*"([^"]+)"\s*\)')
 CSHARP_USING_RE = re.compile(
     r"^\s*(?:global\s+)?using\s+(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*=\s*)?(?:global::)?([A-Za-z_][A-Za-z0-9_.]*)\s*;"
 )
-CSHARP_INLINE_FQN_RE = re.compile(r"\b(?:global::)?([A-Z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*)")
+CSHARP_INLINE_FQN_RE = re.compile(r"(?<!\.)\b(?:global::)?([A-Z][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_.]*)")
 STD_CSHARP_ROOTS = {"system", "microsoft", "unityengine", "godot"}
 
 VK_ATTR_RE = re.compile(r"\[\[\s*vk::[^\]]+\]\]")
@@ -80,7 +80,8 @@ CSHARP_HOT_PATH_TRAPS = [
 COLD_PATH_STEM_RE = re.compile(r"(?:^|_)(?:init|boot|setup|loader|cook|test)s?\Z", re.IGNORECASE)
 C_ABI_HEADER_TRAP_RE = re.compile(
     r"\bstd::|\btemplate\s*<|\bclass\s+|\bnamespace\s+|\bvirtual\s+|\bthrow\b|\bnoexcept\b|\btry\b|\bcatch\b|\boperator\s*[^\w\s]"
-    r"|\busing\s+[A-Za-z_][A-Za-z0-9_]*\s*=|\bnullptr\b|\bconstexpr\b|:\s*(?:public|private|protected)\b|\benum\s+(?:class|struct)\b|\benum\s+(?:(?:class|struct)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*)?:"
+    r"|\busing\s+[A-Za-z_][A-Za-z0-9_]*\s*=|\bnullptr\b|\bconstexpr\b|:\s*(?:public|private|protected)\b"
+    r"|\bstruct\s+[A-Za-z_][A-Za-z0-9_]*\s*:\s*[A-Za-z_]|\benum\s+(?:class|struct)\b|\benum\s+(?:(?:class|struct)\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s*)?:"
 )
 C_ABI_STD_INCLUDE_RE = re.compile(
     r"#\s*include\s*<(?:vector|string|string_view|memory|map|unordered_map|set|unordered_set|deque|list|functional|iostream|algorithm|ranges|thread|chrono|expected|format|filesystem|cstdint|cstdbool|cmath|climits|cfloat|cinttypes|stdexcept|optional|variant|span|array|atomic|mutex|tuple|utility|type_traits|bit|concepts|cstdio|cstdlib|cstddef|cstring|cassert|sstream|fstream|new|exception|typeinfo|future|shared_mutex|numeric|random|iosfwd)>"
@@ -100,11 +101,11 @@ LEGACY_BULLET_BOX_RE = re.compile(
 PHYSX_HEADER_RE = re.compile(r'#\s*include\s*[<"]PxPhysicsAPI\.h[>"]')
 LEGACY_GAPI_FAMILIES: dict[str, re.Pattern[str]] = {
     "opengl": re.compile(r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?)(?![a-z0-9])", re.IGNORECASE),
-    "dx11": re.compile(r"(?<![a-z0-9])(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", re.IGNORECASE),
+    "dx11": re.compile(r"(?<![a-z0-9])(?:dx|d3d|directx|direct3d)[\s._-]*11(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE),
     "webgl": re.compile(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", re.IGNORECASE),
 }
 LEGACY_GAPI_DECL_RE = re.compile(
-    r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?|(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?|webgl(?:[\s._-]*2)?)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?|(?:dx|d3d|directx|direct3d)[\s._-]*11(?:[._]\d+)*|webgl(?:[\s._-]*2)?)(?![a-z0-9])",
     re.IGNORECASE,
 )
 LEGACY_SDL2_DECL_RE = re.compile(r"(?<![a-z0-9])sdl[\s._-]*2(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE)
@@ -462,8 +463,8 @@ def _normalize_gapi(raw: str) -> str:
     s = raw.strip().lower()
     s = re.sub(r"\bsdl[\s-]+gpu\b", "sdl_gpu", s)
     s = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", s)
-    s = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*12(?:\.\d+)?(?![a-z0-9])", "dx12", s)
-    s = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", "dx11", s)
+    s = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*12(?:[._]\d+)*(?![a-z0-9])", "dx12", s)
+    s = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*11(?:[._]\d+)*(?![a-z0-9])", "dx11", s)
     s = re.sub(r"(?<![a-z0-9])vulkan(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "vulkan", s)
     s = re.sub(r"(?<![a-z0-9])metal(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "metal", s)
     s = re.sub(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", "webgl", s)
@@ -996,18 +997,21 @@ def _check_sdl_gpu_stage_bindings(
     space_t_slots: dict[int, list[tuple[int, int, int]]] = {}
     space_vk_slots: dict[int, list[tuple[int, int, int]]] = {}
     space_u_slots: dict[int, list[tuple[int, int, int]]] = {}
-    sampler_re = re.compile(r"\bSampler(?:1D|2D|3D|Cube|2DMS)(?:Array|Shadow)?\b")
-    sampler_cat_re = re.compile(r"\bSampler(?:1D|2D|3D|Cube|2DMS)(?:Array|Shadow)?\b|\bSampler(?:State|ComparisonState)\b")
-    tex_cat_re = re.compile(r"\bTexture(?:1D|2D|3D|Cube|2DMS)(?:Array|Shadow)?\b")
+    space_vk_u_slots: dict[int, list[tuple[int, int, int]]] = {}
+    sampler_re = re.compile(r"\bSampler(?:1D|2D|3D|Cube|2DMS)(?:Array)?(?:Shadow)?\b")
+    sampler_cat_re = re.compile(r"\bSampler(?:1D|2D|3D|Cube|2DMS)(?:Array)?(?:Shadow)?\b|\bSampler(?:State|ComparisonState)\b")
+    tex_cat_re = re.compile(r"\bTexture(?:1D|2D|3D|Cube|2DMS)(?:Array)?(?:Shadow)?\b")
     buf_cat_re = re.compile(r"\b(?:StructuredBuffer|ByteAddressBuffer|Buffer)\b")
     rw_tex_re = re.compile(r"\bRWTexture(?:1D|2D|3D|1DArray|2DArray|2DMS|2DMSArray)?\b")
     rw_buf_re = re.compile(r"\b(?:RW(?:Buffer|StructuredBuffer|ByteAddressBuffer)|AppendStructuredBuffer|ConsumeStructuredBuffer)\b")
     stage_count = int(has_vs) + int(has_fs) + int(has_cs)
+    brace_depth = 0
+    stmt_in_block = False
 
-    def _inspect_part(part: str, line_no: int) -> None:
+    def _inspect_part(part: str, line_no: int, *, in_block: bool = False) -> None:
+        vk_matches = list(re.finditer(r"\[?\[\s*vk::binding\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*\]?\]", part))
+        reg_matches = list(re.finditer(r":\s*register\s*\(\s*([tsbu])(\d+)\s*(?:,\s*space(\d+)\s*)?\)", part))
         if not is_hlsl and ext == ".slang":
-            vk_matches = list(re.finditer(r"\[?\[\s*vk::binding\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*\]?\]", part))
-            reg_matches = list(re.finditer(r":\s*register\s*\(\s*([tsbu])(\d+)\s*(?:,\s*space(\d+)\s*)?\)", part))
             if targets_dxil:
                 for m_vk in vk_matches:
                     vk_space = int(m_vk.group(2))
@@ -1018,7 +1022,7 @@ def _check_sdl_gpu_stage_bindings(
                             "reason": f"Slang sdl_gpu DXIL drops [[vk::binding(..., {vk_space})]] to space0 without ': register(..., space{vk_space})'",
                         })
                 part_no_attr = re.sub(r":\s*register\s*\([^)]*\)|\[?\[\s*vk::binding\s*\([^)]*\)\s*\]?\]", "", part)
-                if sampler_re.search(part) and "{" not in part and "(" not in part_no_attr:
+                if not in_block and sampler_re.search(part) and "{" not in part and "(" not in part_no_attr:
                     has_t_reg = any(m.group(1).lower() == "t" for m in reg_matches)
                     has_s_reg = any(m.group(1).lower() == "s" for m in reg_matches)
                     if not (has_t_reg and has_s_reg):
@@ -1030,7 +1034,7 @@ def _check_sdl_gpu_stage_bindings(
             if targets_spirv:
                 for m_reg in reg_matches:
                     rspace = int(m_reg.group(3)) if m_reg.group(3) is not None else 0
-                    if rspace > 0 and not any(int(mv.group(2)) == rspace for mv in vk_matches):
+                    if not any(int(mv.group(2)) == rspace for mv in vk_matches):
                         violations.append({
                             "file": rel_str,
                             "line": line_no,
@@ -1049,8 +1053,9 @@ def _check_sdl_gpu_stage_bindings(
                             "reason": f"Slang sdl_gpu [[vk::binding({vk_slot}, {vk_space})]] slot mismatch with ': register({rkind}{rslot}, space{rspace})'",
                         })
 
+        is_combined_vk = bool(re.search(r"\[?\[\s*vk::combinedImageSampler\b", part, re.IGNORECASE))
         cat: int | None = None
-        if sampler_cat_re.search(part):
+        if sampler_cat_re.search(part) or (is_combined_vk and tex_cat_re.search(part)):
             cat = 0
         elif tex_cat_re.search(part):
             cat = 1
@@ -1063,7 +1068,7 @@ def _check_sdl_gpu_stage_bindings(
         elif rw_buf_re.search(part):
             ucat = 1
 
-        for m_reg in re.finditer(r":\s*register\s*\(\s*([tsbu])(\d+)\s*(?:,\s*space(\d+)\s*)?\)", part):
+        for m_reg in reg_matches:
             rkind = m_reg.group(1).lower()
             rslot = int(m_reg.group(2))
             rspace = int(m_reg.group(3)) if m_reg.group(3) is not None else 0
@@ -1097,7 +1102,8 @@ def _check_sdl_gpu_stage_bindings(
             elif rkind == "u" and rspace == 1 and ucat is not None:
                 space_u_slots.setdefault(rspace, []).append((rslot, ucat, line_no))
 
-        for m_vk in re.finditer(r"\[?\[\s*vk::binding\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*\]?\]", part):
+        is_cbuf = bool(re.search(r"\b(?:ConstantBuffer|cbuffer)\b", part) or any(m.group(1).lower() == "b" for m in reg_matches))
+        for m_vk in vk_matches:
             vk_slot, vk_sp = int(m_vk.group(1)), int(m_vk.group(2))
             if stage_count == 1:
                 if (has_vs and vk_sp not in {0, 1}) or (has_fs and vk_sp not in {2, 3}) or (has_cs and vk_sp not in {0, 1, 2}):
@@ -1112,14 +1118,17 @@ def _check_sdl_gpu_stage_bindings(
                     "line": line_no,
                     "reason": f"SDL_GPU vk::binding space{vk_sp} violates VS(0,1)/FS(2,3)/CS(0,1,2) layout",
                 })
-            if vk_sp in {0, 2} and cat is not None:
+            if not is_cbuf and vk_sp in {0, 2} and cat is not None:
                 space_vk_slots.setdefault(vk_sp, []).append((vk_slot, cat, line_no))
+            elif not is_cbuf and vk_sp == 1 and ucat is not None:
+                space_vk_u_slots.setdefault(vk_sp, []).append((vk_slot, ucat, line_no))
 
     for lineno, line in enumerate(lines, start=1):
         if PP_DIRECTIVE_RE.match(line):
             continue
         if not stmt_buf:
             stmt_start = lineno
+            stmt_in_block = brace_depth > 0
         stmt_buf.append(line)
         joined = " ".join(stmt_buf)
         if ";" in joined or "{" in joined:
@@ -1127,19 +1136,21 @@ def _check_sdl_gpu_stage_bindings(
                 chunks = joined.split(";")
                 for ch in chunks[:-1]:
                     if ch.strip():
-                        _inspect_part(ch.strip() + ";", stmt_start)
+                        _inspect_part(ch.strip() + ";", stmt_start, in_block=stmt_in_block)
                 tail = chunks[-1].strip()
                 if tail and "{" in tail:
-                    _inspect_part(tail, stmt_start)
+                    _inspect_part(tail, stmt_start, in_block=stmt_in_block)
                     stmt_buf.clear()
                 elif tail:
                     stmt_buf = [tail]
                     stmt_start = lineno
+                    stmt_in_block = brace_depth > 0
                 else:
                     stmt_buf.clear()
             else:
-                _inspect_part(joined, stmt_start)
+                _inspect_part(joined, stmt_start, in_block=stmt_in_block)
                 stmt_buf.clear()
+        brace_depth = max(0, brace_depth + line.count("{") - line.count("}"))
 
     for rspace, items in space_t_slots.items():
         sorted_items = sorted(items, key=lambda x: (x[0], x[2]))
@@ -1173,6 +1184,13 @@ def _check_sdl_gpu_stage_bindings(
                 })
                 break
             max_cat = icat
+        unique_vk = sorted({s for s, _, _ in items})
+        if unique_vk != list(range(len(unique_vk))):
+            violations.append({
+                "file": rel_str,
+                "line": sorted_vk[0][2],
+                "reason": f"SDL_GPU space{vk_sp} vk::binding slots must be contiguous starting from 0 (got {unique_vk})",
+            })
 
     for uspace, items in space_u_slots.items():
         sorted_u = sorted(items, key=lambda x: (x[0], x[2]))
@@ -1192,6 +1210,26 @@ def _check_sdl_gpu_stage_bindings(
                 "file": rel_str,
                 "line": sorted_u[0][2],
                 "reason": f"SDL_GPU space{uspace} u-slots must be contiguous starting from u0 (got {unique_u})",
+            })
+
+    for vk_sp, items in space_vk_u_slots.items():
+        sorted_vk_u = sorted(items, key=lambda x: (x[0], x[2]))
+        max_ucat = -1
+        for slot, ucat_val, iline in sorted_vk_u:
+            if ucat_val < max_ucat:
+                violations.append({
+                    "file": rel_str,
+                    "line": iline,
+                    "reason": f"SDL_GPU space{vk_sp} vk::binding({slot}, {vk_sp}) violates RWTexture -> RWBuffer order",
+                })
+                break
+            max_ucat = ucat_val
+        unique_vk_u = sorted({s for s, _, _ in items})
+        if unique_vk_u != list(range(len(unique_vk_u))):
+            violations.append({
+                "file": rel_str,
+                "line": sorted_vk_u[0][2],
+                "reason": f"SDL_GPU space{vk_sp} vk::binding u-slots must be contiguous starting from 0 (got {unique_vk_u})",
             })
     return violations
 
@@ -1643,6 +1681,8 @@ def _has_c_abi_ref_leak(lhs: str) -> bool:
         r"[A-Za-z_][A-Za-z0-9_:*<>]*(?:\s+(?:const|volatile))?\s*&&?\s*[A-Za-z_][A-Za-z0-9_]*\s*(?:;|\[)",
         lhs,
     ):
+        return True
+    if re.search(r"\([^)]*\*\s*[A-Za-z_0-9]*\s*\)\s*\([^)]*&[^)]*\)", lhs):
         return True
     # Function prototype parameter list (requires >= 2 header tokens before '(' so call_it(a & b) is never matched)
     m_proto = re.search(

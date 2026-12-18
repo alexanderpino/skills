@@ -49,7 +49,8 @@ Every milestone (`milestones[*]`) must define >= 1 runnable headless verificatio
 ## 7. Explicit Editor & Tooling Boundary
 
 Never weave editor gizmos, serialization reflection, or asset importers into hot simulation loops:
-- `hot_reload_data` / `embedded_debug_ui`: place ImGui debug overlays strictly at **Layer 4** (isolating `editor` in a dedicated Layer-4 `editor_app` target at `T2`/`T3` so shippable `runtime_app` compiles zero editor UI; never inside Layers `0..3`); apply edits cleanly between ticks via command buffers.
+- `hot_reload_data`: keep hot asset/data file watchers and reloaders at **Layer 4** (`zero` ImGui overlays or Layers `0..3` leaks), applying reloads cleanly between ticks via command buffers.
+- `embedded_debug_ui`: place ImGui debug overlays strictly at **Layer 4** (isolating `editor` in a dedicated Layer-4 `editor_app` target at `T2`/`T3` so shippable `runtime_app` compiles zero editor UI; never inside Layers `0..3`).
 - `c_abi_external`: layer-6 editor communicates strictly with layer-5 ABI (`editor_abi`) using opaque handles and versioned POD structs — zero direct links to layers `0..4`.
 - **In-game HUD/UI:** render player HUD and menus from Layer 4 using read-only simulation snapshots or command buffers, keeping game UI distinct from `embedded_debug_ui` developer tools.
 

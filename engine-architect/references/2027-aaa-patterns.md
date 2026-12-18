@@ -1,6 +1,6 @@
 # 2027 3D AAA & Open-World Engine Patterns
 
-Load this file **in addition** to `references/3d-aa-patterns.md` (which owns shared PBR/`gaia`/upscaling/DDC/skeletal/netcode baselines) when enabling `T3_2027_3d_aaa` pillars (`gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `rtgi`, `open_world`, `large_world_coords`, `fiber_dag`, or `c_abi_external`). Express `T3` deltas strictly as seams, ownership, invariants, and budgets.
+Load this file **in addition** to `references/3d-aa-patterns.md` (which owns shared PBR/`gaia`/upscaling/DDC/skeletal/netcode baselines) when enabling `T3_2027_3d_aaa` pillars (`gpu_driven_visbuffer`, `meshlets`, `virtual_shadow_maps`, `rtgi`, `open_world`, `large_world_coords`, `fiber_dag`, `c_abi_external`, or two-phase HZB occlusion culling). Express `T3` deltas strictly as seams, ownership, invariants, and budgets.
 
 ## 1. GPU-Driven Frame Graph, Bindless & Visibility Buffer (`rendering_pipeline: "gpu_driven_visbuffer"`)
 
@@ -9,7 +9,7 @@ Load this file **in addition** to `references/3d-aa-patterns.md` (which owns sha
 - **Two-Phase GPU Occlusion Culling:**
   1. Filter persistent-ID `prev_visible` candidates by the current frustum (or reproject `PrevLocalToClip` against `PrevHZB`, invalidating history cleanly on camera cuts/teleports) -> draw passing geometry -> build `CurrentHZB` from Phase-1 depth.
   2. Test ALL Phase-1-rejected AND newly spawned/entering frustum-visible candidates against `CurrentHZB` (bypassing occlusion reject when AABBs straddle the near plane) -> draw disoccluded/new geometry -> rebuild `CurrentHZB` if downstream passes consume it.
-  3. **Reverse-Z HZB invariant:** Mip generation MUST take `min(2x2)` in Reverse-Z `[1..0]`, preserve odd-sized NPOT border texels, and sample at `ceil(log2(max(rect_w, rect_h)))` mip level so interior gaps cannot trigger false occlusion.
+  3. **Reverse-Z HZB invariant:** Mip generation MUST take `min(2x2)` in Reverse-Z `[1..0]`, preserve odd-sized NPOT border texels, and sample a `2x2` texel footprint (`Gather`/4 corners) at `ceil(log2(max(rect_w, rect_h)))` mip level so interior gaps cannot trigger false occlusion.
 - **Visibility Buffer, Work Graphs & Meshlets (`meshlets: true`):** Cull compact meshlet clusters (64 verts / 64–124 tris) along monotonic **cluster-group DAG** cuts (`parent_error > thresh && self_error <= thresh` per group so adjacent LODs never crack), using bounded SM 6.8 Work Graph `[Shader("node")]` HLSL/`dxc` (`lib_6_8`) dispatch grids (avoiding multi-pass `ExecuteIndirect` buffer bloat) or compute indirect args; route sub-pixel triangles through 64-bit `InterlockedMax` SW VisBuffer rasterization (`RWTexture2D<uint64_t>` where typed 64-bit texture atomics exist, else linear `RWByteAddressBuffer` `InterlockedMax64` fallback) to avoid 2x2 quad-overdraw collapse while rasterizing hardware VisBuffer `(instance_id, primitive_id)` + depth elsewhere. Isolate masked-alpha (`discard`) foliage into a separate depth-writing PSO/pass from opaque no-discard VisBuffer, bin tiles/materials before shading, and compute **analytic barycentric/ray-differential partial derivatives** (never screen-space `ddx`/`ddy`).
 
 ## 2. Virtual Shadow Maps (`virtual_shadow_maps: true`) & RTGI

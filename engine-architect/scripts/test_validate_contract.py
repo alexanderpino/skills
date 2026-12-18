@@ -1152,23 +1152,29 @@ class ValidateContractTests(unittest.TestCase):
             p_hl["capabilities"].update({"meshlets": False, "virtual_shadow_maps": False, "rtgi": "none", "rendering_pipeline": "forward_plus"})
             self._assert_fails(p_hl, "hlsl")
 
-        # 3. WebGL2, OpenGL, and vulkan + webgpu on web cannot claim meshlets / VisBuffer / HW RTGI
+        # 3. Unconfounded WebGL2, OpenGL, and vulkan + webgpu on web cannot claim meshlets / VisBuffer / HW RTGI
         p_wgl = _t3_rd_renderer_profile()
+        p_wgl["stack"]["language"] = "c++23"
+        p_wgl["stack"]["build_system"] = "cmake"
+        p_wgl["stack"]["windowing"] = "sdl3"
         p_wgl["stack"]["graphics_api"] = "webgl2"
         p_wgl["stack"]["shader_language"] = "glsl"
         p_wgl["target_platforms"] = ["web"]
         p_wgl["adrs"] = [
             {"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-wgl.md"}
         ]
-        self._assert_fails(p_wgl, "gpu_driven_visbuffer", adrs={"adrs/0001-wgl.md": "# ADR 1\n\n## Exit Ramp\nMigrate to WebGPU in M3 once targets settle.\n"})
+        self._assert_fails(p_wgl, "gpu_driven_visbuffer", adrs={"adrs/0001-wgl.md": "# ADR 1\n\nUse WebGL2 with GLSL shaders.\n\n## Exit Ramp\nMigrate to WebGPU in M3 once targets settle.\n"})
 
         p_ogl_m = _t3_rd_renderer_profile()
+        p_ogl_m["stack"]["language"] = "c++23"
+        p_ogl_m["stack"]["build_system"] = "cmake"
+        p_ogl_m["stack"]["windowing"] = "sdl3"
         p_ogl_m["stack"]["graphics_api"] = "opengl"
-        p_ogl_m["capabilities"].update({"rtgi": "none", "rendering_pipeline": "forward_plus", "meshlets": True})
+        p_ogl_m["capabilities"].update({"rtgi": "none", "rendering_pipeline": "gpu_driven_visbuffer", "meshlets": False})
         p_ogl_m["adrs"] = [
             {"id": "ADR-0001", "topic": "rendering", "status": "accepted", "file": "adrs/0001-gl.md"}
         ]
-        self._assert_fails(p_ogl_m, "gpu_driven_visbuffer", adrs={"adrs/0001-gl.md": "# ADR 1\n\n## Exit Ramp\nMigrate to Vulkan 1.3 before beta milestone.\n"})
+        self._assert_fails(p_ogl_m, "gpu_driven_visbuffer", adrs={"adrs/0001-gl.md": "# ADR 1\n\nUse OpenGL 4.6 fallback.\n\n## Exit Ramp\nMigrate to Vulkan 1.3 before beta milestone.\n"})
 
         p_vk_web = _t3_rd_renderer_profile()
         p_vk_web["stack"]["graphics_api"] = "vulkan + webgpu"
@@ -1195,11 +1201,29 @@ class ValidateContractTests(unittest.TestCase):
         p_t2_game["milestones"] = [{"id": "M0", "title": "All", "delivers_capabilities": ["dimension", "rendering_pipeline", "pbr_materials", "upscaling_seam", "world_scale", "threading", "determinism", "physics", "audio", "editor"], "headless_gates": ["ctest --output-on-failure"], "non_goals": []}]
         self._assert_fails(p_t2_game, "editor_app")
 
-        p_t2_game["modules"][-1]["name"] = "editor_app"
+        p_t2_game["modules"][-1]["name"] = "EditorApp"
         with tempfile.TemporaryDirectory() as tmp:
             engine_dir = _write_contract(Path(tmp), p_t2_game)
             proc = self._run_validator([str(engine_dir), "--json"])
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # R8 polish: editor_app at layer 5 fails, runtime_app -> editor_app fails, dx11_1 needs ADR
+        p_t2_l5 = json.loads(json.dumps(p_t2_game))
+        p_t2_l5["modules"][-1]["layer"] = 5
+        self._assert_fails(p_t2_l5, "Layer-4 'editor_app'")
+
+        p_rt_dep = json.loads(json.dumps(p_t2_game))
+        p_rt_dep["modules"][-1]["name"] = "editor_app"
+        p_rt_dep["modules"].append({
+            "name": "runtime_app", "layer": 4,
+            "depends_on": ["editor_app"],
+            "owns_capabilities": [], "hot_path": False,
+        })
+        self._assert_fails(p_rt_dep, "cannot depend on 'editor_app'")
+
+        p_dx11 = _t1_rollback_profile()
+        p_dx11["stack"]["graphics_api"] = "dx11_1"
+        self._assert_fails(p_dx11, "accepted 'rendering'")
 
 
 if __name__ == "__main__":

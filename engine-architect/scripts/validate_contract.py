@@ -23,11 +23,11 @@ EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 
 LEGACY_GAPI_FAMILIES: list[tuple[str, re.Pattern[str]]] = [
     ("opengl", re.compile(r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?)(?![a-z0-9])", re.IGNORECASE)),
-    ("dx11", re.compile(r"(?<![a-z0-9])(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", re.IGNORECASE)),
+    ("dx11", re.compile(r"(?<![a-z0-9])(?:dx|d3d|directx|direct3d)[\s._-]*11(?:[._]\d+)*(?![a-z0-9])", re.IGNORECASE)),
     ("webgl", re.compile(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", re.IGNORECASE)),
 ]
 LEGACY_GAPI_RE = re.compile(
-    r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?|(?:dx|d3d|directx|direct3d)[\s._-]*11(?:\.\d+)?|webgl(?:[\s._-]*2)?)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:opengl(?:[\s._-]*es)?(?:[\s._-]*\d+(?:[._]\d+)*)?(?:[\s._-]*es)?|gles(?:[\s._-]*[23](?:[._]\d+)?)?|(?:dx|d3d|directx|direct3d)[\s._-]*11(?:[._]\d+)*|webgl(?:[\s._-]*2)?)(?![a-z0-9])",
     re.IGNORECASE,
 )
 LEGACY_SHADER_RE = re.compile(r"(?<![a-z0-9])glsl(?:[\s._-]*(?:es|\d+))*(?![a-z0-9])", re.IGNORECASE)
@@ -285,8 +285,8 @@ def estimate_cost_pm(
 def _tokenize_stack(value: str) -> set[str]:
     norm = re.sub(r"\bsdl[\s-]+gpu\b", "sdl_gpu", value.strip().lower())
     norm = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", norm)
-    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*12(?:\.\d+)?(?![a-z0-9])", "dx12", norm)
-    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*11(?:\.\d+)?(?![a-z0-9])", "dx11", norm)
+    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*12(?:[._]\d+)*(?![a-z0-9])", "dx12", norm)
+    norm = re.sub(r"(?<![a-z0-9])(?:directx|direct3d|d3d|dx)[\s._-]*11(?:[._]\d+)*(?![a-z0-9])", "dx11", norm)
     norm = re.sub(r"(?<![a-z0-9])vulkan(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "vulkan", norm)
     norm = re.sub(r"(?<![a-z0-9])metal(?:[\s._-]*\d+(?:[._]\d+)*)?(?![a-z0-9])", "metal", norm)
     norm = re.sub(r"(?<![a-z0-9])webgl(?:[\s._-]*2)?(?![a-z0-9])", "webgl", norm)
@@ -318,11 +318,15 @@ def _validate_dag_and_layers(
         if not layer6_mods:
             errors.append("editor: c_abi_external requires at least one layer-6 external editor module")
 
+    def _norm_mod(mname: str) -> str:
+        s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", mname.strip())
+        return re.sub(r"[-\s_.]+", "_", s).lower()
+
     has_l6_to_l5 = False
     for mod in modules:
         name = mod["name"]
         layer = mod["layer"]
-        mod_norm = re.sub(r"[-\s_.]+", "_", name.strip()).lower()
+        mod_norm = _norm_mod(name)
         if "editor" in mod["owns_capabilities"] and mod_norm in {"runtime_server", "dedicated_server", "server_app"}:
             errors.append(f"editor: dedicated server module '{name}' cannot own 'editor'")
         if capabilities.get("editor") == "embedded_debug_ui" and "editor" in mod["owns_capabilities"]:
@@ -330,9 +334,9 @@ def _validate_dag_and_layers(
                 errors.append(
                     f"editor: embedded_debug_ui owned by '{name}' (layer {layer}) must sit at layer >= 4, never layers 0..3"
                 )
-            elif tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"} and mod_norm != "editor_app":
+            elif tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"} and (mod_norm != "editor_app" or layer != 4):
                 errors.append(
-                    f"editor: '{tier_anchor}' embedded_debug_ui must isolate 'editor' in a dedicated Layer-4 'editor_app' target, not '{name}'"
+                    f"editor: '{tier_anchor}' embedded_debug_ui must isolate 'editor' in a dedicated Layer-4 'editor_app' target, not '{name}' (layer {layer})"
                 )
         if capabilities.get("editor") == "c_abi_external" and "editor" in mod["owns_capabilities"] and layer < 5:
             errors.append(
@@ -349,6 +353,16 @@ def _validate_dag_and_layers(
             if dep_layer > layer:
                 errors.append(
                     f"modules.{name} (layer {layer}) cannot depend upward on '{dep}' (layer {dep_layer})"
+                )
+            if (
+                tier_anchor in {"T2_modern_3d_aa", "T3_2027_3d_aaa"}
+                and capabilities.get("editor") == "embedded_debug_ui"
+                and layer == 4
+                and mod_norm != "editor_app"
+                and _norm_mod(dep) == "editor_app"
+            ):
+                errors.append(
+                    f"editor: Layer-4 non-editor module '{name}' cannot depend on '{dep}'"
                 )
         if layer == 6 and capabilities.get("editor") == "c_abi_external":
             if not mod["depends_on"]:
@@ -553,7 +567,7 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
 
 def _has_valid_exit_ramp(text: str) -> bool:
     stripped_comments = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-    match = re.search(r"(?im)^##\s+Exit Ramp\s*$", stripped_comments)
+    match = re.search(r"(?im)^##\s+Exit\s+Ramp\s*$", stripped_comments)
     if not match:
         return False
     after = stripped_comments[match.end():]
@@ -561,7 +575,7 @@ def _has_valid_exit_ramp(text: str) -> bool:
     body = (after[:next_heading.start()] if next_heading else after).strip()
     if not body:
         return False
-    non_placeholder = PLACEHOLDER_RE.sub("", body)
+    non_placeholder = re.sub(r"<[^>\n]+>", "", body)
     meaningful = re.sub(r"(?m)^[-*]?\s*\*\*[^*]+\*\*:?\s*", "", non_placeholder).strip()
     return len(meaningful) >= 12
 

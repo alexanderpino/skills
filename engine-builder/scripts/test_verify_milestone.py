@@ -1894,7 +1894,7 @@ class VerifyMilestoneTests(unittest.TestCase):
             bad_lines = [v["line"] for v in r["legacy_trap_check"]["violations"] if v["file"] == "editor_abi/bad.h"]
             self.assertGreaterEqual(len(bad_lines), 4, r["legacy_trap_check"]["violations"])
 
-        # 6. Commented/placeholder Exit Ramp ADR does NOT unlock OpenGL;
+        # 6. Unmasked commented/placeholder Exit Ramp ADR with explicit OpenGL 4.6 text does NOT unlock OpenGL;
         #    Zig RwLock/lockShared, Box2D b2_body.h, cold-path fiber_tls, and non-greedy #include
         p_gl2 = _t1_2d_profile(pass_cmd)
         p_gl2["stack"]["graphics_api"] = "opengl_4_6"
@@ -1904,7 +1904,7 @@ class VerifyMilestoneTests(unittest.TestCase):
                 Path(tmp),
                 p_gl2,
                 {
-                    ".engine/adrs/0001-gl.md": "# ADR 1\n<!--\n## Exit Ramp\nMigrate soon.\n-->\n## Exit Ramp\n<observable metric>\n",
+                    ".engine/adrs/0001-gl.md": "# ADR 1: OpenGL 4.6\n\n## Decision\nUse OpenGL 4.6.\n<!--\n## Exit Ramp\nMigrate soon.\n-->\n## Exit Ramp\n<observable metric>\n",
                     "src/render2d/gl.cpp": "#include <GL/gl.h>\n",
                 },
             )
@@ -1936,6 +1936,137 @@ class VerifyMilestoneTests(unittest.TestCase):
             self.assertIn("zig_lock", pats)
             self.assertIn("legacy_physics_api", pats)
             self.assertIn("fiber_tls", pats)
+
+    def test_r8_hlsl_combined_sampler_csharp_props_and_p2_polish(self) -> None:
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # 1. HLSL SDL_GPU [[vk::combinedImageSampler]] 1-pair (Texture2D before SamplerState) and 2-pair pass live dxc
+        p_hlsl_sdl = _t1_2d_profile(pass_cmd)
+        p_hlsl_sdl["stack"]["graphics_api"] = "sdl_gpu"
+        p_hlsl_sdl["stack"]["shader_language"] = "hlsl"
+        hlsl_1pair = (
+            "#if defined(__spirv__)\n"
+            "[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]\n"
+            "#endif\n"
+            "Texture2D<float4> g_albedo : register(t0, space2);\n"
+            "#if defined(__spirv__)\n"
+            "[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]\n"
+            "#endif\n"
+            "SamplerState g_samp : register(s0, space2);\n"
+            "float4 PSMain() : SV_Target { return g_albedo.Sample(g_samp, float2(0.5, 0.5)); }\n"
+        )
+        hlsl_2pair = (
+            "#if defined(__spirv__)\n[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]\n#endif\n"
+            "Texture2D<float4> g_albedo : register(t0, space2);\n"
+            "#if defined(__spirv__)\n[[vk::combinedImageSampler]] [[vk::binding(0, 2)]]\n#endif\n"
+            "SamplerState g_s0 : register(s0, space2);\n"
+            "#if defined(__spirv__)\n[[vk::combinedImageSampler]] [[vk::binding(1, 2)]]\n#endif\n"
+            "Texture2D<float4> g_norm : register(t1, space2);\n"
+            "#if defined(__spirv__)\n[[vk::combinedImageSampler]] [[vk::binding(1, 2)]]\n#endif\n"
+            "SamplerState g_s1 : register(s1, space2);\n"
+            "float4 PSMain() : SV_Target { return g_albedo.Sample(g_s0, float2(0, 0)) + g_norm.Sample(g_s1, float2(0, 0)); }\n"
+        )
+        for name, src in (("one.ps.hlsl", hlsl_1pair), ("two.ps.hlsl", hlsl_2pair)):
+            with tempfile.TemporaryDirectory() as tmp:
+                proj = _write_project(Path(tmp), p_hlsl_sdl, {f"shaders/{name}": src})
+                proc = self._run_verifier([
+                    str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--json",
+                ])
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                r = self._parse_receipt(proc)
+                self.assertEqual(r["shader_check"]["status"], "pass", r["shader_check"])
+
+        # 2. C# nested PascalCase property chains (snap.Audio.Volume, this.Physics.Paused, ctx.World.ViewportSize) PASS
+        p_cs = _t3_aaa_profile(pass_cmd, language="csharp")
+        p_cs["modules"].append({"name": "render2d", "layer": 1, "depends_on": ["core"], "owns_capabilities": [], "hot_path": True})
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_cs,
+                {
+                    "src/core/Clock.cs": "namespace Core { public class Clock {} }\n",
+                    "src/render2d/Batch.cs": (
+                        "using Core;\nnamespace Render2D {\n"
+                        "  class Batch { float Size(dynamic ctx) { return ctx.World.ViewportSize; } }\n"
+                        "}\n"
+                    ),
+                    "src/editor_shell/Panel.cs": (
+                        "using EditorAbi;\nnamespace EditorShell {\n"
+                        "  class Panel { dynamic Physics => null; bool Check(dynamic snap) { return snap.Audio.Volume > 0 && this.Physics.Paused; } }\n"
+                        "}\n"
+                    ),
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-layers", "src", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # 3. Slang sdl_gpu space0 static SPIR-V check, Sampler2DArrayShadow, struct Helper { Sampler2D },
+        #    Linux-only vk::binding gap & CS space1 inverted u-order
+        p_sl = _t1_2d_profile(pass_cmd)
+        p_sl["stack"]["graphics_api"] = "sdl_gpu"
+        p_sl["stack"]["shader_language"] = "slang"
+        for rel, body in (
+            ("shaders/sp0_no_vk.slang", 'Sampler2D disp : register(t0, space0) : register(s0, space0);\n[shader("vertex")] float4 vs() : SV_Position { return 0; }\n'),
+            ("shaders/arr_shadow.slang", '[[vk::binding(0, 2)]] Sampler2DArrayShadow sh : register(t0, space2);\n[shader("fragment")] float4 fs() : SV_Target { return 0; }\n'),
+            ("shaders/vk_gap.slang", '[[vk::binding(1, 2)]] Sampler2D t : register(t0, space2) : register(s0, space2);\n[shader("fragment")] float4 fs() : SV_Target { return 0; }\n'),
+        ):
+            with tempfile.TemporaryDirectory() as tmp:
+                proj = _write_project(Path(tmp), p_sl, {rel: body})
+                proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+                self.assertEqual(proc.returncode, 1, rel)
+
+        p_lin = _t1_2d_profile(pass_cmd)
+        p_lin["target_platforms"] = ["linux"]
+        p_lin["stack"]["graphics_api"] = "sdl_gpu"
+        p_lin["stack"]["shader_language"] = "slang"
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_lin,
+                {
+                    "shaders/cs_vk_bad.slang": (
+                        '[[vk::binding(0, 1)]] RWStructuredBuffer<float4> b;\n'
+                        '[[vk::binding(1, 1)]] RWTexture2D<float4> t;\n'
+                        '[shader("compute")] [numthreads(8,8,1)] void cs() {}\n'
+                    ),
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_sl,
+                {
+                    "shaders/struct_ok.slang": (
+                        'struct Helper {\n    Sampler2D tex;\n};\n'
+                        '[[vk::binding(0, 2)]] Sampler2D mainTex : register(t0, space2) : register(s0, space2);\n'
+                        '[shader("fragment")] float4 fs() : SV_Target { return mainTex.Sample(float2(0, 0)); }\n'
+                    ),
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+        # 4. L5 C-ABI catches struct Derived : Base and callback fn ptr with int&
+        p_abi2 = _t3_aaa_profile(pass_cmd, language="c++23")
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = _write_project(
+                Path(tmp),
+                p_abi2,
+                {
+                    "src/editor_abi/derived.h": (
+                        "struct Base { int x; };\n"
+                        "struct Derived : Base { int y; };\n"
+                        "int abi_bad_cb(void (*cb)(int& x));\n"
+                    ),
+                },
+            )
+            proc = self._run_verifier([str(proj), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc.returncode, 1)
+            r = self._parse_receipt(proc)
+            self.assertEqual(len(r["legacy_trap_check"]["violations"]), 2, r["legacy_trap_check"])
 
 
 if __name__ == "__main__":
