@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import platform
 import re
@@ -20,9 +21,9 @@ DEFAULT_LANGUAGES = {"c++", "cpp", "c++20", "c++23", "c++26"}
 INACTIVE_CAPS = {"none"}
 EXP_FACTOR = {"solo_hobby": 0.5, "indie": 0.8, "veteran": 1.0, "studio": 0.85}
 
-LEGACY_GAPI_RE = re.compile(r"\b(?:opengl(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
+LEGACY_GAPI_RE = re.compile(r"\b(?:opengl(?:\s*\d+(?:\.\d+)*)?(?:[\s_-]*es)?|gles|dx[\s_-]*11|d3d[\s_-]*11|directx[\s_-]*11|webgl2?)\b", re.IGNORECASE)
 LEGACY_SHADER_RE = re.compile(r"\bglsl\b", re.IGNORECASE)
-LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v2)\b", re.IGNORECASE)
+LEGACY_PHYSICS_RE = re.compile(r"\b(?:bullet|physx[\s_-]*3|box2d[\s_-]*v?2(?:\.\d+)?)\b", re.IGNORECASE)
 LEGACY_SDL2_RE = re.compile(r"\bsdl[\s_-]*2\b", re.IGNORECASE)
 
 GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
@@ -33,6 +34,10 @@ GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
     "d3d11": {"windows", "console"},
     "metal": {"macos", "mobile", "xr"},
     "vulkan": {"windows", "linux", "mobile", "xr"},
+    "agc": {"console"},
+    "gnm": {"console"},
+    "nvn": {"console"},
+    "nvn2": {"console"},
     "webgl": {"web"},
     "webgl2": {"web"},
     "opengl": {"windows", "linux", "macos", "mobile"},
@@ -158,8 +163,8 @@ def _check_type(value: Any, schema: dict[str, Any], path: str, errors: list[str]
         if "maximum" in schema and value > schema["maximum"]:
             errors.append(f"{path}: must be <= {schema['maximum']}")
     elif expected == "number":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            errors.append(f"{path}: expected number")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            errors.append(f"{path}: expected finite number")
             return
         if "minimum" in schema and value < schema["minimum"]:
             errors.append(f"{path}: must be >= {schema['minimum']}")
@@ -253,7 +258,9 @@ def estimate_cost_pm(
 
 
 def _tokenize_stack(value: str) -> set[str]:
-    return {tok for tok in re.split(r"[^a-z0-9_.-]+", value.strip().lower()) if tok}
+    norm = re.sub(r"\bsdl[\s-]+gpu\b", "sdl_gpu", value.strip().lower())
+    norm = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", norm)
+    return {tok for tok in re.split(r"[^a-z0-9_]+", norm) if tok}
 
 
 def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[str, Any], errors: list[str]) -> None:
@@ -336,14 +343,28 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
     shader_lang = stack["shader_language"].strip().lower()
 
     if "sdl_renderer" in gapi_tokens:
-        if caps["dimension"] == "3d" or caps["rendering_pipeline"] not in {"sprite_batch", "2d_lit"}:
-            errors.append("contradiction: sdl_renderer supports only 2d/2.5d sprite_batch or 2d_lit pipelines")
-        if caps["pbr_materials"] or caps["meshlets"] or caps["virtual_shadow_maps"] or caps["rtgi"] != "none" or caps["upscaling_seam"] == "temporal_neural":
-            errors.append("contradiction: sdl_renderer cannot enable PBR, meshlets, VSM, RTGI, or temporal_neural")
-    if "sdl_gpu" in gapi_tokens and shader_lang == "none":
-        errors.append("contradiction: sdl_gpu requires compiled shaders (shader_language != 'none'); use sdl_renderer for shaderless 2D")
-    if caps["rendering_pipeline"] == "2d_lit" and shader_lang == "none":
-        errors.append("contradiction: 2d_lit rendering requires custom shaders (shader_language != 'none')")
+        if caps["dimension"] == "3d" or caps["rendering_pipeline"] != "sprite_batch":
+            errors.append("contradiction: sdl_renderer supports only 2d/2.5d sprite_batch pipelines (use sdl_gpu for 2d_lit or 3d)")
+        if shader_lang != "none":
+            errors.append("contradiction: sdl_renderer is shaderless and requires stack.shader_language = 'none'")
+        if (
+            caps["pbr_materials"]
+            or caps["meshlets"]
+            or caps["virtual_shadow_maps"]
+            or caps["rtgi"] != "none"
+            or caps["upscaling_seam"] != "none"
+            or caps["water_terrain_seam"] != "none"
+        ):
+            errors.append("contradiction: sdl_renderer cannot enable PBR, meshlets, VSM, RTGI, upscaling, or terrain/water shaders")
+    if shader_lang == "none":
+        if "sdl_gpu" in gapi_tokens:
+            errors.append("contradiction: sdl_gpu requires compiled shaders (shader_language != 'none'); use sdl_renderer for shaderless 2D")
+        elif caps["rendering_pipeline"] == "2d_lit":
+            errors.append("contradiction: 2d_lit rendering requires custom shaders (shader_language != 'none')")
+        elif caps["dimension"] == "3d" or (
+            caps["dimension"] == "2.5d" and caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "custom_renderer"}
+        ):
+            errors.append(f"contradiction: {caps['dimension']} '{caps['rendering_pipeline']}' pipeline requires shader_language != 'none'")
     if ("sdl_gpu" in gapi_tokens or (gapi_tokens and gapi_tokens <= {"webgpu"})) and (caps["meshlets"] or caps["rtgi"] == "hardware"):
         errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support meshlets or hardware RTGI")
 
@@ -375,9 +396,14 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
         if caps["rtgi"] == "hardware":
             errors.append("contradiction: 2.5d dimension cannot enable hardware rtgi")
         if caps["rendering_pipeline"] in {"sprite_batch", "2d_lit"}:
-            if caps["pbr_materials"] or caps["upscaling_seam"] == "temporal_neural" or caps["water_terrain_seam"] == "water_and_terrain":
+            if (
+                caps["pbr_materials"]
+                or caps["upscaling_seam"] != "none"
+                or caps["water_terrain_seam"] == "water_and_terrain"
+                or caps["virtual_shadow_maps"]
+            ):
                 errors.append(
-                    f"contradiction: 2.5d '{caps['rendering_pipeline']}' cannot enable pbr_materials, temporal_neural, or water_and_terrain without forward_plus/deferred_pbr"
+                    f"contradiction: 2.5d '{caps['rendering_pipeline']}' cannot enable pbr_materials, upscaling, virtual_shadow_maps, or water_and_terrain without forward_plus/deferred_pbr"
                 )
         if ("sdl_renderer" not in gapi_tokens or caps["rendering_pipeline"] != "sprite_batch") and budgets["vram_mb"] <= 0:
             errors.append("budgets.vram_mb: 2.5d rendering requires positive VRAM budget")
@@ -717,7 +743,7 @@ def probe_host() -> dict[str, Any]:
                 timeout=3,
                 check=False,
             )
-            version = _extract_version(name, proc.stdout) or _extract_version(name, proc.stderr)
+            version = (_extract_version(name, proc.stderr) or _extract_version(name, proc.stdout)) if name == "cl" else (_extract_version(name, proc.stdout) or _extract_version(name, proc.stderr))
         except (OSError, subprocess.TimeoutExpired):
             version = None
         tools[name] = {"found": True, "path": exe, "version": version}

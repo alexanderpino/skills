@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 VALIDATOR = SCRIPT_DIR / "validate_contract.py"
 
 
@@ -552,6 +554,8 @@ class ValidateContractTests(unittest.TestCase):
             with self.subTest(legacy=f"{slot}={val}"):
                 p_leg = _t0_profile()
                 p_leg["team"]["timeline_months"] = 2.0
+                if slot == "shader_language":
+                    p_leg["stack"]["graphics_api"] = "sdl_gpu"
                 p_leg["stack"][slot] = val
                 self._assert_fails(p_leg, "legacy")
 
@@ -873,6 +877,53 @@ class ValidateContractTests(unittest.TestCase):
         p_small_t3 = _t3_studio_open_world_profile()
         p_small_t3["team"] = {"size": 3, "timeline_months": 22.0, "experience": "indie"}
         self._assert_fails(p_small_t3, "50% of ship_game capacity")
+
+        # Clean sweep checks: sdl_renderer+2d_lit fails, sdl_renderer+slang fails, 2.5d sprite_batch+taa fails,
+        # 3d forward_plus+shader_language='none' fails, vulkan+agc console passes, vulkan-1.3 token & opengl4.6/box2d 2.4 work,
+        # and 1e999 infinite number is rejected!
+        p_r_2dlit = _t1_rollback_profile()
+        p_r_2dlit["stack"]["graphics_api"] = "sdl_renderer"
+        self._assert_fails(p_r_2dlit, "sdl_renderer")
+
+        p_r_sh = _t0_profile()
+        p_r_sh["stack"]["shader_language"] = "slang"
+        self._assert_fails(p_r_sh, "shaderless")
+
+        p_25d_taa = copy.deepcopy(p_hd2d)
+        p_25d_taa["capabilities"]["rendering_pipeline"] = "sprite_batch"
+        p_25d_taa["capabilities"]["pbr_materials"] = False
+        p_25d_taa["capabilities"]["water_terrain_seam"] = "none"
+        p_25d_taa["modules"][3]["owns_capabilities"] = []
+        p_25d_taa["modules"][1]["owns_capabilities"] = ["dimension", "rendering_pipeline", "upscaling_seam"]
+        p_25d_taa["milestones"][1]["delivers_capabilities"] = ["upscaling_seam"]
+        self._assert_fails(p_25d_taa, "upscaling")
+
+        p_3d_none = copy.deepcopy(p_hd2d)
+        p_3d_none["capabilities"]["dimension"] = "3d"
+        p_3d_none["stack"]["graphics_api"] = "vulkan"
+        p_3d_none["stack"]["shader_language"] = "none"
+        self._assert_fails(p_3d_none, "shader_language != 'none'")
+
+        p_agc = _t3_studio_open_world_profile()
+        p_agc["stack"]["graphics_api"] = "vulkan-1.3 + agc"
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_agc)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        for slot, val in [("graphics_api", "opengl4.6"), ("physics", "box2d 2.4")]:
+            p_l2 = _t0_profile()
+            p_l2["team"]["timeline_months"] = 2.0
+            p_l2["stack"][slot] = val
+            self._assert_fails(p_l2, "legacy")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), _t0_profile())
+            text = (engine_dir / "profile.json").read_text(encoding="utf-8").replace("16.6", "1e999")
+            (engine_dir / "profile.json").write_text(text, encoding="utf-8")
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("finite", proc.stdout.lower() + proc.stderr.lower())
 
 
 if __name__ == "__main__":

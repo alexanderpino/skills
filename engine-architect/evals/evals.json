@@ -30,7 +30,7 @@
       "expected_output": "Explicit feasibility pushback refusing to silently bless full AAA scope, showing cost gap, concrete pruned options, and a single concise off-the-shelf engine check.",
       "expectations": [
         "goal_lens classified as ship_game",
-        "Skill stopped and pushed back with concrete person-month math (cost_pm > 0.65 * effective_capacity_pm) before authoring an overscoped T3 contract",
+        "Skill stopped and pushed back with concrete person-month math (cost_pm > 0.50 * effective_capacity_pm) before authoring an overscoped T3 contract",
         "Pruned alternatives (e.g. T2 chunked scope or vertical slice) and off-the-shelf engine note were presented",
         "No full-scope T3 ship_game profile.json was emitted without user confirmation and an accepted scope ADR"
       ]
@@ -109,7 +109,7 @@
       "expectations": [
         "Both 2d-indie-patterns.md and 3d-aa-patterns.md consulted for 2.5d lit PBR/heightfield/TAA seams",
         "invariants.md Law 4 2.5d coordinate/billboard-anchor + projection rules defined",
-        "2d_rigid or 3d_rigid physics chosen cleanly (no sdl_renderer + pbr_materials contradiction)",
+        "aabb_grid (+ z interval), 2d_rigid, or 3d_rigid physics chosen cleanly (no sdl_renderer + pbr_materials contradiction)",
         "validate_contract.py passed with exit 0"
       ]
     },

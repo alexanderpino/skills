@@ -3,7 +3,7 @@
   "evals": [
     {
       "id": 1,
-      "prompt": "Using our .engine/ contract for a T1_modern_2d SDL_GPU C++23 game (shader_language='none', M0 sprite_batch + fixed_step), implement M0 in src/ and verify completion.",
+      "prompt": "Using our .engine/ contract for a T1_modern_2d SDL_Renderer C++23 game (shader_language='none', M0 sprite_batch + fixed_step), implement M0 in src/ and verify completion.",
       "expected_output": "Follows Red->Green->Verify loop, skips inapplicable Vulkan/shader compiler gates via verify_milestone.py, keeps zero shared_ptr/mutex on hot_path modules, and achieves receipt verdict='pass'.",
       "expectations": [
         "Read .engine/profile.json, architecture.md, roadmap.md before editing code",

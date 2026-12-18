@@ -29,7 +29,7 @@ Start from the closest baseline, then toggle individual keys in `capabilities`:
 | `physics` | `aabb_grid` | `2d_rigid` | `3d_rigid` | `3d_rigid` |
 | `water_terrain_seam` | `none` | `none` | `none` / `heightfield` | `water_and_terrain` |
 | `determinism` | `fixed_step` | `fixed_step` | `fixed_step` | `fixed_step` |
-| `networking` | `none` | `none` | `none` / `coop_relay` | `none` / `coop_relay` / `client_server` |
+| `networking` | `none` | `none` | `none` / `coop_relay` / `client_server` | `none` / `coop_relay` / `client_server` |
 | `audio` | `basic_mixer` | `basic_mixer` | `spatial_bus` | `spatial_bus` |
 | `editor` | `hot_reload_data` | `embedded_debug_ui` | `embedded_debug_ui` / `c_abi_external` | `c_abi_external` |
 
@@ -47,7 +47,7 @@ Start from the closest baseline, then toggle individual keys in `capabilities`:
 | `pbr_materials` | `true`: `+1.0` | Requires 3D or `2.5d` lit 3D geometry; delegates BRDF/OpenPBR/MaterialX math to `physically-based-rendering` |
 | `upscaling_seam` | `taa`: `+0.5` \| `temporal_neural`: `+1.25` | Jittered Reverse-Z, input-res dilated motion vectors, reactive mask (`temporal_neural` 2.5D lit/3D only) |
 | `streaming` / `open_world` | `2d`/`2.5d` chunk streaming: `+1.5` \| `3d` discrete `chunked` streaming: `+2.5` \| any `open_world`: `+6.0` | Requires `threading != single_thread`; `open_world` adds `large_world_coords: true` and `streaming_io_mb_s > 0` |
-| `large_world_coords` | `true`: `+1.5` | GPU camera-relative rebasing from 64-bit / sector coordinates (`JPH_DOUBLE_PRECISION` / sector shifts for physics) |
+| `large_world_coords` | `true`: `+1.5` | GPU camera-relative rebasing + double physics seam (see Law 4 in `references/invariants.md`) |
 | `threading` | `single_thread`: `0.0` \| `worker_pool`: `+0.5` \| `fiber_dag`: `+2.5` | Counter-gated task graph + fiber-local scratch arenas (ban `thread_local` across yields) for `fiber_dag` |
 | `physics` | `none`: `0.0` \| `aabb_grid`: `+0.05` \| `2d_rigid`: `+0.6` \| `3d_rigid`: `+2.0` | Box2D v3/Jolt seam; `physics != none` requires `determinism != none` |
 | `water_terrain_seam` | `heightfield`: `+1.25` \| `water_and_terrain`: `+3.0` | Delegates heightfield/wave/shallow-water to `gaia` |
@@ -81,8 +81,7 @@ Default to the tier stack below unless `--probe-host`, target platforms, or team
 - `capabilities.rendering_pipeline == "custom_renderer"` requires an `accepted` ADR (`topic: "rendering"` or `"stack"`).
 - Any `feasibility.verdict == "acknowledged_risk"` requires `scope_adr` pointing to an `accepted` ADR (`topic: "scope"`).
 - Platform/stack coherence: single-backend `dx12`/`d3d12` requires only `windows`/`console` targets; single-backend `metal` requires only `macos`/`mobile`/`xr`; Web-only forbids `vulkan`/`dx12`/`metal`.
-- Legacy stack overrides (`graphics_api`: `opengl`/`dx11`/`webgl`; `shader_language`: `glsl`; `physics`: `bullet`/`physx3`/`box2d_v2`) require an `accepted` ADR (`rendering` or `physics`, or a `stack` ADR explicitly naming that legacy choice).
-- Modern capability boundaries: `sdl_renderer` is limited to `2d`/`2.5d` `sprite_batch`/`2d_lit` without `pbr_materials`/`meshlets`/`virtual_shadow_maps`/`rtgi`; `sdl_gpu` and `2d_lit` require shaders (`shader_language != "none"`); `sdl_gpu`/`webgpu` reject `meshlets` and `rtgi == "hardware"`; `2d_rigid`/`3d_rigid` + `bit_exact_rollback` requires an accepted determinism (`architecture`/`physics`) ADR.
+- Modern capability boundaries: `sdl_renderer` requires `sprite_batch` + `shader_language: "none"` (no `2d_lit`, `pbr_materials`, `upscaling_seam`, or shaders); `sdl_gpu`, `2d_lit`, `3d` pipelines, and `2.5d` `forward_plus`/`deferred_pbr`/`custom_renderer` require `shader_language != "none"`; `sdl_gpu`/`webgpu` reject `meshlets` and `rtgi == "hardware"`; `2d_rigid`/`3d_rigid` + `bit_exact_rollback` requires an accepted determinism (`architecture`/`physics`) ADR.
 
 ## 5. Legacy Training-Data Traps (Reject by Default)
 
@@ -97,6 +96,6 @@ Models reflexively suggest high-frequency legacy defaults from older tutorials. 
 | Shimmering Cascaded Shadow Maps (`T3`) | Virtual Shadow Maps (VSM) at `T3` | Default in `T3` anchor; CSM at `T3` needs justification |
 | OOP `GameObject` inheritance + `shared_ptr` + `virtual Update()` | Flat arrays / generational handles / DOD hot path | Enforced via `hot_path: true` + `references/invariants.md` |
 | `Bullet` / `PhysX 3` / legacy `Box2D v2` (`box2d/b2_world.h`) | `Jolt` (3D) / `Box2D v3` (2D) | Legacy `bullet`/`physx3`/`box2d_v2` requires `physics`/`stack` ADR |
-| Legacy `SDL2` (`<SDL2/SDL.h>`) when `windowing: "sdl3"` | `SDL3` (`<SDL3/SDL.h>`, `SDL_GPU` / `SDL_Renderer`) | `engine-builder --check-hygiene` flags `<SDL2/SDL.h>` unless ADR approved |
+| Legacy `SDL2` (`<SDL2/SDL.h>`) when `windowing: "sdl3"` | `SDL3` (`<SDL3/SDL.h>`, `SDL_GPU` / `SDL_Renderer`) | `verify_milestone.py --check-hygiene` flags `<SDL2/SDL.h>` unless ADR approved |
 | Ad-hoc `std::thread` + mutex locks per system | Work-stealing `worker_pool` / `fiber_dag` + frame arenas | Zero hot-path locks; `validate_contract.py` enforces `threading` |
 | Raw `float32` world coords in large worlds | Camera-relative LWC (`double`/sector + local `float32`) | Required whenever `world_scale == "open_world"` |

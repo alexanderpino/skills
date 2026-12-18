@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 VERIFIER = SCRIPT_DIR / "verify_milestone.py"
 RECEIPT_SCHEMA = SCRIPT_DIR.parent / "assets" / "verification-receipt.schema.json"
 
@@ -223,7 +225,7 @@ class VerifyMilestoneTests(unittest.TestCase):
         _validate_receipt_schema(payload, self.receipt_schema)
         return payload
 
-    def test_2d_sdl_gpu_passes_without_shaders_or_vulkan(self) -> None:
+    def test_2d_sdl_renderer_passes_without_shaders_or_vulkan(self) -> None:
         pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
         profile = _t1_2d_profile(pass_cmd)
         files = {
@@ -1011,9 +1013,9 @@ class VerifyMilestoneTests(unittest.TestCase):
             self.assertEqual(len(receipt["layer_check"]["violations"]), 4, receipt["layer_check"]["violations"])
             self.assertIn("world", layer_viol_reasons)
             self.assertIn("cycle detected", layer_viol_reasons)
-            # Hygiene violations: bad_hot.cpp (raw_new + unordered_map) + bad_abi.hpp (c_abi_leak) ONLY!
+            # Hygiene violations: bad_abi.hpp (#include <string> + class Leak) + bad_hot.cpp (raw_new + unordered_map)
             hyg_pats = sorted(v["pattern"] for v in receipt["legacy_trap_check"]["violations"])
-            self.assertEqual(hyg_pats, ["c_abi_leak", "raw_new", "std::unordered_map"], receipt["legacy_trap_check"]["violations"])
+            self.assertEqual(hyg_pats, ["c_abi_leak", "c_abi_leak", "raw_new", "std::unordered_map"], receipt["legacy_trap_check"]["violations"])
 
         # 2) Embedded debug UI ImGui ban in L0..3 + flat Zig/Rust files + SDL2/Box2D 2.4 + Rust/C# hot traps
         with tempfile.TemporaryDirectory() as tmp:
@@ -1073,6 +1075,101 @@ class VerifyMilestoneTests(unittest.TestCase):
                 self.assertIn(("dxc", "dxil_lib_6_6", "pass"), runs)
                 self.assertIn(("dxc", "spirv_vs_6_6", "pass"), runs)
                 self.assertIn(("slangc", "spirv", "pass"), runs)
+
+        # 4) Sweep fixes: ASMain/DispatchMesh (no cs_6_6 misclass), :: ret type, skip vendor shaders, sdl_gpu push_constant ban,
+        # Rust core::ffi::c_void ok + unclosed `if crate::world::...` caught + workspace `world::Entity::spawn()`,
+        # C# verbatim @"..." & C++14 1'000 digit sep don't blind traps, // cold-path string doesn't skip lines,
+        # Zig allocator + L1..3 fiber_dag thread_local + C-ABI refs/std headers, relative gate cwd resolution.
+        with tempfile.TemporaryDirectory() as tmp:
+            p_sw = _t3_aaa_profile(pass_cmd)
+            p_sw["modules"].insert(7, {"name": "editor_app", "layer": 4, "depends_on": ["core", "world"], "owns_capabilities": [], "hot_path": False})
+            p_sw["capabilities"]["editor"] = "embedded_debug_ui"
+            proj_sw = _write_project(
+                Path(tmp),
+                p_sw,
+                {
+                    "src/core/init.cpp": "auto* x = new int(1);\n",
+                    "src/core/str_cold.cpp": 'const char* fake = "// cold-path-begin";\nint sep = 1\'000;\nstd::map<int,int> bad;\n',
+                    "src/core/good.zig": "pub const ok = 1;\n",
+                    "src/physics/bad.zig": "const gpa = std.heap.GeneralPurposeAllocator(.{}){};\n",
+                    "src/rhi/tls.cpp": "thread_local int g_slot = 0;\n",
+                    "src/rhi/fn.rs": (
+                        "use core::ffi::c_void;\n"
+                        'const S: &str = "crate::world::fake";\n'
+                        "fn f() {\n"
+                        "  if crate::world::ok() {\n"
+                        "    world::Entity::spawn();\n"
+                        "  }\n"
+                        "}\n"
+                    ),
+                    "src/runtime_app/ui.cpp": "#include <imgui.h>\n",
+                    "src/editor_abi/bad_ref.h": "#include <vector>\nvoid f(const Item &x) noexcept;\n",
+                    "src/physics/Ok.cs": '@"C:\\dir\\"\n',
+                    "src/physics/Bad.cs": '@"C:\\dir\\"\nclass B { void M() { lock (o) {} } }\n',
+                    "shaders/vendor/ffx_skip.hlsl": "[[vk::push_constant]] uint skip_me;\n",
+                    "shaders/amp.hlsl": (
+                        "struct Payload { uint a; };\n"
+                        "groupshared Payload s_pay;\n"
+                        "[numthreads(32, 1, 1)]\n"
+                        "void ASMain(uint gtid : SV_GroupThreadID) { DispatchMesh(1, 1, 1, s_pay); }\n"
+                    ),
+                    "shaders/ns_ret.slang": 'struct NS { struct Out { float4 p : SV_Position; }; };\n[shader("vertex")] NS::Out vs() { NS::Out o; o.p = float4(0,0,0,1); return o; }\n',
+                },
+            )
+            # Adjust L5 C-ABI check separately (above profile had embedded_debug_ui for runtime_app ImGui check)
+            proc_sw = self._run_verifier([
+                str(proj_sw), "--milestone", "M0",
+                "--check-layers", "src", "--check-hygiene", "src", "--check-shaders", "shaders", "--json",
+            ])
+            self.assertEqual(proc_sw.returncode, 1)
+            r_sw = self._parse_receipt(proc_sw)
+            # Layers: ui.cpp (runtime_app ImGui ban) + fn.rs (2 world hits, zero false positives from core::ffi or string!)
+            self.assertEqual(len(r_sw["layer_check"]["violations"]), 3, r_sw["layer_check"]["violations"])
+            # Hygiene: str_cold.cpp (std::map_set), bad.zig (zig_heap_alloc), tls.cpp (fiber_tls), Bad.cs (csharp_lock)
+            h_pats = sorted(v["pattern"] for v in r_sw["legacy_trap_check"]["violations"])
+            self.assertEqual(h_pats, ["csharp_lock", "fiber_tls", "std::map_set", "zig_heap_alloc"], r_sw["legacy_trap_check"]["violations"])
+            # Shader check without compile: vendor skipped cleanly!
+            self.assertEqual(r_sw["shader_check"]["status"], "pass", r_sw["shader_check"])
+
+            # Verify c_abi_external catches bad_ref.h (<vector> + const Item &x + noexcept)
+            p_abi = copy.deepcopy(p_sw)
+            p_abi["capabilities"]["editor"] = "c_abi_external"
+            (proj_sw / ".engine" / "profile.json").write_text(json.dumps(p_abi, indent=2), encoding="utf-8")
+            proc_abi = self._run_verifier([str(proj_sw), "--milestone", "M0", "--check-hygiene", "src/editor_abi", "--json"])
+            self.assertEqual(proc_abi.returncode, 1)
+            r_abi = self._parse_receipt(proc_abi)
+            self.assertEqual(len(r_abi["legacy_trap_check"]["violations"]), 2, r_abi["legacy_trap_check"]["violations"])
+
+            # Verify sdl_gpu bans [[vk::push_constant]] + DXIL sm_6_0 on T1 slangc
+            p_sdl = _t1_2d_profile(pass_cmd)
+            p_sdl["stack"]["graphics_api"] = "sdl_gpu"
+            p_sdl["stack"]["shader_language"] = "hlsl"
+            p_sdl["capabilities"]["rendering_pipeline"] = "2d_lit"
+            proj_sdl = _write_project(Path(tmp) / "sdl", p_sdl, {"shaders/p.hlsl": "[[vk::push_constant]] uint g;\nfloat4 VSMain():SV_Position{return 0;}\n"})
+            proc_sdl = self._run_verifier([str(proj_sdl), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc_sdl.returncode, 1)
+            self.assertIn("push_constant", proc_sdl.stdout)
+            self.assertIn("sm_6_0", dict(vm._select_shader_targets("sdl_gpu", ".slang", ["windows"], "T1_modern_2d"))["dxil"])
+
+            # Verify ASMain detection + live compile if dxc/slangc installed
+            entries = vm._detect_hlsl_entries(
+                "groupshared uint s;\n[numthreads(32,1,1)] void ASMain() { DispatchMesh(1,1,1,s); }\n"
+            )
+            self.assertEqual(entries, [("as_6_6", "ASMain")])
+            if shutil.which("dxc") and shutil.which("slangc"):
+                p_live2 = _t3_aaa_profile(pass_cmd)
+                p_live2["stack"]["graphics_api"] = "vulkan + dx12"
+                (proj_sw / ".engine" / "profile.json").write_text(json.dumps(p_live2, indent=2), encoding="utf-8")
+                proc_l2 = self._run_verifier([
+                    str(proj_sw), "--milestone", "M0", "--check-shaders", "shaders",
+                    "--compile-shaders", "--require-shader-compilers", "--json",
+                ])
+                self.assertEqual(proc_l2.returncode, 0, proc_l2.stdout + proc_l2.stderr)
+                r_l2 = self._parse_receipt(proc_l2)
+                runs2 = {(r["tool"], r["target"], r["status"]) for r in r_l2["shader_check"]["compiler_runs"]}
+                self.assertIn(("dxc", "dxil_as_6_6", "pass"), runs2)
+                self.assertIn(("dxc", "spirv_as_6_6", "pass"), runs2)
+                self.assertIn(("slangc", "spirv", "pass"), runs2)
 
 
 if __name__ == "__main__":

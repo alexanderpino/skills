@@ -49,10 +49,10 @@ Every milestone (`milestones[*]`) must define >= 1 runnable headless verificatio
 ## 7. Explicit Editor & Tooling Boundary
 
 Never weave editor gizmos, serialization reflection, or asset importers into hot simulation loops:
-- `hot_reload_data` / `embedded_debug_ui`: place embedded debug UI overlays (`imgui`) strictly at **Layer 4 (`runtime_app`)**, never inside layers `0..3`; apply edits cleanly between ticks via command buffers.
+- `hot_reload_data` / `embedded_debug_ui`: place ImGui debug overlays strictly at **Layer 4** (preferring a dedicated Layer-4 `editor_app` target so shippable `runtime_app` compiles zero editor UI; never inside Layers `0..3`); apply edits cleanly between ticks via command buffers.
 - `c_abi_external`: layer-6 editor communicates strictly with layer-5 ABI (`editor_abi`) using opaque handles and versioned POD structs — zero direct links to layers `0..4`.
 - **In-game HUD/UI:** render player HUD and menus from Layer 4 using read-only simulation snapshots or command buffers, keeping game UI distinct from `embedded_debug_ui` developer tools.
 
 ## 8. Explicit Frame, Memory & Streaming Budgets
 
-Assign concrete numbers in `budgets` (`frame_time_ms`, `sim_hz`, `ram_mb`, `vram_mb`, `streaming_io_mb_s`) and map each active capability to a named module owner in `modules` and delivery slice in `milestones`. An unowned subsystem guarantees scope drift and frame-time bankruptcy. Instrument CPU/GPU frame scopes and timestamp queries from M1 to verify budgets, and cook source assets offline at `T2`/`T3` instead of parsing authoring formats at runtime.
+Assign concrete numbers in `budgets` (`frame_time_ms`, `sim_hz`, `ram_mb`, `vram_mb`, `streaming_io_mb_s`) and map each active capability to a named module owner in `modules` and delivery slice in `milestones`. An unowned subsystem guarantees scope drift and frame-time bankruptcy. Instrument CPU/GPU frame scopes and timestamp queries from M1 to verify budgets (`references/3d-aa-patterns.md` covers `T2`/`T3` offline asset cooking).
