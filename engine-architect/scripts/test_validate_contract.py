@@ -554,7 +554,11 @@ class ValidateContractTests(unittest.TestCase):
             with self.subTest(legacy=f"{slot}={val}"):
                 p_leg = _t0_profile()
                 p_leg["team"]["timeline_months"] = 2.0
-                if slot == "shader_language":
+                if slot == "graphics_api":
+                    p_leg["stack"]["shader_language"] = "hlsl"
+                    if "11" in val:
+                        p_leg["target_platforms"] = ["windows"]
+                elif slot == "shader_language":
                     p_leg["stack"]["graphics_api"] = "sdl_gpu"
                 p_leg["stack"][slot] = val
                 self._assert_fails(p_leg, "legacy")
@@ -924,6 +928,56 @@ class ValidateContractTests(unittest.TestCase):
             proc = self._run_validator([str(engine_dir), "--json"])
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("finite", proc.stdout.lower() + proc.stderr.lower())
+
+    def test_r4_coherence_shader_none_web_and_stack_mismatch(self) -> None:
+        # sdl_renderer supports web platform; 2d rejects taa/heightfield; programmable GPUs reject shader_language='none'
+        p_web_2d = _t0_profile()
+        p_web_2d["target_platforms"] = ["windows", "web"]
+        with tempfile.TemporaryDirectory() as tmp:
+            engine_dir = _write_contract(Path(tmp), p_web_2d)
+            proc = self._run_validator([str(engine_dir), "--json"])
+            self.assertEqual(proc.returncode, 0, proc.stdout)
+
+        p_vk_none = _t0_profile()
+        p_vk_none["team"]["timeline_months"] = 2.0
+        p_vk_none["stack"]["graphics_api"] = "vulkan"
+        self._assert_fails(p_vk_none, "shader_language != 'none'")
+
+        p_2d_taa = _t0_profile()
+        p_2d_taa["capabilities"]["upscaling_seam"] = "taa"
+        p_2d_taa["modules"][1]["owns_capabilities"].append("upscaling_seam")
+        p_2d_taa["milestones"][1]["delivers_capabilities"].append("upscaling_seam")
+        self._assert_fails(p_2d_taa, "upscaling_seam")
+
+        p_2d_hf = _t0_profile()
+        p_2d_hf["capabilities"]["water_terrain_seam"] = "heightfield"
+        p_2d_hf["modules"][1]["owns_capabilities"].append("water_terrain_seam")
+        p_2d_hf["milestones"][1]["delivers_capabilities"].append("water_terrain_seam")
+        self._assert_fails(p_2d_hf, "water_terrain_seam")
+
+        # DirectX 12 spaced normalization catches Linux incompatibility + wgpu on web blocks meshlets
+        p_dx12_linux = _t3_studio_open_world_profile()
+        p_dx12_linux["stack"]["graphics_api"] = "DirectX 12"
+        p_dx12_linux["target_platforms"] = ["linux"]
+        self._assert_fails(p_dx12_linux, "linux")
+
+        p_wgpu_web = _t3_rd_renderer_profile()
+        p_wgpu_web["target_platforms"] = ["windows", "web"]
+        self._assert_fails(p_wgpu_web, "meshlets")
+
+        # Stack vs capabilities mismatches and c_abi_external ownership < layer 5
+        p_3d_box = _t3_studio_open_world_profile()
+        p_3d_box["stack"]["physics"] = "box2d"
+        self._assert_fails(p_3d_box, "2D physics library")
+
+        p_cabi_imgui = _t3_studio_open_world_profile()
+        p_cabi_imgui["stack"]["editor_strategy"] = "imgui"
+        self._assert_fails(p_cabi_imgui, "imgui-only")
+
+        p_cabi_owner = _t3_studio_open_world_profile()
+        p_cabi_owner["modules"][-1]["owns_capabilities"] = []
+        p_cabi_owner["modules"][-3]["owns_capabilities"] = ["editor"]
+        self._assert_fails(p_cabi_owner, "layer >= 5")
 
 
 if __name__ == "__main__":

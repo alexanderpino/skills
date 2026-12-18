@@ -109,7 +109,7 @@
       "expectations": [
         "Both 2d-indie-patterns.md and 3d-aa-patterns.md consulted for 2.5d lit PBR/heightfield/TAA seams",
         "invariants.md Law 4 2.5d coordinate/billboard-anchor + projection rules defined",
-        "aabb_grid (+ z interval), 2d_rigid, or 3d_rigid physics chosen cleanly (no sdl_renderer + pbr_materials contradiction)",
+        "aabb_grid (+ z interval) or 3d_rigid physics chosen cleanly (no sdl_renderer + pbr_materials contradiction)",
         "validate_contract.py passed with exit 0"
       ]
     },

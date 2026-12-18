@@ -1171,6 +1171,159 @@ class VerifyMilestoneTests(unittest.TestCase):
                 self.assertIn(("dxc", "spirv_as_6_6", "pass"), runs2)
                 self.assertIn(("slangc", "spirv", "pass"), runs2)
 
+    def test_r4_csharp_obj_skip_slang_sdl_gpu_workgraphs_rust_std_and_abi(self) -> None:
+        import shutil
+        import verify_milestone as vm
+
+        pass_cmd = f'"{sys.executable}" -c "import sys; sys.exit(0)"'
+
+        # 1) C# dotnet obj/ & bin/ generated files skipped cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            p_cs = _t1_2d_profile(pass_cmd)
+            p_cs["stack"]["language"] = "c#"
+            p_cs["stack"]["build_system"] = "msbuild"
+            p_cs["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-cs.md", "status": "accepted", "topic": "stack"}]
+            proj_cs = _write_project(
+                Path(tmp),
+                p_cs,
+                {
+                    ".engine/adrs/0001-cs.md": "# ADR\n## Exit Ramp\nSwap to C++.\n",
+                    "src/sim/Sim.cs": "public struct Sim { public int Tick; }\n",
+                    "src/sim/obj/Debug/net11.0/Sim.GlobalUsings.g.cs": "global using System.Linq;\n",
+                    "src/sim/bin/Debug/net11.0/Generated.cs": "using Engine.World;\n",
+                },
+            )
+            p_cs["modules"] = [
+                {"name": "core", "layer": 0, "depends_on": [], "owns_capabilities": ["threading", "determinism"], "hot_path": True},
+                {"name": "sim", "layer": 3, "depends_on": ["core"], "owns_capabilities": ["dimension", "rendering_pipeline", "physics", "world_scale", "audio", "editor"], "hot_path": True},
+            ]
+            (proj_cs / ".engine" / "profile.json").write_text(json.dumps(p_cs, indent=2), encoding="utf-8")
+            proc_cs = self._run_verifier([str(proj_cs), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_cs.returncode, 0, proc_cs.stdout + proc_cs.stderr)
+            self.assertEqual(self._parse_receipt(proc_cs)["legacy_trap_check"]["files_scanned"], 1)
+
+        # 2) .slang push_constant banned under sdl_gpu + T2 sdl_gpu uses sm_6_0/vulkan1.0 + stray shaders under 'none' fail
+        with tempfile.TemporaryDirectory() as tmp:
+            p_sg = _t1_2d_profile(pass_cmd)
+            p_sg["stack"]["graphics_api"] = "sdl_gpu"
+            p_sg["stack"]["shader_language"] = "slang"
+            p_sg["capabilities"]["rendering_pipeline"] = "2d_lit"
+            proj_sg = _write_project(
+                Path(tmp) / "sg",
+                p_sg,
+                {"shaders/bad.slang": '[[vk::push_constant]] ConstantBuffer<uint> pc;\n[shader("vertex")] float4 vs() : SV_Position { return float4(0,0,0,1); }\n'},
+            )
+            proc_sg = self._run_verifier([str(proj_sg), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc_sg.returncode, 1)
+            self.assertIn("push_constant", proc_sg.stdout)
+            self.assertIn("sm_6_0", dict(vm._select_shader_targets("sdl_gpu", ".slang", ["windows"], "T2_modern_3d_aa"))["dxil"])
+            self.assertIn("-fspv-target-env=vulkan1.0", dict(vm._select_shader_targets("sdl_gpu", ".hlsl", ["windows"], "T2_modern_3d_aa"))["spirv"])
+            self.assertIn("dxil", dict(vm._select_shader_targets("DirectX 12", ".hlsl", ["windows"])))
+
+            p_none = _t1_2d_profile(pass_cmd)
+            proj_none = _write_project(Path(tmp) / "none", p_none, {"shaders/stray.hlsl": "float4 VSMain():SV_Position{return 0;}\n"})
+            proc_none = self._run_verifier([str(proj_none), "--milestone", "M0", "--check-shaders", "shaders", "--json"])
+            self.assertEqual(proc_none.returncode, 1)
+            self.assertIn("shader_language = 'none'", proc_none.stdout)
+
+        # 3) opengl4.6 / box2d 2.4 ADR parity + unrelated 'stack' ADR rejection
+        with tempfile.TemporaryDirectory() as tmp:
+            p_leg = _t1_2d_profile(pass_cmd)
+            p_leg["stack"]["graphics_api"] = "opengl4.6"
+            p_leg["stack"]["physics"] = "box2d 2.4"
+            p_leg["adrs"] = [{"id": "ADR-0001", "file": "adrs/0001-rust.md", "status": "accepted", "topic": "stack"}]
+            proj_leg = _write_project(
+                Path(tmp),
+                p_leg,
+                {
+                    ".engine/adrs/0001-rust.md": "# ADR\n## Exit Ramp\nRust stack.\n",
+                    "src/render2d/gl.cpp": "#include <GL/glew.h>\n",
+                    "src/physics/b2.cpp": "#include <box2d/b2_world.h>\n",
+                },
+            )
+            proc_bad_adr = self._run_verifier([str(proj_leg), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_bad_adr.returncode, 1)
+            self.assertEqual(len(self._parse_receipt(proc_bad_adr)["legacy_trap_check"]["violations"]), 2)
+            (proj_leg / ".engine" / "adrs" / "0001-rust.md").write_text(
+                "# ADR\nJustifies opengl4.6 and box2d 2.4.\n## Exit Ramp\nMigrate to SDL_GPU + Box2D v3.\n",
+                encoding="utf-8",
+            )
+            proc_good_adr = self._run_verifier([str(proj_leg), "--milestone", "M0", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_good_adr.returncode, 0, proc_good_adr.stdout)
+
+        # 4) Layer-4 ImGui ban (game_app, runtime_server, c_abi_external, subpath), Rust std/nested/raw strings,
+        # C++ R"(...)" + import engine.world, CoreInit.cpp cold stem, _Thread_local on non-hot L2, spaced C-ABI ref vs flags&MASK
+        with tempfile.TemporaryDirectory() as tmp:
+            p_all = _t3_aaa_profile(pass_cmd)
+            p_all["modules"].extend([
+                {"name": "io", "layer": 1, "depends_on": ["core"], "owns_capabilities": [], "hot_path": False},
+                {"name": "net", "layer": 2, "depends_on": ["core", "io"], "owns_capabilities": [], "hot_path": False},
+                {"name": "game_app", "layer": 4, "depends_on": ["core", "world"], "owns_capabilities": [], "hot_path": False},
+                {"name": "runtime_server", "layer": 4, "depends_on": ["core", "world"], "owns_capabilities": [], "hot_path": False},
+                {"name": "editor_app", "layer": 4, "depends_on": ["core", "world"], "owns_capabilities": [], "hot_path": False},
+            ])
+            p_all["capabilities"]["editor"] = "embedded_debug_ui"
+            proj_all = _write_project(
+                Path(tmp),
+                p_all,
+                {
+                    "src/core/CoreInit.cpp": "auto* x = new int(1);\n",
+                    "src/physics/cold_tls.cpp": "_Thread_local int g_tls = 0;\n",
+                    "src/audio/non_hot_tls.cpp": "__thread int g_aud_tls = 0;\n",
+                    "src/physics/ok_raw.cpp": 'const char* sh = R"glsl(\n#include "world/leak.hpp"\nstd::mutex m;\n)glsl";\n',
+                    "src/rhi/dot_mod.cpp": "import engine.world;\n",
+                    "src/rhi/net_ok.rs": 'use std::{io, net::UdpSocket};\nuse alloc::vec::Vec;\nconst S: &str = r#"use world::Fake;"#;\nfn r() { let _ = std::io::empty(); }\n',
+                    "src/rhi/bad_rs.rs": "use engine::world::Entity;\nuse engine::{sub::{physics::Body}};\nfn f() { engine::audio::Play(); }\n",
+                    "src/rhi/lock.rs": "fn step(m: &Mutex<i32>, rw: &RwLock<i32>) { let _ = m.lock(); let _ = rw.read(); }\n",
+                    "src/game_app/g.cpp": '#include "vendor/imgui/imgui.h"\n',
+                    "src/runtime_server/s.cpp": "#include <imgui.h>\n",
+                    "src/editor_app/e.cpp": "#include <imgui.h>\n",
+                    "src/editor_abi/good_and_bad.h": "#define HAS(f) (f&MASK)\nstatic inline int m(int f) { return f&MASK; }\nvoid g(Item &y);\nvoid mv(Item &&z);\n",
+                },
+            )
+            proc_all = self._run_verifier([str(proj_all), "--milestone", "M0", "--check-layers", "src", "--check-hygiene", "src", "--json"])
+            self.assertEqual(proc_all.returncode, 1)
+            r_all = self._parse_receipt(proc_all)
+            l_reasons = [v["reason"] for v in r_all["layer_check"]["violations"]]
+            self.assertEqual(len(l_reasons), 6, r_all["layer_check"]["violations"])
+            h_pats = sorted(v["pattern"] for v in r_all["legacy_trap_check"]["violations"])
+            self.assertEqual(h_pats, ["fiber_tls", "fiber_tls", "rust_mutex", "rust_mutex"], r_all["legacy_trap_check"]["violations"])
+
+            p_cabi = copy.deepcopy(p_all)
+            p_cabi["capabilities"]["editor"] = "c_abi_external"
+            (proj_all / ".engine" / "profile.json").write_text(json.dumps(p_cabi, indent=2), encoding="utf-8")
+            proc_abi = self._run_verifier([str(proj_all), "--milestone", "M0", "--check-layers", "src/editor_app", "--check-hygiene", "src/editor_abi", "--json"])
+            self.assertEqual(proc_abi.returncode, 1)
+            r_cabi = self._parse_receipt(proc_abi)
+            self.assertEqual(len(r_cabi["layer_check"]["violations"]), 1)
+            self.assertEqual(len(r_cabi["legacy_trap_check"]["violations"]), 2, r_cabi["legacy_trap_check"]["violations"])
+
+        # 5) HLSL Work Graphs [Shader("node")] -> lib_6_8 (DXIL only) & multi-entry DXR lib_6_6 dedup
+        wg_src = '[Shader("node")]\n[NodeLaunch("broadcasting")]\n[NodeDispatchGrid(1,1,1)]\n[numthreads(32,1,1)]\nvoid NodeMain() {}\n'
+        self.assertEqual(vm._detect_hlsl_entries(wg_src), [("lib_6_8", "NodeMain")])
+        dxr_src = (
+            "struct Payload { float c; };\n"
+            '[shader("raygeneration")] void RG(){}\n'
+            '[shader("closesthit")] void CH(inout Payload p, in BuiltInTriangleIntersectionAttributes a){ p.c = a.barycentrics.x; }\n'
+        )
+        self.assertEqual(vm._detect_hlsl_entries(dxr_src), [("lib_6_6", "RG"), ("lib_6_6", "CH")])
+        if shutil.which("dxc"):
+            with tempfile.TemporaryDirectory() as tmp:
+                p_wg = _t3_aaa_profile(pass_cmd)
+                p_wg["stack"]["graphics_api"] = "vulkan + DirectX 12"
+                proj_wg = _write_project(
+                    Path(tmp),
+                    p_wg,
+                    {"shaders/node.hlsl": wg_src, "shaders/rt.hlsl": dxr_src},
+                )
+                proc_wg = self._run_verifier([str(proj_wg), "--milestone", "M0", "--check-shaders", "shaders", "--compile-shaders", "--require-shader-compilers", "--json"])
+                self.assertEqual(proc_wg.returncode, 0, proc_wg.stdout + proc_wg.stderr)
+                runs = self._parse_receipt(proc_wg)["shader_check"]["compiler_runs"]
+                node_runs = [(r["target"], r["status"]) for r in runs if r["file"] == "node.hlsl"]
+                rt_runs = [(r["target"], r["status"]) for r in runs if r["file"] == "rt.hlsl"]
+                self.assertEqual(node_runs, [("dxil_lib_6_8", "pass")])
+                self.assertEqual(sorted(rt_runs), [("dxil_lib_6_6", "pass"), ("spirv_lib_6_6", "pass")])
+
 
 if __name__ == "__main__":
     unittest.main()

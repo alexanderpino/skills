@@ -41,10 +41,14 @@ GAPI_PLATFORM_SUPPORT: dict[str, set[str]] = {
     "webgl": {"web"},
     "webgl2": {"web"},
     "opengl": {"windows", "linux", "macos", "mobile"},
-    "sdl_renderer": {"windows", "linux", "macos", "mobile", "console", "xr"},
+    "sdl_renderer": {"windows", "linux", "macos", "mobile", "console", "xr", "web"},
     "sdl_gpu": {"windows", "linux", "macos", "mobile", "xr"},
     "wgpu": {"windows", "linux", "macos", "web", "mobile", "xr"},
     "webgpu": {"windows", "linux", "macos", "web", "mobile"},
+}
+PROGRAMMABLE_GAPI_TOKENS = {
+    "sdl_gpu", "vulkan", "dx12", "d3d12", "direct3d12", "dx11", "d3d11", "direct3d11",
+    "metal", "wgpu", "webgpu", "opengl", "gles", "webgl", "webgl2", "agc", "gnm", "nvn", "nvn2",
 }
 CANONICAL_BACKEND = {
     "dx12": "dx12",
@@ -260,6 +264,9 @@ def estimate_cost_pm(
 def _tokenize_stack(value: str) -> set[str]:
     norm = re.sub(r"\bsdl[\s-]+gpu\b", "sdl_gpu", value.strip().lower())
     norm = re.sub(r"\bsdl[\s-]+renderer\b", "sdl_renderer", norm)
+    norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*12\b", "dx12", norm)
+    norm = re.sub(r"\b(?:directx|direct3d|d3d|dx)[\s_-]*11\b", "dx11", norm)
+    norm = re.sub(r"\bopengl[\s_-]*\d+(?:\.\d+)*\b", "opengl", norm)
     return {tok for tok in re.split(r"[^a-z0-9_]+", norm) if tok}
 
 
@@ -288,6 +295,10 @@ def _validate_dag_and_layers(modules: list[dict[str, Any]], capabilities: dict[s
         if capabilities.get("editor") == "embedded_debug_ui" and "editor" in mod["owns_capabilities"] and layer < 4:
             errors.append(
                 f"editor: embedded_debug_ui owned by '{name}' (layer {layer}) must sit at layer >= 4, never layers 0..3"
+            )
+        if capabilities.get("editor") == "c_abi_external" and "editor" in mod["owns_capabilities"] and layer < 5:
+            errors.append(
+                f"editor: c_abi_external owned by '{name}' (layer {layer}) must sit at layer >= 5, never layers 0..4"
             )
         for dep in mod["depends_on"]:
             if dep == name:
@@ -357,15 +368,21 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
         ):
             errors.append("contradiction: sdl_renderer cannot enable PBR, meshlets, VSM, RTGI, upscaling, or terrain/water shaders")
     if shader_lang == "none":
-        if "sdl_gpu" in gapi_tokens:
-            errors.append("contradiction: sdl_gpu requires compiled shaders (shader_language != 'none'); use sdl_renderer for shaderless 2D")
+        if "sdl_gpu" in gapi_tokens or (gapi_tokens & PROGRAMMABLE_GAPI_TOKENS):
+            errors.append(
+                f"contradiction: programmable graphics_api '{stack['graphics_api']}' requires compiled shaders (shader_language != 'none'); use sdl_renderer for shaderless 2D"
+            )
         elif caps["rendering_pipeline"] == "2d_lit":
             errors.append("contradiction: 2d_lit rendering requires custom shaders (shader_language != 'none')")
         elif caps["dimension"] == "3d" or (
             caps["dimension"] == "2.5d" and caps["rendering_pipeline"] in {"forward_plus", "deferred_pbr", "custom_renderer"}
         ):
             errors.append(f"contradiction: {caps['dimension']} '{caps['rendering_pipeline']}' pipeline requires shader_language != 'none'")
-    if ("sdl_gpu" in gapi_tokens or (gapi_tokens and gapi_tokens <= {"webgpu"})) and (caps["meshlets"] or caps["rtgi"] == "hardware"):
+    if (
+        "sdl_gpu" in gapi_tokens
+        or (gapi_tokens and gapi_tokens <= {"webgpu"})
+        or ("wgpu" in gapi_tokens and "web" in platforms)
+    ) and (caps["meshlets"] or caps["rtgi"] == "hardware"):
         errors.append(f"contradiction: graphics_api '{stack['graphics_api']}' does not support meshlets or hardware RTGI")
 
     if caps["dimension"] == "2d":
@@ -379,12 +396,12 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
             errors.append("contradiction: 2d dimension cannot require 3d rtgi")
         if caps["pbr_materials"]:
             errors.append("contradiction: 2d dimension cannot enable 3d pbr_materials")
-        if caps["water_terrain_seam"] == "water_and_terrain":
-            errors.append("contradiction: 2d dimension incompatible with 3d water_and_terrain seam")
+        if caps["water_terrain_seam"] != "none":
+            errors.append(f"contradiction: 2d dimension incompatible with water_terrain_seam '{caps['water_terrain_seam']}'")
         if caps["physics"] == "3d_rigid":
             errors.append("contradiction: 2d dimension incompatible with 3d_rigid physics")
-        if caps["upscaling_seam"] == "temporal_neural":
-            errors.append("contradiction: 2d dimension incompatible with 3d temporal_neural upscaling")
+        if caps["upscaling_seam"] != "none":
+            errors.append(f"contradiction: 2d dimension incompatible with 3d upscaling_seam '{caps['upscaling_seam']}'")
         if (caps["rendering_pipeline"] == "2d_lit" or "sdl_renderer" not in gapi_tokens) and budgets["vram_mb"] <= 0:
             errors.append("budgets.vram_mb: 2d GPU/2d_lit rendering requires positive VRAM budget")
 
@@ -446,10 +463,22 @@ def _validate_contradictions(profile: dict[str, Any], errors: list[str]) -> None
 
     if caps["physics"] != "none" and stack["physics"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.physics '{caps['physics']}' conflicts with stack.physics 'none'")
+    phys_toks = {tok for tok in re.split(r"[^a-z0-9_]+", stack["physics"].strip().lower()) if tok}
+    if caps["physics"] == "3d_rigid" and (phys_toks & {"box2d", "custom_aabb"}) and not (phys_toks & {"jolt", "physx", "bullet", "rapier"}):
+        errors.append(f"contradiction: capabilities.physics '3d_rigid' conflicts with 2D physics library '{stack['physics']}'")
+    if caps["physics"] == "2d_rigid" and (phys_toks & {"jolt", "physx", "bullet"}) and not (phys_toks & {"box2d", "rapier"}):
+        errors.append(f"contradiction: capabilities.physics '2d_rigid' conflicts with 3D physics library '{stack['physics']}'")
     if caps["audio"] != "none" and stack["audio"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.audio '{caps['audio']}' conflicts with stack.audio 'none'")
     if caps["editor"] != "none" and stack["editor_strategy"].strip().lower() == "none":
         errors.append(f"contradiction: capabilities.editor '{caps['editor']}' conflicts with stack.editor_strategy 'none'")
+    ed_strat_low = stack["editor_strategy"].strip().lower()
+    if caps["editor"] == "c_abi_external" and "imgui" in ed_strat_low and not any(
+        k in ed_strat_low for k in ("abi", "out_of_process", "ipc", "c#", "csharp", "avalonia", "wpf", "qt", "electron", "web")
+    ):
+        errors.append(
+            f"contradiction: capabilities.editor 'c_abi_external' conflicts with imgui-only stack.editor_strategy '{stack['editor_strategy']}'"
+        )
 
     if (caps["physics"] != "none" or caps["networking"] != "none") and caps["determinism"] == "none":
         errors.append("contradiction: simulation with physics or networking requires fixed_step or bit_exact_rollback determinism")

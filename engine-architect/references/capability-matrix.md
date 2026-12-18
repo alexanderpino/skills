@@ -45,7 +45,7 @@ Start from the closest baseline, then toggle individual keys in `capabilities`:
 | `virtual_shadow_maps` | `true`: `+2.5` | Requires 3D (or `2.5d` with accepted `rendering` ADR); physical page cache budgeted in `vram_mb` |
 | `rtgi` | `software`: `+3.5` \| `hardware`: `+5.5` | Requires 3D (or `2.5d` `software` with `rendering` ADR) + temporal accumulation/denoising budget |
 | `pbr_materials` | `true`: `+1.0` | Requires 3D or `2.5d` lit 3D geometry; delegates BRDF/OpenPBR/MaterialX math to `physically-based-rendering` |
-| `upscaling_seam` | `taa`: `+0.5` \| `temporal_neural`: `+1.25` | Jittered Reverse-Z, input-res dilated motion vectors, reactive mask (`temporal_neural` 2.5D lit/3D only) |
+| `upscaling_seam` | `taa`: `+0.5` \| `temporal_neural`: `+1.25` | `2.5D` lit / `3D` only (`2d` rejects `upscaling_seam != "none"`): jittered projection (Reverse-Z or `[0..1]` ortho), input-res closest-depth dilated MVs, reactive mask (`temporal_neural` `2.5D` lit / `3D` only) |
 | `streaming` / `open_world` | `2d`/`2.5d` chunk streaming: `+1.5` \| `3d` discrete `chunked` streaming: `+2.5` \| any `open_world`: `+6.0` | Requires `threading != single_thread`; `open_world` adds `large_world_coords: true` and `streaming_io_mb_s > 0` |
 | `large_world_coords` | `true`: `+1.5` | GPU camera-relative rebasing + double physics seam (see Law 4 in `references/invariants.md`) |
 | `threading` | `single_thread`: `0.0` \| `worker_pool`: `+0.5` \| `fiber_dag`: `+2.5` | Counter-gated task graph + fiber-local scratch arenas (ban `thread_local` across yields) for `fiber_dag` |
@@ -69,7 +69,7 @@ Default to the tier stack below unless `--probe-host`, target platforms, or team
 | `language` | `c++23` | `c++23` | `c++23` | `rust`, `zig`, `c#` (native/sim boundary) |
 | `build_system` | `cmake` + `ninja` | `cmake` + `ninja` | `cmake` + `ninja` | `cargo`, `zig build`, `meson`, `msbuild` |
 | `graphics_api` | `sdl_renderer` (shaderless) / `sdl_gpu` | `vulkan` / `dx12` / `sdl_gpu` | `vulkan` / `dx12` | `wgpu`, `webgpu` (Web), `metal` (Apple) |
-| `shader_language` | `none` (`sdl_renderer` only) \| `hlsl` / `slang` (`sdl_gpu` via `SDL_shadercross`) | `slang` | `slang` | `wgsl` (WebGPU), `hlsl` + `dxc` (`sdl_gpu` uses compiled VS/FS shaders, `space0..3`, zero push constants) |
+| `shader_language` | `none` (`sdl_renderer` only) \| `hlsl` / `slang` (`sdl_gpu` via `SDL_shadercross`) | `slang` | `slang` | `wgsl` (WebGPU), `hlsl` + `dxc` (`sdl_gpu`: `VS` `t/u space0, b space1`, `FS` `t/u space2, b space3`, `CS` `t space0, u space1, b space2`, zero push constants; Slang uses `Sampler2D` + `[[vk::binding(slot, space)]]`) |
 | `windowing` | `sdl3` | `sdl3` | `sdl3` | `glfw`, `winit`, platform native |
 | `physics` | `custom_aabb` / `box2d` | `jolt` | `jolt` | `rapier`, `physx`, deterministic fixed-point |
 | `audio` | `miniaudio` | `miniaudio` / `soloud` | `wwise` / `fmod` / `miniaudio` | Custom DSP bus, `kira` |
@@ -81,7 +81,7 @@ Default to the tier stack below unless `--probe-host`, target platforms, or team
 - `capabilities.rendering_pipeline == "custom_renderer"` requires an `accepted` ADR (`topic: "rendering"` or `"stack"`).
 - Any `feasibility.verdict == "acknowledged_risk"` requires `scope_adr` pointing to an `accepted` ADR (`topic: "scope"`).
 - Platform/stack coherence: single-backend `dx12`/`d3d12` requires only `windows`/`console` targets; single-backend `metal` requires only `macos`/`mobile`/`xr`; Web-only forbids `vulkan`/`dx12`/`metal`.
-- Modern capability boundaries: `sdl_renderer` requires `sprite_batch` + `shader_language: "none"` (no `2d_lit`, `pbr_materials`, `upscaling_seam`, or shaders); `sdl_gpu`, `2d_lit`, `3d` pipelines, and `2.5d` `forward_plus`/`deferred_pbr`/`custom_renderer` require `shader_language != "none"`; `sdl_gpu`/`webgpu` reject `meshlets` and `rtgi == "hardware"`; `2d_rigid`/`3d_rigid` + `bit_exact_rollback` requires an accepted determinism (`architecture`/`physics`) ADR.
+- Modern capability boundaries: `sdl_renderer` requires `sprite_batch` + `shader_language: "none"` (no `2d_lit`, `pbr_materials`, `upscaling_seam`, or shaders); ANY programmable GPU backend (`sdl_gpu`, `vulkan`, `dx12`, `metal`, `wgpu`, `webgpu`, `opengl`, `webgl*`, console APIs) or `2d_lit`/`3d`/lit `2.5d` requires `shader_language != "none"`; `2d` rejects `upscaling_seam != "none"` and `water_terrain_seam != "none"`; `sdl_gpu`, `webgpu`, and `wgpu` on `"web"` reject `meshlets` and `rtgi == "hardware"`; `2d_rigid`/`3d_rigid` + `bit_exact_rollback` requires an accepted determinism (`architecture`/`physics`) ADR.
 
 ## 5. Legacy Training-Data Traps (Reject by Default)
 
