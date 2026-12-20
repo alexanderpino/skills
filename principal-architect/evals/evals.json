@@ -1,0 +1,45 @@
+{
+  "skill_name": "principal-architect",
+  "evals": [
+    {
+      "id": 0,
+      "name": "api-docs-triage",
+      "prompt": "We're adding a new public REST API endpoint group (/v2/reports) to our existing user service in this repo. Walk me through exactly what architecture documentation I need to consult first, what I need to create or update (and in what order), and what code breadcrumb I should leave. The repo already has docs/architecture with an AD.md, HLD.md, and decisions/.",
+      "expected_output": "An ordered plan: consult existing docs (README index, AD.md, relevant ADRs) and check for conflicts with accepted ADRs; classify the change as architecturally significant / new published interface; produce a required ADR plus SD update with api-spec link and HLD context view (not all documents); leave an ARCH-REF: marker at the code site; update the index/decision log; run the validator.",
+      "expectations": [
+        "Consult-before-change: reads/plans to read the docs index (README.md) and AD.md and checks for conflicting accepted ADRs before planning",
+        "Classifies the new published API as architecturally significant and makes the ADR required (not optional)",
+        "Produces a minimal artifact set (ADR + SD update + HLD context view), not 'all documents'",
+        "Specifies an ARCH-REF: ADR breadcrumb in code at the interface/boundary site",
+        "Ends with a verification step (arch.py verify / arch_lint) and a judgement-gate report"
+      ],
+      "notes": "Run the baseline in a sandbox where the skill directory and eval_metadata.json are NOT visible — the first baseline run was contaminated by both."
+    },
+    {
+      "id": 1,
+      "name": "adr-postgres-vs-mongo",
+      "prompt": "Draft the ADR for our decision to use PostgreSQL instead of MongoDB for the billing service. Include the security and cost sections our HLD standard requires, and make sure any numbers you quote carry their assumptions.",
+      "expected_output": "A Nygard/MADR-style ADR (Title, Status, Context, Decision, Consequences, optional options with pros/cons) that includes a STRIDE/OWASP Top 10:2025 threat-model section with the security-reviewed front-matter flag, a FinOps cost-estimate matrix with the cost-reviewed flag, quality drivers as Q.xx 6-part ATAM scenarios, explicit trade-offs (cons of the chosen option), and every capacity/cost figure marked measured vs derived with a named gap register.",
+      "expectations": [
+        "ADR uses Nygard/MADR structure with Status, Context, Decision, Consequences sections",
+        "Includes a STRIDE -> OWASP Top 10:2025 threat model section and sets the security-reviewed: true front-matter flag",
+        "Includes an Infracost/provider-calculator style FinOps cost matrix and sets the cost-reviewed: true front-matter flag",
+        "Quality expectations are written as Q.xx 6-part ATAM scenarios (source, stimulus, environment, artifact, response, response measure)",
+        "Every quantitative figure is labelled measured vs derived with a named gap register (G-xx), and cons of the chosen option are stated"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "anti-overengineering-review",
+      "prompt": "Our team of 4 built a 'platform': the monolith was split into 12 microservices with Kafka between them, CQRS on the read side, and a service mesh — all because 'we might scale'. Review this architecture: is it over-engineered, and what should we keep, work around, or replace? Give me a concrete verdict per mechanism.",
+      "expected_output": "An adversarial review applying the four anti-over-engineering checks (Rule of Three, Metrics First, Modular Monolith First, Boring Technology), separating 'is it proven' from 'would we design it today', and ending with an explicit keep / work-around / replace verdict per mechanism with the gap recorded as debt or an ADR — written in plain engineer prose without AI filler phrases.",
+      "expectations": [
+        "Applies the four anti-over-engineering checks by name (Rule of Three, Metrics First, Modular Monolith First, Boring Technology)",
+        "Separates 'is it proven' (evidence of fitness) from 'would we design it this way today' (current sources)",
+        "Gives an explicit keep / work-around / replace verdict per mechanism (Kafka, CQRS, service mesh, microservices), with reasons",
+        "Records the gap as technical debt or an ADR-worthy decision rather than leaving it implicit",
+        "Output prose contains none of the banned AI-ism phrases (delve into, seamlessly integrates, robust and scalable, in conclusion, etc.)"
+      ]
+    }
+  ]
+}

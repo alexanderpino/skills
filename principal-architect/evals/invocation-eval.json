@@ -1,0 +1,22 @@
+[
+  {"query": "Before we plan the new checkout flow, read our architecture docs and make sure the plan doesn't contradict any accepted ADR — where do I even start?", "should_trigger": true},
+  {"query": "Draft an HLD for our billing service. It needs a threat model and a cost estimate, and it should conform to ISO 42010.", "should_trigger": true},
+  {"query": "Write the ADR for choosing PostgreSQL over MongoDB for billing — include STRIDE and FinOps sections and label which numbers are derived vs measured.", "should_trigger": true},
+  {"query": "Our team of 4 split a monolith into 12 microservices with Kafka and a service mesh because 'we might scale'. Review whether this is over-engineered and what to keep, work around, or replace.", "should_trigger": true},
+  {"query": "I need a PRD with user stories and acceptance criteria for the new reports feature — conform to our house format, whatever that is.", "should_trigger": true},
+  {"query": "We're migrating off an end-of-support OS and moving on-prem workloads to the cloud. What transition architecture and ADRs do we need, and how do we recover the As-Is?", "should_trigger": true},
+  {"query": "Design the network segmentation and landing zone for our new multi-region AWS estate, including DR topology from RTO/RPO.", "should_trigger": true},
+  {"query": "Help me pick an OS/kernel base and isolation model for an embedded safety-critical device with WCET requirements.", "should_trigger": true},
+  {"query": "Evaluate our existing architecture before due diligence: ATAM-style risks, sensitivity points, trade-offs — is it worth continued investment?", "should_trigger": true},
+  {"query": "Set SLOs for our service: given our availability target, derive the SLIs, error budget, and the RTO/RPO for the deployment topology.", "should_trigger": true},
+  {"query": "Design a game engine renderer for a 2027 3D AAA open-world game — produce the .engine contract and roadmap.", "should_trigger": false},
+  {"query": "I'm building a Unity gameplay system for wall-running and double jumps — how do I script the player controller?", "should_trigger": false},
+  {"query": "Write the BRDF and importance sampling for a physically-based path tracer's glossy lobe.", "should_trigger": false},
+  {"query": "Generate procedural terrain with erosion, hydrology, and biomes for my open-world game, with LOD clipmaps at runtime.", "should_trigger": false},
+  {"query": "Just draw me a C4 container diagram of this repo's services so I can paste it in a slide.", "should_trigger": false},
+  {"query": "Write a fibonacci function in Python and explain recursion.", "should_trigger": false},
+  {"query": "Fix this bug: my React dashboard re-renders too often and the chart flickers.", "should_trigger": false},
+  {"query": "Review this pull request for code style and test coverage.", "should_trigger": false},
+  {"query": "How do I configure a GitHub Actions workflow to run pytest on every push?", "should_trigger": false},
+  {"query": "My Kubernetes pods are crash-looping after the last deploy — help me debug the liveness probe config.", "should_trigger": false}
+]
