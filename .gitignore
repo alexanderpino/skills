@@ -3,5 +3,6 @@ __pycache__/
 *.py[cod]
 gauntlet/.gates.lock
 gauntlet-loop-workspace/
+spec-writer-workspace/
 .refinery/
 scratchpad/
