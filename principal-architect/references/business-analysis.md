@@ -54,12 +54,6 @@ of the general **house-style** discipline that applies to *every* document type 
 `references/house-style.md` and the `detect_doc_conventions.py` tool, which can infer the
 story format (Connextra/Gherkin) and mandatory sections automatically.
 
-**Known pre-detected format — I-Plan (RGN IT):** the house format lives in Jira, not repo
-files, so the detector tool can't find it. If the project is an I-Plan repo, skip detection
-and apply `references/house-formats/iplan-jira-stories.md` directly (project key, title
-format, section structure, component→role table, reusable story categories). For the wiki
-markup/REST mechanics underneath it, see the `rgn-jira-wiki-formatting` skill.
-
 1. **Find existing examples.** Search the repo and trackers for how the org already writes
    stories and acceptance criteria:
    - `**/*.feature` files → Gherkin/BDD is in use (Given/When/Then).

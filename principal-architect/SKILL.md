@@ -645,11 +645,6 @@ two competing entrances, is anything accumulating that the triage table forbids?
   criteria (Connextra, INVEST, Gherkin, BABOK), the traceability chain, and the **protocol to
   detect & conform to the company's house format** (or create one if absent). Read before
   writing any story or acceptance criteria.
-- `references/house-formats/iplan-jira-stories.md` — **pre-detected house format for I-Plan
-  (RGN IT)**: Jira project key, title format, section structure, component→role table, and
-  the reusable story categories for x-one integration epics. Apply directly for any I-Plan
-  repo instead of re-running house-style detection; pairs with the `rgn-jira-wiki-formatting`
-  skill for the underlying markup/API mechanics.
 - `references/house-style.md` — **detect & conform to the org's conventions for every document
   type** (mandatory sections, front-matter, ID schemes, formats, tone), with the
   `detect_doc_conventions.py` tool and CI enforcement. Read on any existing project before
