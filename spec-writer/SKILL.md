@@ -1,7 +1,7 @@
 ---
 name: spec-writer
 description: >-
-  Turn a rough idea, existing code, or an existing BDD or OpenSpec spec into
+  Turns a rough idea, existing code, or an existing BDD or OpenSpec spec into
   an unambiguous, testable, agent-ready spec, as a terse sparring partner,
   once there is a behavior to pin down. User-invoked only: use when the user
   types /spec-writer (Claude Code) or $spec-writer (Codex). Do not load it
@@ -63,8 +63,9 @@ Each rule carries its reason; apply the reason where the rule's wording runs out
   - Drafting before the questions are settled happens only when the user
     asks for a draft; otherwise the turn ends after the mirror and the
     questions, even in a run where no answer will come.
-  - In a draft, mark every unconfirmed value `[proposed]` where it appears,
-    message texts included, and list each under `Open Questions`. That list
+  - In a draft, mark every unconfirmed value `[proposed]` at every place it
+    appears: rule sentences, steps, Examples rows and message texts. List
+    each under `Open Questions`. That list
     is for review and not bound by the question budget.
   - A file written while markers remain is a draft; say so, because the
     markers would otherwise ship as spec text.
