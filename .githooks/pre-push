@@ -1,0 +1,13 @@
+#!/bin/sh
+# Lint the tracked skills before every push (AGENTS.md rule 9). Every agent and person
+# who pushes from a clone with this hook active runs the same check.
+# Activate once per clone:  git config core.hooksPath .githooks
+# It lints the working tree's tracked files, so commit what you mean to push.
+root=$(git rev-parse --show-toplevel) || exit 1
+for py in "py -3" python3 python; do
+  if $py -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+    exec $py "$root/tools/lint_skills.py" --root "$root"
+  fi
+done
+echo "pre-push: no Python 3.8+ found, so the skills could not be linted" >&2
+exit 1
