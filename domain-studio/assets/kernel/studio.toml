@@ -1,0 +1,34 @@
+# The studio's structure. Every key is explained in the domain-studio skill,
+# references/spec.md; assets/examples/firmware.studio.toml is a filled-in one.
+# Fill this in, then: validate, coverage, scaffold.
+
+schema = 1
+
+[studio]
+name = ""
+domain = ""                     # one sentence: what the project makes, and for whom
+collaboration = "ask-first"     # ask-first | scoped
+not_assessed = "NOT ASSESSED"
+index_budget_kb = 20
+listing_budget_kb = 16
+checkpoint = ".studio/session/active.md"
+config = "project.toml"
+
+[models]
+ladder = ["sonnet-medium", "sonnet-high", "opus-high"]   # lowest first: the escalation order
+
+[models.tier.sonnet-medium]
+model = "sonnet"
+effort = "medium"
+
+[models.tier.sonnet-high]
+model = "sonnet"
+effort = "high"
+
+[models.tier.opus-high]
+model = "opus"
+effort = "high"
+
+# [variants]  [[variants.row]]  [[knob]]  [[phase]]  [[agent]]  [[area]]
+# [[omitted]]  [[artefact]]  [[rule]]  [[gate]]  [[pack]]  [[doc]]  [[script]]  [[skill]]
+# [[protect]]  [[hook]]  [[assumption]]

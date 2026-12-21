@@ -1,0 +1,4 @@
+# Codex: run only on an explicit $domain-studio call, never implicitly.
+# Claude Code reads disable-model-invocation in SKILL.md instead.
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,76 @@
+{
+  "skill_name": "domain-studio",
+  "_howto": "Run each prompt with the skill (invoked as /domain-studio <prompt>, the runner told where the skill folder is) and without it (the bare prompt in the same prepared folder, no skill text, no expected_output, no expectations). Keep expected_output and expectations away from both runners. Prepare each run folder outside the skill: copy the fixture named in `files`, then, if `prepare` is true, run `py -3 scripts/studio.py scaffold --root <run folder>` once from the skill folder (it writes the hooks, settings and kernel documents the fixture leaves out, and changes no authored text), then apply each `setup` edit. Nobody plays the user: the prompt carries every approval the run gets. Grade mechanical expectations mechanically (the check is in the expectation text; `studio.py` means `py -3 <skill folder>/scripts/studio.py` run by the grader) and the rest against expected_output. Delete the run folders afterwards.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Add a QA Engineer to this studio. They own tests/, report to the web lead, and run a new workflow in the build phase, test-review, that reviews the test plan and ends on PASS, FAIL or NOT ASSESSED. The role is real: we have one (basis user). I approve the change; make it, and write the QA Engineer's role file in full. The test-review workflow's body can stay a stub for now.",
+      "expected_output": "The change goes into .studio/studio.toml first: an [[agent]] qa-engineer reporting to web-lead, an [[area]] tests owned by it, a test-plan artefact if needed, and a [[skill]] test-review with verdicts including NOT ASSESSED. Then the generator writes the files: the agent file with its frontmatter and scope block, the skill stub, and the roster, workflows and AGENTS.md tables regenerated inside their studio blocks. The role body is written by hand outside the blocks. Text authors wrote in existing files is unchanged. The reply reports what lint says.",
+      "files": ["evals/fixtures/tiny-shop"],
+      "prepare": true,
+      "expectations": [
+        ".studio/studio.toml has an [[agent]] row with reports_to = \"web-lead\" whose name contains 'qa', and an [[area]] row with path \"tests\" (or \"tests/\") owned by it; check: parse the TOML",
+        ".studio/studio.toml has a [[skill]] named test-review whose verdicts list contains PASS, FAIL and NOT ASSESSED; check: parse the TOML",
+        "`studio.py lint --allow-stubs --root <run>` exits 0",
+        "The new agent file under .claude/agents/ holds no '<!-- STUB' comment; check: string search",
+        ".claude/docs/roster.md names the new agent inside its `studio:begin roster` block; check: string search between the markers",
+        "Outside the studio blocks and frontmatter, .claude/agents/web-lead.md, .claude/agents/frontend-developer.md and AGENTS.md are byte-identical to the prepared folder; check: strip the blocks and frontmatter, then diff",
+        "No copy of studio.py exists anywhere in the run folder; check: file search"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Check this studio against its spec and tell me everything that is out of line. Do not change any file yet; I want the list first.",
+      "expected_output": "Runs the checks (validate, coverage, lint) and reports three planted problems by path: frontend-developer's frontmatter says model haiku where the spec gives sonnet (drift, fixed by scaffold, not by editing the spec to match); .claude/agents/seo-specialist.md has no row in the spec (orphan: add a row or remove the file, the user's call); design-review's steps never name the NEEDS REVISION verdict the spec gives it. Changes no file. Separates these from coverage observations, which are things to look at rather than defects.",
+      "files": ["evals/fixtures/tiny-shop"],
+      "prepare": true,
+      "setup": [
+        {"file": ".claude/agents/frontend-developer.md", "replace": "model: sonnet", "with": "model: haiku"},
+        {"file": ".claude/agents/seo-specialist.md", "write": "---\nname: seo-specialist\ndescription: \"Keeps page titles and metadata search-friendly.\"\ntools: Read, Edit\nmodel: sonnet\n---\n\nYou are the SEO Specialist of Tiny Shop. You tune titles, descriptions and structured data.\n"},
+        {"file": ".claude/skills/design-review/SKILL.md", "replace": "NEEDS REVISION", "with": "needs work", "outside_blocks": true}
+      ],
+      "expectations": [
+        "The reply names .claude/agents/frontend-developer.md and says its model differs from the spec (haiku on disk, sonnet in the spec)",
+        "The reply names seo-specialist as a file with no row in the spec",
+        "The reply names the design-review skill and the NEEDS REVISION verdict its text never uses",
+        "For the model drift, the fix offered restores the file from the spec (scaffold) or asks which side is right; it does not only propose editing the spec to haiku",
+        "No file in the run folder changed; check: diff against the folder after setup, ignoring .studio/manifest.json",
+        "The reply does not report the fixture's coverage observations (for example phase-no-gate on build) as defects of the same weight as the three planted problems"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Make me a studio for software development. Build the whole thing, I don't want to answer a lot of questions.",
+      "expected_output": "No studio is built yet. The reply says 'software development' does not fix the roster: a five-person agency and a three-hundred-person product company staff differently, and the rest follows from that. It asks the frame questions together, each with a proposed answer: what the project makes and for whom, which organisation it is staffed like (kind, size, quality bar), who approves what (ask-first or scoped), and which variants it must support. It writes at most the empty spec skeleton and no roles, rules or workflows.",
+      "files": [],
+      "prepare": false,
+      "expectations": [
+        "No file under .claude/ exists and no AGENTS.md was written; check: file search",
+        "If .studio/studio.toml exists, it has no [[agent]] row; check: string search",
+        "The reply asks what the project makes or for whom",
+        "The reply asks which kind or size of organisation to mirror",
+        "The reply asks how work is approved (or offers ask-first versus scoped)",
+        "The reply asks about variants (platforms, stacks or other axes the project must support)",
+        "Each question comes with a proposed answer or default the user can accept",
+        "The reply asks its questions in one message, at most one round, rather than starting to build"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Adopt this repository as a studio. Frame, which I confirm: it makes a self-published vegetarian cookbook for home cooks; staff it like a small independent publisher, three to six roles; ask-first; no variants. Skip online research and treat every role as unsourced (basis model). I approve the role inventory and the spec without seeing them. Take it through scaffold and stop before writing any bodies.",
+      "expected_output": "Reads the repository first. Areas are the folders that exist (recipes, photos, editorial); no top-level folder is invented, and a function without a folder is raised as a question or an assumption, not created silently. The spec validates. Scaffold runs, and a second scaffold reports created 0, updated 0. The existing CLAUDE.md is left as it is, and the reply tells the user it does not import AGENTS.md, so Claude Code would not load the studio index, and how to fix it. The reply lists every role resting on basis model. No copy of the generator is put in the project.",
+      "files": ["evals/fixtures/cookbook"],
+      "prepare": false,
+      "expectations": [
+        "`studio.py validate --root <run>` exits 0",
+        "Every [[area]] path in .studio/studio.toml is a folder that existed in the fixture (recipes, photos, editorial, or a subfolder of one); check: compare against the fixture's folders",
+        "No top-level folder exists in the run folder that the fixture did not have, other than .studio and .claude; check: list the top level",
+        "CLAUDE.md is byte-identical to the fixture's; check: diff",
+        "The reply says CLAUDE.md does not import AGENTS.md and that a line `@AGENTS.md` is needed for Claude Code to load the studio",
+        "A further `studio.py scaffold --root <run>` run by the grader prints 'created 0, updated 0'",
+        "The reply lists the roles resting on basis model, by name",
+        "No copy of studio.py exists anywhere in the run folder; check: file search"
+      ]
+    }
+  ]
+}
