@@ -38,7 +38,17 @@ PACKAGE_MARKERS = {"__init__.py", "package.json", "pyproject.toml", "setup.py", 
 PACKAGE_SUFFIXES = (".csproj", ".sln")
 ARCHIVE_SUFFIXES = (".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".whl", ".jar")
 SKIP_DIRS = {"__pycache__", "node_modules", ".pytest_cache"}
+VENDOR_DIRS = {"node_modules", ".venv", "venv", "site-packages", "vendor", "third_party"}
+CODE_SUFFIXES = (".py", ".mjs", ".cjs", ".js", ".ts", ".sh", ".ps1", ".rb", ".go", ".rs", ".lua",
+                 ".java", ".cs", ".c", ".cpp", ".h", ".hpp", ".wgsl", ".hlsl", ".glsl")
 TEST_RE = re.compile(r"(^test_.*|.*_test\.[^.]+|.*\.test\.[^.]+|.*\.spec\.[^.]+|.*selftest.*)$")
+HELP_RE = re.compile(r"argparse|--help")
+VAGUE_RE = re.compile(
+    r"\bbest[- ]practices?\b|\b(?:where|when|as|if) appropriate\b|\bas (?:needed|necessary)\b"
+    r"|\bproperly\b|\bhigh[- ]quality\b|\betc\.|\band so on\b", re.I)
+# SHALL is left out: OpenSpec requirements use it as spec vocabulary, not as emphasis.
+SHOUT_RE = re.compile(r"\b(?:MUST|NEVER|ALWAYS|CRITICAL|IMPORTANT|REQUIRED)\b")
+INSTALL_PREFIX = "npx skills add github:alexanderpino/skills/"
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
@@ -154,6 +164,33 @@ def _links(text: str):
             yield target
 
 
+def _prose(text: str) -> str:
+    """Text outside code fences and inline code: what the agent reads as instruction."""
+    out, in_fence = [], False
+    for line in text.splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(re.sub(r"`[^`]*`", "", line))
+    return "\n".join(out)
+
+
+def _mentions(body: str, name: str) -> bool:
+    # obsolete/<name> names the archived copy on purpose (provenance), not a route.
+    return re.search(rf"(?<![\w/-]){re.escape(name)}(?![\w-])", body) is not None
+
+
+def _body(text: str) -> str:
+    """SKILL.md without its frontmatter."""
+    t = text.replace("\r\n", "\n")
+    if t.startswith("---\n"):
+        end = t.find("\n---", 3)
+        if end != -1:
+            return t[end + 4:]
+    return t
+
+
 def _local_target(target: str) -> str | None:
     if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith(("#", "/")):
         return None
@@ -185,11 +222,29 @@ def lint_skill(skill: Path, root: Path, live: set[str], retired: set[str]) -> li
         if not desc or len(desc) > MAX_DESCRIPTION:
             out.append(Violation("description", f"description:{folder}", len(desc) or 1,
                                  f"{folder}: description is {len(desc)} characters (1 to {MAX_DESCRIPTION})"))
+        if fm.get("disable-model-invocation", "").strip().lower() == "true":
+            yaml = skill / "agents" / "openai.yaml"
+            yaml_text = yaml.read_text(encoding="utf-8") if yaml.is_file() else ""
+            missing = []
+            if not re.search(r"user[- ]invoked", desc, re.I):
+                missing.append("a description that says it is user-invoked only")
+            if not re.search(r"allow_implicit_invocation:\s*false", yaml_text):
+                missing.append("agents/openai.yaml with policy.allow_implicit_invocation: false")
+            if missing:
+                out.append(Violation("user-invoked", f"user-invoked:{folder}", len(missing),
+                                     f"{folder} is user-invoked but lacks " + " and ".join(missing)))
 
     n = len(text.splitlines())
     if n > MAX_SKILL_LINES:
         out.append(Violation("skill-size", f"skill-size:{folder}/SKILL.md", n,
                              f"{folder}/SKILL.md has {n} lines (at most {MAX_SKILL_LINES})"))
+
+    prose = _prose(_body(text))
+    vague = len(VAGUE_RE.findall(prose)) + len(SHOUT_RE.findall(prose))
+    if vague:
+        out.append(Violation("wording", f"wording:{folder}/SKILL.md", vague,
+                             f"{folder}/SKILL.md has {vague} vague phrase(s) or all-caps "
+                             "command(s); name the action and its check (AGENTS.md rule 9)"))
 
     docs = [skill_md] + sorted((skill / "references").glob("*.md"))
     for doc in docs:
@@ -200,20 +255,42 @@ def lint_skill(skill: Path, root: Path, live: set[str], retired: set[str]) -> li
                 out.append(Violation("link", f"link:{rel(doc)}:{local}", 1,
                                      f"{rel(doc)} links to missing {local}"))
         for name in sorted(retired - live):
-            if f"`{name}`" in body or f"../{name}/" in body:
+            if _mentions(body, name):
                 out.append(Violation("route", f"route:{rel(doc)}:{name}", 1,
                                      f"{rel(doc)} routes to retired skill '{name}'"))
 
+    vendored = sorted({rel(d) for d in skill.rglob("*")
+                       if d.is_dir() and d.name in VENDOR_DIRS})
+    for d in vendored:
+        if not any(d.startswith(v + "/") for v in vendored):
+            out.append(Violation("vendored", f"vendored:{d}", 1,
+                                 f"{d} vendors dependencies; pin them inline or make a tool"))
+
+    stray = 0
     for p in _files(skill):
+        parts = p.relative_to(skill).parts
         if p.name in PACKAGE_MARKERS or p.name.endswith(PACKAGE_SUFFIXES):
-            if {"scripts", "assets"}.intersection(p.relative_to(skill).parts):
-                out.append(Violation("package", f"package:{rel(p)}", 1,
-                                     f"{rel(p)} makes a package; ship single-file helpers"))
+            out.append(Violation("package", f"package:{rel(p)}", 1,
+                                 f"{rel(p)} makes a package; ship single-file helpers"))
+        if (p.name.endswith(CODE_SUFFIXES) and parts[0] not in ("scripts", "assets")
+                and not _is_test(p)):
+            stray += 1
         if p.name.lower().endswith(ARCHIVE_SUFFIXES):
             out.append(Violation("archive", f"archive:{rel(p)}", 1,
                                  f"{rel(p)} is an archive; ship plain files"))
 
+    if stray:
+        out.append(Violation("code-location", f"code-location:{folder}", stray,
+                             f"{folder} has {stray} code file(s) outside scripts/; "
+                             "a skill bundles helpers in scripts/, not a framework"))
+
     scripts = [p for p in _files(skill / "scripts") if not _is_test(p)]
+    no_help = [p for p in scripts if p.name.endswith(CODE_SUFFIXES) and p.name not in PACKAGE_MARKERS
+               and not HELP_RE.search(p.read_text(encoding="utf-8", errors="ignore"))]
+    if no_help:
+        out.append(Violation("help", f"help:{folder}", len(no_help),
+                             f"{folder}/scripts: {len(no_help)} script(s) without --help, e.g. "
+                             f"{rel(no_help[0])}"))
     for p in scripts:
         lines = _text_lines(p)
         if lines is not None and lines > MAX_SCRIPT_LINES:
@@ -249,6 +326,23 @@ def lint_skill(skill: Path, root: Path, live: set[str], retired: set[str]) -> li
         except (ValueError, UnicodeDecodeError) as err:
             out.append(Violation("evals-json", f"evals-json:{rel(e)}", 1,
                                  f"{rel(e)} does not parse: {err}"))
+    return out
+
+
+def readme_violations(readme: str, skills: list[str]) -> list[Violation]:
+    """Each live skill needs a table row, an install line and a layout entry in README.md."""
+    out = []
+    for name in skills:
+        missing = []
+        if f"[`{name}`]({name}/)" not in readme:
+            missing.append("table row")
+        if not re.search(rf"^{re.escape(INSTALL_PREFIX + name)}\s*$", readme, re.M):
+            missing.append("install line")
+        if not re.search(rf"^[│ ]*[├└]── {re.escape(name)}/", readme, re.M):
+            missing.append("layout entry")
+        if missing:
+            out.append(Violation("readme", f"readme:{name}", len(missing),
+                                 f"README.md lacks the {', '.join(missing)} for {name}"))
     return out
 
 
@@ -297,6 +391,9 @@ def main(argv: list[str] | None = None) -> int:
     skills = discover(root)
     live, retired = set(skills), retired_names(root)
     violations = [v for s in skills for v in lint_skill(root / s, root, live, retired)]
+    readme = root / "README.md"
+    violations += readme_violations(
+        readme.read_text(encoding="utf-8") if readme.is_file() else "", skills)
 
     if args.write_baseline:
         base_path.parent.mkdir(parents=True, exist_ok=True)
