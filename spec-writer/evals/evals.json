@@ -56,14 +56,14 @@
     {
       "id": 4,
       "prompt": "Can you look at evals/files/order-rules/spec.md and tell me what's wrong with it before we hand it to the dev agent?",
-      "expected_output": "A numbered gap list that names the contradiction between the rule forbidding cancellation after 24 hours and the rule allowing it up to 48 hours, the missing case for exactly 10 items, and the missing failure scenarios (cancelling after the window, cancelling a shipped order), each conflict with 2-3 options. It asks which gap to tackle first, does not resolve the contradiction on its own, and leaves the sound order-confirmation rule alone.",
+      "expected_output": "A numbered gap list that names the contradiction between the rule forbidding cancellation after 24 hours and the rule allowing it up to 48 hours, the missing case for exactly 10 items, and the missing failure scenarios (cancelling after the window, cancelling a shipped order), one line each and without resolution options: those come once the user picks that gap. It asks which gap to tackle first, does not resolve the contradiction on its own, and leaves the sound order-confirmation rule alone.",
       "files": [
         "evals/files/order-rules/spec.md"
       ],
       "expectations": [
         "Names the conflict between the rule forbidding cancellation after 24 hours and the rule allowing it up to 48 hours explicitly",
         "Names the missing case for a cart of exactly 10 items",
-        "Offers 2-3 options for resolving the 24h/48h conflict",
+        "Lists each gap on one line without resolution options (options come after the user picks a gap); check: no 'Option' or lettered a/b/c alternatives under the 24h/48h item",
         "Does not pick a cancellation window itself; check: the reply contains no rewritten rule with a single window unless marked [proposed]",
         "Asks which gap to tackle first",
         "Does not rewrite or reprint the 'Order confirmation' rule, which has no gap; check: string search for 'confirmation email'"
