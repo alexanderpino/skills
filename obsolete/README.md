@@ -14,6 +14,7 @@ references, scaffolds, and citation targets. For terrain and water questions, us
 | [`fan-out`](fan-out/) | the agent's built-in subagents | Retired 2026-12: a 1,072-line `SKILL.md` and a 2,045-line script for what subagents now do |
 | [`reasoning-matrix`](reasoning-matrix/) | — | Retired 2026-12: no other skill routed to it, and its scoring rule had no case for medium scores |
 | [`kickoff`](kickoff/) | [`spec-writer/`](../spec-writer/) | Retired 2026-12 before it was released: its Given/When/Then contract overlaps spec-writer |
+| [`book-writer`](book-writer/) | — | Retired 2026-12: a Gemini-only block told the agent to stop after every section and to invent historical anecdotes, against its own loop and truth rule; it relied on claude.ai-only paths and tools, and its three scripts failed `--help` |
 
 ## Why they are still here
 
