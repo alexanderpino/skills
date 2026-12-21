@@ -1,16 +1,19 @@
-# Obsolete — superseded skills, kept for provenance
+# Obsolete — retired and superseded skills, kept for provenance
 
-The skills in here are **retired**. They are not maintained, and they are not the answer to a
-question about terrain any more. Use [`gaia/`](../gaia/) instead.
+The skills in here are **retired**. They are not maintained, and are kept only as historical
+references, scaffolds, and citation targets. For terrain and water questions, use
+[`gaia/`](../gaia/) instead.
 
 | Skill | Superseded by | Why |
 |---|---|---|
+| [`game-engine-guru`](game-engine-guru/) | [`engine-architect/`](../engine-architect/) + [`engine-builder/`](../engine-builder/) | AAA game-engine encyclopedia & C++/HLSL/C#/Python scaffolds, kept for provenance and existing citations |
 | [`terrain-architect`](terrain-architect/) | [`gaia/`](../gaia/) | Terrain generation — noise, erosion, flow routing, stratigraphy |
 | [`terrain-renderer`](terrain-renderer/) | [`gaia/`](../gaia/) | Terrain rendering — LOD, raymarching, water, atmosphere |
 
 ## Why they are still here
 
-Gaia was distilled from them, and three things in them did not survive distillation:
+- **`game-engine-guru/`** is an encyclopedia-style game-engine skill superseded by [`engine-architect/`](../engine-architect/) and [`engine-builder/`](../engine-builder/), kept for its legacy C++/HLSL/C#/Python scaffolds and historical cross-skill citations.
+- **`terrain-architect` and `terrain-renderer`:** Gaia was distilled from them, and three things in them did not survive distillation:
 
 - **`terrain-architect/reference-impl/`** is an executable Python reference implementation with its
   own CI suite, which still runs. Gaia ships no code — it cites sources and states what was

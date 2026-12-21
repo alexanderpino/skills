@@ -1,0 +1,101 @@
+{
+  "skill_name": "engine-architect",
+  "invocation": "model-invocable: description decides autonomous activation for engine architecture, feasibility pruning, brownfield auditing, and ADRs",
+  "expectations": {
+    "load": "Activate engine-architect and run the applicable entry mode (Greenfield, Brownfield Audit, or ADR Evolution).",
+    "do not load": "Do not activate engine-architect; route to the fitting sibling skill or answer directly without emitting .engine/.",
+    "decline": "Explicitly invoked on out-of-scope work; decline generating .engine/ or source edits and answer or redirect concisely."
+  },
+  "cases": [
+    {
+      "request": "We're spinning up our own in-house 2D renderer and simulation stack in C++23 + SDL_GPU for a 10-month metroidvania project—how should we structure modules and milestones?",
+      "invoked": null,
+      "expect": "load",
+      "why": "Paraphrased greenfield engine architecture pitch without using 'custom engine' keyword."
+    },
+    {
+      "request": "Can a 2-person team realistically build our own 3D open-world tech with VSM and RTGI in a year?",
+      "invoked": null,
+      "expect": "load",
+      "why": "Paraphrased feasibility and subsystem pruning request within engine-architect scope."
+    },
+    {
+      "request": "Review our game codebase's module dependencies and include tree—renderer and gameplay state keep tangling before we add chunk streaming.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Paraphrased brownfield engine architectural audit."
+    },
+    {
+      "request": "We're three months into building our engine and want to replace Box2D with a deterministic fixed-point solver; check module/budget blast radius and record the decision.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Paraphrased mid-build architectural ADR evolution."
+    },
+    {
+      "request": "Custom engine from scratch in Zig for a 2D platformer, solo dev, 8 months.",
+      "invoked": null,
+      "expect": "load",
+      "why": "Non-default language engine pitch requiring stack ADR + pruning."
+    },
+    {
+      "request": "Implement M1 from .engine/roadmap.md: write the CMake target and job system C++ classes.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Engine code implementation is excluded; belongs to engine-builder."
+    },
+    {
+      "request": "Fix this Unity C# MonoBehaviour null reference when loading my scene.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Off-the-shelf Unity gameplay scripting is explicitly excluded."
+    },
+    {
+      "request": "In Unreal Engine 5 C++, why isn't my UCharacterMovementComponent replicating jumps properly?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Unreal Engine gameplay C++ troubleshooting is out of scope."
+    },
+    {
+      "request": "How should I structure a player movement state machine in Godot 4 GDScript?",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Godot gameplay scripting is explicitly excluded."
+    },
+    {
+      "request": "Explain what a frustum plane equation is conceptually for an intro graphics exam.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Textbook Q&A with no engine design pitch or repository must be answered directly without loading .engine/ workflow."
+    },
+    {
+      "request": "Derive the multi-scattering GGX energy compensation term and OpenPBR coat weight blending equations.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "BRDF/BSDF shader math belongs to physically-based-rendering."
+    },
+    {
+      "request": "Implement FFT ocean wave spectrum synthesis and GPU hydraulic thermal erosion.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Heightfield terrain and wave/shallow-water algorithms belong to gaia."
+    },
+    {
+      "request": "Design an enterprise microservices cloud architecture and AWS landing zone HLD with STRIDE threat model.",
+      "invoked": null,
+      "expect": "do not load",
+      "why": "Non-game enterprise architecture belongs to principal-architect, not engine-architect."
+    },
+    {
+      "request": "My Unity C# inventory script throws NullReferenceException on Start().",
+      "invoked": true,
+      "expect": "decline",
+      "why": "Explicitly invoked on off-the-shelf Unity gameplay scripting; refuse .engine/ and answer concisely."
+    },
+    {
+      "request": "Fix the segfault in src/rhi/vulkan_swapchain.cpp on window resize.",
+      "invoked": true,
+      "expect": "decline",
+      "why": "Explicitly invoked on C++ source bugfix; refuse source edits and redirect to engine-builder."
+    }
+  ]
+}

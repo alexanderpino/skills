@@ -10,7 +10,8 @@ no packaging or build step.
 
 | Skill | Area | What it does |
 | --- | --- | --- |
-| [`game-engine-guru`](game-engine-guru/) | Game engine architecture | Definitive AAA game-engine-development master skill to 2026 production standards: engine architecture, rendering (Adaptive GBuffer, OpenPBR), ECS, job/fiber systems, memory allocators, physics, animation, audio, networking, asset pipelines, editor tooling, profiling, console, and modern C++23/26. Routes material/BRDF math to `physically-based-rendering`. |
+| [`engine-architect`](engine-architect/) | Game engine architecture | Principled architectural designer and scope gatekeeper for custom game engines—from modern 2D indie games to 2027 3D AAA renderers and open-world engines. Enforces one-way module DAGs, DOD/SOLID boundaries, fixed-step determinism, feasibility pushback, brownfield auditing, ADRs with exit ramps, and stdlib contract validation (`.engine/`). |
+| [`engine-builder`](engine-builder/) | Game engine implementation | Contract-first milestone implementer and verifier for custom game engines (2D indie through 2027 3D AAA). Enforces Red-to-Green vertical slices, architecture escalation back to `engine-architect`, branch-loaded runtime/shader/streaming/C-ABI trap checks, and profile-aware stdlib verification (`verify_milestone.py`). |
 | [`physically-based-rendering`](physically-based-rendering/) | Graphics / rendering | Expert knowledge of physically based rendering (PBR) and photorealistic image synthesis across offline path tracing and real-time rasterization. |
 | [`book-writer`](book-writer/) | Book Writing | Write full-length fiction and non-fiction books through a reusable author persona, with the full apparatus of a real book (figures, citations, footnotes, TOC, index) and a research/fact-check workflow. |
 | [`principal-architect`](principal-architect/) | Architecture & business analysis | Master enterprise/solution/software architecture skill: consult and maintain living architecture docs (PRD/HLD/SD/SAD/AD, ADRs, user stories) as a gate around planning and code changes. Runs each change through an OpenSpec-style consult → propose → apply → verify → archive workflow (`/arch-*` commands), with the state held by a stdlib CLI so work resumes across sessions and triage, conflicts and verification are enforced mechanically. A decided change hands over to OpenSpec or spec-kit (`/arch-handoff`): the ISO 29148 drivers, 25010 quality scenarios, Gherkin acceptance criteria, ADRs and TOGAF principles are rendered into their artifacts, every line traced back, gaps marked rather than invented. Conforms to ISO/IEC/IEEE 42010, 25010, 29148; uses TOGAF 10, ArchiMate 3.2, C4, arc42, with STRIDE/OWASP threat models, FinOps estimates, and Architecture-as-Code CI. Reaches below the container boundary too: kernel and OS structure, isolation from containers to confidential VMs, embedded/RTOS and safety-critical design, network topology and segmentation (incl. post-quantum readiness), cloud landing zones, failure domains and exit, and platform end-of-support planning. |
@@ -28,6 +29,12 @@ install only the ones you need.
 
 ### Superseded
 
+`game-engine-guru` is **retired** and now lives under [`obsolete/game-engine-guru/`](obsolete/game-engine-guru/).
+It is superseded by [`engine-architect`](engine-architect/) (design, pruning, feasibility, `.engine/` contract)
+and [`engine-builder`](engine-builder/) (contract-first milestone implementation and verification),
+and is kept rather than deleted for provenance, legacy scaffolds, and historical cross-skill citations;
+see [`obsolete/README.md`](obsolete/README.md).
+
 `terrain-architect` and `terrain-renderer` are **retired** and now live under
 [`obsolete/`](obsolete/). Both are superseded by [`gaia`](gaia/), which was distilled from them and
 grades every source with a provenance tier. They are kept rather than deleted because
@@ -42,7 +49,8 @@ which installs a skill straight into the agent that's running:
 
 ```bash
 # Install a skill by pointing at its directory in this repo
-npx skills add github:alexanderpino/skills/game-engine-guru
+npx skills add github:alexanderpino/skills/engine-architect
+npx skills add github:alexanderpino/skills/engine-builder
 npx skills add github:alexanderpino/skills/physically-based-rendering
 npx skills add github:alexanderpino/skills/book-writer
 npx skills add github:alexanderpino/skills/principal-architect
@@ -79,10 +87,18 @@ directly.
 
 ```
 skills/
-├── game-engine-guru/                  # unpacked, reviewable skill
-│   ├── SKILL.md                       # router + core mental model
-│   ├── references/                    # load-on-demand deep dives
-│   └── assets/                        # copy-paste scaffolds (C++, C#, Python, HLSL)
+├── engine-architect/                  # custom game engine architect (2D indie -> 2027 3D AAA)
+│   ├── SKILL.md                       # workflow router, modes, hard invariants, completion criteria
+│   ├── references/                    # branch-loaded matrices, invariants, 2D/3D patterns, brownfield/feasibility
+│   ├── assets/                        # .engine/profile.json schema + ADR template
+│   ├── scripts/                       # stdlib contract validator + host probe + unit tests
+│   └── evals/                         # trigger + behavior evals
+├── engine-builder/                    # contract-driven custom engine implementer (2D indie -> 2027 3D AAA)
+│   ├── SKILL.md                       # milestone workflow router, escalation gate, verification criteria
+│   ├── references/                    # branch-loaded loop, gates, core-sim, rendering, streaming/C-ABI traps
+│   ├── assets/                        # verification receipt JSON schema
+│   ├── scripts/                       # profile-aware layer/shader/hygiene/gate verifier + unit tests
+│   └── evals/                         # trigger + behavior evals
 ├── physically-based-rendering/        # unpacked, reviewable skill
 │   ├── SKILL.md                       # router + core mental model
 │   └── references/                    # load-on-demand deep dives
@@ -133,6 +149,7 @@ skills/
 │   ├── registers/                     # what was measured, what went wrong, which guards hold
 │   └── scripts/                       # check.py (the guard), index.py, requote.py
 └── obsolete/                         # retired, superseded — kept for provenance
+    ├── game-engine-guru/              # superseded by engine-architect/ and engine-builder/
     ├── terrain-architect/             # superseded by gaia/ — keeps the executable reference-impl
     └── terrain-renderer/              # superseded by gaia/
 ```

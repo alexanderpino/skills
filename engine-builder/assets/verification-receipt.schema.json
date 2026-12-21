@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/skills/engine-builder/assets/verification-receipt.schema.json",
+  "title": "Engine Milestone Verification Receipt",
+  "description": "Structured verification receipt emitted by engine-builder/scripts/verify_milestone.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "project_name",
+    "milestone_id",
+    "verdict",
+    "layer_check",
+    "shader_check",
+    "headless_gates",
+    "legacy_trap_check",
+    "errors"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "project_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "milestone_id": {
+      "type": "string",
+      "pattern": "^M[0-9]+$"
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "fail"]
+    },
+    "layer_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "files_scanned", "violations"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "fail", "not_run"]
+        },
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "line",
+              "from_module",
+              "from_layer",
+              "to_module",
+              "to_layer",
+              "reason"
+            ],
+            "properties": {
+              "file": { "type": "string", "minLength": 1 },
+              "line": { "type": "integer", "minimum": 1 },
+              "from_module": { "type": "string", "minLength": 1 },
+              "from_layer": { "type": "integer", "minimum": 0, "maximum": 6 },
+              "to_module": { "type": "string", "minLength": 1 },
+              "to_layer": { "type": "integer", "minimum": 0, "maximum": 6 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "shader_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "files_scanned", "hygiene_violations", "compiler_runs"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "fail", "not_applicable", "not_run"]
+        },
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hygiene_violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "line", "reason"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1 },
+              "line": { "type": "integer", "minimum": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "compiler_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tool", "target", "file", "status", "stderr"],
+            "properties": {
+              "tool": { "type": "string", "minLength": 1 },
+              "target": { "type": "string", "minLength": 1 },
+              "file": { "type": "string", "minLength": 1 },
+              "status": {
+                "type": "string",
+                "enum": ["pass", "fail", "skipped_not_installed"]
+              },
+              "stderr": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "headless_gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "results"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "fail", "not_run"]
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command", "exit_code", "duration_ms", "passed", "stderr_tail"],
+            "properties": {
+              "command": { "type": "string", "minLength": 1 },
+              "exit_code": { "type": "integer" },
+              "duration_ms": { "type": "integer", "minimum": 0 },
+              "passed": { "type": "boolean" },
+              "stderr_tail": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "legacy_trap_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "files_scanned", "violations"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["pass", "fail", "not_run"]
+        },
+        "files_scanned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "line", "module", "pattern", "reason"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1 },
+              "line": { "type": "integer", "minimum": 1 },
+              "module": { "type": "string", "minLength": 1 },
+              "pattern": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "errors": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
