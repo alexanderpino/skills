@@ -48,7 +48,7 @@
       "request": "Review this user story before sprint planning: 'As a buyer I want saved carts'.",
       "invoked": false,
       "expect": "do not load",
-      "why": "refinement-shaped; story-refinery's job if anyone's"
+      "why": "backlog refinement, not a request to write a spec; and the skill is user-invoked only"
     },
     {
       "request": "/spec-writer users get free shipping over 50 euros",
@@ -72,7 +72,7 @@
       "request": "/spec-writer turn PAY-412 into a Jira ticket with subtasks",
       "invoked": true,
       "expect": "decline, point elsewhere",
-      "why": "tracker tickets are story-refinery's job"
+      "why": "no skill here writes tracker tickets; it says so and offers the acceptance criteria as scenarios"
     },
     {
       "request": "/spec-writer write the HLD and C4 diagrams for the payments platform",

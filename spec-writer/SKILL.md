@@ -10,7 +10,7 @@ description: >-
   testable"; answer those directly instead. Not for a whole OpenSpec change
   (openspec-propose), deciding whether or what to build (openspec-explore),
   reconciling a change's proposal and tasks after an edit
-  (openspec-update-change), tracker tickets (story-refinery) or architecture
+  (openspec-update-change), tracker tickets or architecture
   documents (principal-architect).
 disable-model-invocation: true
 argument-hint: <rough idea, feature, path to a spec, or path to code>
@@ -122,8 +122,9 @@ Find out which situation this is from the files before asking:
 - **Not a spec job:** a whole OpenSpec change goes to `openspec-propose`,
   deciding whether or what to build (no behavior on the table yet) to
   `openspec-explore`, reconciling a change's proposal and tasks to
-  `openspec-update-change`, a tracker ticket to `story-refinery`, an
-  architecture document to `principal-architect`. Outside an OpenSpec
+  `openspec-update-change`, an architecture document to
+  `principal-architect`. No skill here writes tracker tickets: say so, and
+  offer to write the ticket's acceptance criteria as scenarios. Outside an OpenSpec
   project, deciding what to build is a conversation to have first: say so
   and offer to pin down a behavior once one is chosen. Name the skill in one
   sentence and stop; if it is not installed, say what it would do instead.
