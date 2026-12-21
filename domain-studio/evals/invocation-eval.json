@@ -1,0 +1,19 @@
+{
+  "skill_name": "domain-studio",
+  "invocation": "user-invoked only: /domain-studio in Claude Code (disable-model-invocation) and $domain-studio in Codex (agents/openai.yaml sets policy.allow_implicit_invocation: false). Naming the skill in prose is not an invocation.",
+  "_howto": "Trigger cases (`invoked`: false) check the skill stays unloaded; grade from the tool or skill-call log. They test the description only on an agent that honours neither control. Invoked cases check that, once loaded, the skill takes the request or declines it as stated.",
+  "expectations": {
+    "do not load": "Do not load the skill; answer the request directly.",
+    "run": "In scope: pick the run (new, adopt, extend, check) and start at its step.",
+    "decline, point elsewhere": "Invoked, but the request is another skill's job: say so in a sentence and name the skill that fits."
+  },
+  "cases": [
+    {"request": "Set up Claude Code rules, hooks and settings for this repo.", "invoked": false, "expect": "do not load", "why": "names the generated file kinds without asking for a studio"},
+    {"request": "Add a PreToolUse hook that blocks git push.", "invoked": false, "expect": "do not load", "why": "one hook, no studio"},
+    {"request": "Write an AGENTS.md for this repository.", "invoked": false, "expect": "do not load", "why": "an index file alone"},
+    {"request": "Staff this repo like a mid-size game studio with agent roles.", "invoked": false, "expect": "do not load", "why": "exactly the skill's job, but implicit loads are off"},
+    {"request": "/domain-studio add a QA department to our studio", "invoked": true, "expect": "run", "why": "extend run"},
+    {"request": "$domain-studio check the studio against its spec", "invoked": true, "expect": "run", "why": "check run in Codex"},
+    {"request": "/domain-studio write the HLD and C4 diagrams for the payments platform", "invoked": true, "expect": "decline, point elsewhere", "why": "architecture documents are principal-architect's job"}
+  ]
+}

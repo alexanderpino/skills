@@ -1,0 +1,8 @@
+# The {{hint}} in stubs/skill.md, by skill kind: what the steps of that kind must cover.
+setup = "what it asks, what it writes to the config file, and what it never overwrites"
+authoring = "how the artefact is written section by section, and who approves each section"
+review = "what is read, each check, and how findings map to the verdict"
+gate = "the evidence each verdict needs, and that the stage only moves on the user's word"
+pipeline = "the order the agents run in, what each hands to the next, and what runs in parallel"
+planning = "the inputs, how work is sized and ordered, and the plan's format"
+utility = "the one job it does and its output"

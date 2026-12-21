@@ -1,0 +1,220 @@
+# A small, complete spec: a studio for sensor firmware. It shows every table
+# once. A real studio has the same tables with many more rows.
+
+schema = 1
+
+[studio]
+name = "Weather Station Firmware"
+domain = "Firmware for a solar-powered weather station, built by a small embedded team."
+collaboration = "ask-first"
+not_assessed = "NOT ASSESSED"
+index_budget_kb = 20
+listing_budget_kb = 16
+checkpoint = ".studio/session/active.md"
+config = "project.toml"
+
+[models]
+ladder = ["sonnet-medium", "opus-high"]
+
+[models.tier.sonnet-medium]
+model = "sonnet"
+effort = "medium"
+
+[models.tier.opus-high]
+model = "opus"
+effort = "high"
+
+[variants]
+axis = "board"
+columns = ["code_root", "test_root", "build", "test"]
+
+[[variants.row]]
+name = "esp32"
+code_root = "firmware"
+test_root = "firmware/test"
+build = "idf.py build"
+test = "idf.py test"
+
+[[variants.row]]
+name = "stm32"
+code_root = "src"
+test_root = "tests"
+build = "cmake --build build"
+test = "ctest --test-dir build"
+
+[[knob]]
+key = "rigor"
+values = ["light", "standard", "full"]
+default = "standard"
+writer = "start"
+effect = "How much process every workflow enforces."
+
+[[phase]]
+id = "design"
+name = "Design"
+exit_gate = "design-gate"
+
+[[phase]]
+id = "build"
+name = "Build"
+exit_gate = ""
+
+[[agent]]
+name = "product-director"
+title = "Product Manager"
+basis = "user"
+tier = 1
+department = "direction"
+reports_to = ""
+decides = "what the product does and for whom"
+model_tier = "opus-high"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Agent"]
+description = "Owns what the weather station does and why; settles product conflicts."
+
+[[agent]]
+name = "technical-director"
+title = "Engineering Manager"
+basis = "user"
+tier = 1
+department = "direction"
+reports_to = ""
+decides = "how it is built"
+model_tier = "opus-high"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "Agent"]
+description = "Owns the firmware architecture and the power budget; settles technical conflicts."
+
+[[agent]]
+name = "firmware-lead"
+title = "Lead Embedded Software Engineer"
+basis = "source:docs/reference/roles/embedded-team.md"
+tier = 2
+department = "firmware"
+reports_to = "technical-director"
+model_tier = "opus-high"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "Agent"]
+description = "Leads firmware work; assigns driver and application tasks and reviews them."
+
+[[agent]]
+name = "driver-engineer"
+title = "Device Driver Engineer"
+basis = "model"
+tier = 3
+department = "firmware"
+reports_to = "firmware-lead"
+model_tier = "sonnet-medium"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+max_turns = 20
+description = "Writes and tests sensor and bus drivers."
+
+[[agent]]
+name = "esp-idf-specialist"
+title = "ESP-IDF Engineer"
+basis = "model"
+tier = 3
+department = "firmware"
+reports_to = "firmware-lead"
+when = "board=esp32"
+model_tier = "sonnet-medium"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+description = "Knows ESP-IDF APIs, partitions and sleep modes."
+
+[[area]]
+path = "design"
+holds = "Design documents"
+owner = "product-director"
+
+[[area]]
+path = "{code_root}"
+holds = "Firmware source"
+owner = "firmware-lead"
+
+[[artefact]]
+id = "design-doc"
+name = "Design document"
+path = "design/*.md"
+phase = "design"
+owner = "product-director"
+sections = ["Overview", "Requirements", "Power budget", "Acceptance criteria"]
+basis = "model"
+
+[[rule]]
+name = "driver-code"
+paths = ["{code_root}/drivers/**"]
+owner = "driver-engineer"
+summary = "Drivers never block, and every bus error is returned."
+basis = "user"
+
+[[gate]]
+id = "design-gate"
+owner = "technical-director"
+decides = "Is the design buildable within the power budget?"
+verdicts = ["PASS", "CONCERNS", "FAIL", "NOT ASSESSED"]
+
+[[skill]]
+name = "start"
+kind = "setup"
+phase = ""
+agents = []
+reads = ["board"]
+invocation = "model"
+description = "Sets up the project: board and process weight. Use on a fresh project."
+
+[[skill]]
+name = "design-doc"
+kind = "authoring"
+phase = "design"
+agents = ["product-director"]
+produces = ["design-doc"]
+reads = ["rigor"]
+packs = ["sensors"]
+invocation = "user"
+description = "Writes a design document section by section."
+
+[[skill]]
+name = "design-review"
+kind = "review"
+phase = "design"
+agents = ["firmware-lead"]
+gates = ["design-gate"]
+consumes = ["design-doc"]
+reads = ["rigor"]
+verdicts = ["APPROVED", "NEEDS REVISION", "NOT ASSESSED"]
+invocation = "user"
+description = "Reviews a design document and runs the design gate."
+
+[[pack]]
+set = "sensors"
+name = "barometric-pressure"
+summary = "Defaults for a pressure sensor: sampling rate, oversampling, sleep between reads."
+owner = "driver-engineer"
+basis = "source:docs/reference/packs/bme280-datasheet.md"
+
+[[doc]]
+name = "power-budget-practice"
+topic = "How embedded teams measure and report a power budget."
+owner = "technical-director"
+basis = "model"
+
+[[script]]
+name = "build-status"
+language = "sh"
+purpose = "Reports whether the last build ran and what it printed."
+used_by = ["design-review"]
+
+[[omitted]]
+title = "Hardware Test Technician"
+reason = "Works on a bench with instruments; the user supplies measurements as input to design-review."
+
+[[protect]]
+paths = [".claude/settings.json", ".claude/studio/**"]
+message = "Generated from .studio/studio.toml: change the spec and run scaffold."
+
+[[hook]]
+name = "validate-build"
+event = "PostToolUse"
+matcher = "Write|Edit"
+purpose = "After a driver changes, remind that the build has not been run."
+
+[[assumption]]
+claim = "ESP-IDF 5.x is the SDK in use."
+basis = "model"

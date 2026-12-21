@@ -1,0 +1,120 @@
+# Tiny Shop: a small web shop built by a four-person web agency.
+
+schema = 1
+
+[studio]
+name = "Tiny Shop"
+domain = "An online shop for a local tea merchant, built and run by a small web agency."
+collaboration = "ask-first"
+not_assessed = "NOT ASSESSED"
+index_budget_kb = 20
+listing_budget_kb = 16
+checkpoint = ".studio/session/active.md"
+config = "project.toml"
+
+[models]
+ladder = ["sonnet-medium", "opus-high"]
+
+[models.tier.sonnet-medium]
+model = "sonnet"
+effort = "medium"
+
+[models.tier.opus-high]
+model = "opus"
+effort = "high"
+
+[[phase]]
+id = "design"
+name = "Design"
+exit_gate = "design-gate"
+
+[[phase]]
+id = "build"
+name = "Build"
+exit_gate = ""
+
+[[agent]]
+name = "technical-director"
+title = "Technical Director"
+basis = "user"
+tier = 1
+department = "direction"
+reports_to = ""
+decides = "how the shop is built"
+model_tier = "opus-high"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "Agent"]
+description = "Owns the shop's architecture and design documents; settles technical conflicts."
+
+[[agent]]
+name = "web-lead"
+title = "Lead Web Developer"
+basis = "user"
+tier = 2
+department = "web"
+reports_to = "technical-director"
+model_tier = "opus-high"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash", "Agent"]
+description = "Leads web development; assigns and reviews front-end work."
+
+[[agent]]
+name = "frontend-developer"
+title = "Front-end Developer"
+basis = "user"
+tier = 3
+department = "web"
+reports_to = "web-lead"
+model_tier = "sonnet-medium"
+tools = ["Read", "Glob", "Grep", "Write", "Edit", "Bash"]
+description = "Builds the shop's pages, styles and scripts."
+
+[[area]]
+path = "docs/design"
+holds = "Design documents"
+owner = "technical-director"
+
+[[area]]
+path = "src"
+holds = "Shop source: pages, styles, scripts"
+owner = "web-lead"
+
+[[artefact]]
+id = "design-doc"
+name = "Design document"
+path = "docs/design/*.md"
+phase = "design"
+owner = "technical-director"
+sections = ["Goal", "Pages affected", "Acceptance criteria"]
+basis = "user"
+
+[[rule]]
+name = "frontend-code"
+paths = ["src/**"]
+owner = "frontend-developer"
+summary = "Pages work without JavaScript, and every image has alt text."
+basis = "user"
+
+[[gate]]
+id = "design-gate"
+owner = "technical-director"
+decides = "Can the design be built as written?"
+verdicts = ["APPROVED", "NEEDS REVISION", "NOT ASSESSED"]
+
+[[skill]]
+name = "design-doc"
+kind = "authoring"
+phase = "design"
+agents = ["technical-director"]
+produces = ["design-doc"]
+invocation = "user"
+description = "Writes a design document section by section."
+
+[[skill]]
+name = "design-review"
+kind = "review"
+phase = "design"
+agents = ["web-lead"]
+gates = ["design-gate"]
+consumes = ["design-doc"]
+verdicts = ["APPROVED", "NEEDS REVISION", "NOT ASSESSED"]
+invocation = "user"
+description = "Reviews a design document and runs the design gate."
