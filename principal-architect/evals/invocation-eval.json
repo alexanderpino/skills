@@ -14,6 +14,8 @@
   {"query": "Write the BRDF and importance sampling for a physically-based path tracer's glossy lobe.", "should_trigger": false},
   {"query": "Generate procedural terrain with erosion, hydrology, and biomes for my open-world game, with LOD clipmaps at runtime.", "should_trigger": false},
   {"query": "Just draw me a C4 container diagram of this repo's services so I can paste it in a slide.", "should_trigger": false},
+  {"query": "Turn this ticket into a Given/When/Then spec with testable acceptance criteria before we build it.", "should_trigger": false},
+  {"query": "Make a roadmap for the reports product in our OpenSpec repo and tell me what to work on next.", "should_trigger": false},
   {"query": "Write a fibonacci function in Python and explain recursion.", "should_trigger": false},
   {"query": "Fix this bug: my React dashboard re-renders too often and the chart flickers.", "should_trigger": false},
   {"query": "Review this pull request for code style and test coverage.", "should_trigger": false},

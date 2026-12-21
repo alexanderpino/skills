@@ -9,7 +9,8 @@ folder, no records, no edits to docs or code — even when the request asks to b
 fix something. If the user asks to capture the outcome, that is the propose workflow;
 say so and stop.
 
-`ARCH` below means `python3 <skill-dir>/scripts/arch.py`, where `<skill-dir>` is the
+`ARCH` below means `python3 <skill-dir>/scripts/arch.py` (`py -3` on Windows, where
+`python3` is often a Store stub), where `<skill-dir>` is the
 directory holding this skill's SKILL.md. Run it from the repository root and always
 pass `--json`. The CLI is the source of truth for state; never infer what it reports.
 

@@ -10,7 +10,8 @@ lifecycle.
 Triage, rule 2). Scaffolding happens only after the user confirms the plan; nothing
 outside the docs root changes unless they asked for the CI bundle.
 
-`ARCH` below means `python3 <skill-dir>/scripts/arch.py`, where `<skill-dir>` is the
+`ARCH` below means `python3 <skill-dir>/scripts/arch.py` (`py -3` on Windows, where
+`python3` is often a Store stub), where `<skill-dir>` is the
 directory holding this skill's SKILL.md. Run it from the repository root and always
 pass `--json`. The CLI is the source of truth for state; never infer what it reports.
 
