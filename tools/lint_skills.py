@@ -177,8 +177,12 @@ def _prose(text: str) -> str:
 
 
 def _mentions(body: str, name: str) -> bool:
-    # obsolete/<name> names the archived copy on purpose (provenance), not a route.
-    return re.search(rf"(?<![\w/-]){re.escape(name)}(?![\w-])", body) is not None
+    # A route names the skill as a skill: in backticks, in bold, or as a folder path.
+    # A bare word is prose ("a fan-out runner"), and obsolete/<name> is provenance.
+    n = re.escape(name)
+    forms = (rf"`{n}`", rf"\*\*{n}\*\*", rf"`{n}[\s:/]", rf"\.\./{n}/",
+             rf"(?<![\w/-]){n}/(?:SKILL\.md|references|scripts|assets|evals|agents|commands)\b")
+    return any(re.search(f, body) for f in forms)
 
 
 def _body(text: str) -> str:
