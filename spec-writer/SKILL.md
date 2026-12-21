@@ -1,7 +1,7 @@
 ---
 name: spec-writer
 description: >-
-  Turn a rough idea, existing code, or an existing BDD or OpenSpec spec into
+  Turns a rough idea, existing code, or an existing BDD or OpenSpec spec into
   an unambiguous, testable, agent-ready spec, as a terse sparring partner,
   once there is a behavior to pin down. User-invoked only: use when the user
   types /spec-writer (Claude Code) or $spec-writer (Codex). Do not load it

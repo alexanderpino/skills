@@ -3,7 +3,8 @@
     python3 check_spec.py gherkin <file.feature|file.md>   # self-check 6 (.md: first ```gherkin fence)
     python3 check_spec.py delta   <openspec delta spec.md> # reference checks 4-6
 
-Exit 0 when every check passes, 1 with one line per problem otherwise.
+Exit 0 when every check passes (or with --help), 1 with one line per problem,
+2 on a usage error or an unreadable file.
 What it cannot judge (vague words, observability, boundaries) stays with the
 agent's self-check; this covers only what a parser can decide.
 
@@ -106,11 +107,18 @@ def check_delta(path, text):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
     if len(argv) != 3 or argv[1] not in ("gherkin", "delta"):
         print(__doc__.strip())
         return 2
-    with open(argv[2], encoding="utf-8-sig") as f:
-        text = f.read()
+    try:
+        with open(argv[2], encoding="utf-8-sig") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"cannot read {argv[2]}: {e}")
+        return 2
     problems = (check_gherkin if argv[1] == "gherkin" else check_delta)(argv[2], text)
     for p in problems:
         print(p)

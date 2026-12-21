@@ -37,6 +37,5 @@
   "skill-size:reasoning-matrix/SKILL.md": 521,
   "skill-size:story-refinery/SKILL.md": 874,
   "tests:fan-out": 1,
-  "tests:gauntlet-loop": 1,
-  "tests:spec-writer": 1
+  "tests:gauntlet-loop": 1
 }

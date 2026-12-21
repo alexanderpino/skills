@@ -2,7 +2,9 @@
 
 Read this when the project uses OpenSpec. It covers what spec-writer needs to
 draft a delta that `openspec validate --strict` accepts and `openspec archive`
-can apply. Checked against OpenSpec 2.3.0.
+can apply. The notes were checked against the version `openspec --version`
+printed as 2.3.0; on another version, run the commands below and let the live
+instruction and `validate --strict` win where they disagree with this file.
 
 ## Contents
 
