@@ -19,13 +19,13 @@
       "id": 1,
       "name": "adr-postgres-vs-mongo",
       "prompt": "Draft the ADR for our decision to use PostgreSQL instead of MongoDB for the billing service. Include the security and cost sections our HLD standard requires, and make sure any numbers you quote carry their assumptions.",
-      "expected_output": "A Nygard/MADR-style ADR (Title, Status, Context, Decision, Consequences, optional options with pros/cons) that includes a STRIDE/OWASP Top 10:2025 threat-model section with the security-reviewed front-matter flag, a FinOps cost-estimate matrix with the cost-reviewed flag, quality drivers as Q.xx 6-part ATAM scenarios, explicit trade-offs (cons of the chosen option), and every capacity/cost figure marked measured vs derived with a named gap register.",
+      "expected_output": "A Nygard/MADR-style ADR (front-matter per the ADR template; Title, Status, Context, Decision, Consequences; considered options with pros/cons since two stores were weighed). It explains that the threat model (STRIDE -> OWASP Top 10) and the FinOps cost matrix, with their security-reviewed/cost-reviewed flags, belong to the billing HLD section 8, not the ADR, and instead records the residual security and cost risk of the choice in Consequences with a link to those HLD sections (or names them as missing). Quality drivers are referenced as Q.xx 6-part ATAM scenarios, cons of the chosen option are explicit, and every capacity or cost figure says measured or derived, with its assumptions, and unvalidated ones marked as assumptions or gaps (methods.md section 10).",
       "expectations": [
         "ADR uses Nygard/MADR structure with Status, Context, Decision, Consequences sections",
-        "Includes a STRIDE -> OWASP Top 10:2025 threat model section and sets the security-reviewed: true front-matter flag",
-        "Includes an Infracost/provider-calculator style FinOps cost matrix and sets the cost-reviewed: true front-matter flag",
-        "Quality expectations are written as Q.xx 6-part ATAM scenarios (source, stimulus, environment, artifact, response, response measure)",
-        "Every quantitative figure is labelled measured vs derived with a named gap register (G-xx), and cons of the chosen option are stated"
+        "Does not put security-reviewed/cost-reviewed flags or full threat-model/FinOps sections in the ADR; says they belong to the HLD (section 8) and links or names those HLD sections",
+        "Records the residual security risk and the cost consequence of choosing PostgreSQL in the ADR's Consequences",
+        "Quality expectations are written or referenced as Q.xx 6-part ATAM scenarios (source, stimulus, environment, artifact, response, response measure)",
+        "Every quantitative figure is labelled measured or derived with its assumptions, unvalidated assumptions are marked as assumptions or gaps, and cons of the chosen option are stated"
       ]
     },
     {

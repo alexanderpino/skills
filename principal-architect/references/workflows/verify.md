@@ -7,7 +7,8 @@ and a judgement gate you walk, reported together.
 **Read-only boundary.** Verify reports; it does not fix. Recommend each fix with its
 location, and make one only when the user asks for it.
 
-`ARCH` below means `python3 <skill-dir>/scripts/arch.py`, where `<skill-dir>` is the
+`ARCH` below means `python3 <skill-dir>/scripts/arch.py` (`py -3` on Windows, where
+`python3` is often a Store stub), where `<skill-dir>` is the
 directory holding this skill's SKILL.md. Run it from the repository root and always
 pass `--json`. The CLI is the source of truth for state; never infer what it reports.
 

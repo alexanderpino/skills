@@ -253,8 +253,9 @@ architecture description:**
 - **SOLID** — code-altitude; its architectural payload is in §2 (DIP → Dependency
   Rule + component principles).
 - **Data-oriented design** (Structure of Arrays (SoA), cache locality, ECS) — an
-  implementation/performance technique owned by the `game-engine-guru` skill; here it
-  is at most a *performance tactic* behind a `Q.xx` scenario, or a recognised *style*
+  implementation/performance technique; for game engines `engine-builder` owns it and
+  `engine-architect` owns engine-wide layout decisions (if neither is installed, use the
+  rule that follows); here it is at most a *performance tactic* behind a `Q.xx` scenario, or a recognised *style*
   (`methods.md` §9).
 - **Scrum / Kanban / SAFe ceremonies** — team process; only the *architecture stance*
   (§4) is in scope.
