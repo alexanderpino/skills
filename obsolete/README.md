@@ -9,6 +9,11 @@ references, scaffolds, and citation targets. For terrain and water questions, us
 | [`game-engine-guru`](game-engine-guru/) | [`engine-architect/`](../engine-architect/) + [`engine-builder/`](../engine-builder/) | AAA game-engine encyclopedia & C++/HLSL/C#/Python scaffolds, kept for provenance and existing citations |
 | [`terrain-architect`](terrain-architect/) | [`gaia/`](../gaia/) | Terrain generation — noise, erosion, flow routing, stratigraphy |
 | [`terrain-renderer`](terrain-renderer/) | [`gaia/`](../gaia/) | Terrain rendering — LOD, raymarching, water, atmosphere |
+| [`gauntlet-loop`](gauntlet-loop/) | — | Retired 2026-12: `SKILL.md` sent every run to a `gauntlet.py estimate` command that does not exist, and contradicted itself. Its self-run state is in `gauntlet-loop/self-run/` |
+| [`mission-control`](mission-control/) | — | Retired 2026-12: a 5,000-line Python package (against the "never a framework" rule) whose `SKILL.md` promised auto-verify and auto-reject steps the code lacks |
+| [`fan-out`](fan-out/) | the agent's built-in subagents | Retired 2026-12: a 1,072-line `SKILL.md` and a 2,045-line script for what subagents now do |
+| [`reasoning-matrix`](reasoning-matrix/) | — | Retired 2026-12: no other skill routed to it, and its scoring rule had no case for medium scores |
+| [`kickoff`](kickoff/) | [`spec-writer/`](../spec-writer/) | Retired 2026-12 before it was released: its Given/When/Then contract overlaps spec-writer |
 
 ## Why they are still here
 

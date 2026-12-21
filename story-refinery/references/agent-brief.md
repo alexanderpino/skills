@@ -300,8 +300,8 @@ It is a separate artefact rather than repeated per brief for three reasons `[N]`
 2. **One copy cannot disagree with itself.** Repeat a convention in seven briefs
    and the seventh will drift on the next re-refinement.
 3. **It is a stable prefix.** Byte-identical across subtasks, so a runner that
-   puts it first in every agent's context pays for it once - the same ordering
-   rule the `fan-out` skill documents for its shared brief. Order it: shared
+   puts it first in every agent's context pays for it once, because prompt
+   caching reuses an identical prefix. Order it: shared
    context, then the subtask brief, then the work. Never interleave.
 
 The rendered ticket carries a one-line pointer to it and nothing more. Preflight

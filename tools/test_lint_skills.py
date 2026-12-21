@@ -201,15 +201,17 @@ class FrameworkTests(Base):
 class RouteWordTests(Base):
     def test_retired_name_in_bold_or_path_is_a_route(self):
         for body in ("- **old-skill** owns the frame budget.\n",
-                     "see old-skill/references/X.md\n"):
+                     "see old-skill/references/X.md\n", "see [it](../old-skill/SKILL.md)\n"):
             with self.subTest(body=body):
                 make_skill(self.root, "r", body=body)
                 v = self.lint("r", live={"r"}, retired={"old-skill"})
-                self.assertEqual(rules(v), ["route"])
+                self.assertEqual([x for x in rules(v) if x != "link"], ["route"])
                 import shutil; shutil.rmtree(self.root / "r")
 
     def test_longer_live_name_and_archive_path_are_not_routes(self):
-        make_skill(self.root, "r", body="Use old-skill-two here. Source: `obsolete/old-skill/x.md`.\n")
+        make_skill(self.root, "r", body="Use old-skill-two here. Source: `obsolete/old-skill/x.md`.\n"
+                                        "A broker gives old-skill, buffering and audit.\n"
+                                        "Run a 100k old-skill/fan-in stress test.\n")
         self.assertEqual(self.lint("r", live={"r", "old-skill-two"}, retired={"old-skill"}), [])
 
 
