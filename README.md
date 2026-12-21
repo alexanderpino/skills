@@ -61,6 +61,7 @@ npx skills add github:alexanderpino/skills/fan-out
 npx skills add github:alexanderpino/skills/gaia
 npx skills add github:alexanderpino/skills/story-refinery
 npx skills add github:alexanderpino/skills/spec-writer
+npx skills add github:alexanderpino/skills/openspec-roadmap
 ```
 
 You can also install from a local checkout:
@@ -142,6 +143,10 @@ skills/
 │   ├── agents/openai.yaml             # Codex: explicit $spec-writer only
 │   ├── scripts/check_spec.py          # mechanical Gherkin and OpenSpec-delta checks (stdlib)
 │   └── evals/                         # behaviour evals + invocation eval, with fixtures
+├── openspec-roadmap/                 # unpacked, reviewable skill
+│   ├── SKILL.md                       # roadmap format, steps, gotchas
+│   ├── references/                    # item format, planning, templates
+│   └── scripts/                       # roadmap.mjs (Node) + its tests
 ├── gaia/                             # unpacked, reviewable skill
 │   ├── SKILL.md                       # router + provenance tiers
 │   ├── STATE.md                       # what has and has not been audited — not part of the skill

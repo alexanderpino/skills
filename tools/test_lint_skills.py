@@ -109,7 +109,7 @@ class SizeAndLayoutTests(Base):
 
     def test_script_over_1000_lines_but_tests_do_not_count(self):
         make_skill(self.root, "s", files={
-            "scripts/tool.py": "x = 1\n" * 1001 + "# --selftest\n",
+            "scripts/tool.py": "x = 1\n" * 1001 + "# --selftest --help\n",
             "scripts/test_tool.py": "y = 2\n" * 3000,
         })
         self.assertEqual(rules(self.lint("s")), ["script-size"])
@@ -124,21 +124,18 @@ class SizeAndLayoutTests(Base):
     def test_package_marker_and_archive(self):
         make_skill(self.root, "p", files={
             "scripts/pkg/__init__.py": "",
-            "scripts/pkg/core.py": "# --selftest\n",
+            "scripts/pkg/core.py": "# --selftest --help\n",
             "assets/starter.tar.gz": b"\x1f\x8b",
         })
         self.assertEqual(rules(self.lint("p")), ["archive", "package"])
 
     def test_scripts_need_a_test_or_selftest(self):
-        make_skill(self.root, "untested", files={"scripts/run.py": "print(1)\n"})
+        make_skill(self.root, "untested", files={"scripts/run.py": "# --help\n"})
         self.assertEqual(rules(self.lint("untested")), ["tests"])
-        make_skill(self.root, "selftested", files={"scripts/run.py": "if '--selftest': pass\n"})
+        make_skill(self.root, "selftested", files={"scripts/run.py": "if '--selftest': pass  # --help\n"})
         self.assertEqual(self.lint("selftested"), [])
-        make_skill(self.root, "tested", files={"scripts/run.py": "x\n", "tests/test_run.py": "x\n"})
+        make_skill(self.root, "tested", files={"scripts/run.py": "import argparse\n", "tests/test_run.py": "x\n"})
         self.assertEqual(self.lint("tested"), [])
-        make_skill(self.root, "harness", files={"scripts/run.py": "x\n",
-                                                "scripts/selftest.py": "y\n" * 1500})
-        self.assertEqual(self.lint("harness"), [])
 
     def test_messages_name_the_skill(self):
         fm = "---\nname: wordy\ndescription: " + "x" * 1100 + "\n---\n"
@@ -173,6 +170,85 @@ class LinkTests(Base):
         self.assertEqual(rules(v), ["route"])
 
 
+class FrameworkTests(Base):
+    def test_a_selftest_harness_counts_as_a_test(self):
+        make_skill(self.root, "harness", files={"scripts/run.py": "# --help\n",
+                                                "scripts/selftest.py": "y\n" * 1500})
+        self.assertEqual(self.lint("harness"), [])
+
+    def test_package_marker_and_code_outside_scripts(self):
+        make_skill(self.root, "fw", files={
+            "rigs/a.py": "x\n", "rigs/b.mjs": "x\n", "gpu/package.json": "{}",
+            "tests/test_a.py": "x\n", "assets/example.py": "x\n",
+        })
+        v = self.lint("fw")
+        self.assertEqual(rules(v), ["code-location", "package"])
+        loc = [x for x in v if x.rule == "code-location"][0]
+        self.assertEqual(loc.measure, 2)
+
+    def test_vendored_dependencies(self):
+        make_skill(self.root, "vend", files={"gpu/node_modules/playwright": "../x"})
+        self.assertIn("vendored", rules(self.lint("vend")))
+
+    def test_scripts_need_help(self):
+        make_skill(self.root, "nohelp", files={"scripts/run.py": "# --selftest\nprint(1)\n",
+                                               "scripts/ok.py": "import argparse\n"})
+        v = self.lint("nohelp")
+        self.assertEqual(rules(v), ["help"])
+        self.assertEqual(v[0].measure, 1)
+
+
+class RouteWordTests(Base):
+    def test_retired_name_in_bold_or_path_is_a_route(self):
+        for body in ("- **old-skill** owns the frame budget.\n",
+                     "see old-skill/references/X.md\n"):
+            with self.subTest(body=body):
+                make_skill(self.root, "r", body=body)
+                v = self.lint("r", live={"r"}, retired={"old-skill"})
+                self.assertEqual(rules(v), ["route"])
+                import shutil; shutil.rmtree(self.root / "r")
+
+    def test_longer_live_name_and_archive_path_are_not_routes(self):
+        make_skill(self.root, "r", body="Use old-skill-two here. Source: `obsolete/old-skill/x.md`.\n")
+        self.assertEqual(self.lint("r", live={"r", "old-skill-two"}, retired={"old-skill"}), [])
+
+
+class UserInvokedTests(Base):
+    FM = ("---\nname: {n}\ndescription: {d}\ndisable-model-invocation: true\n---\n")
+    YAML = "policy:\n  allow_implicit_invocation: false\n"
+
+    def test_needs_description_sentence_and_codex_policy(self):
+        make_skill(self.root, "u1", fm=self.FM.format(n="u1", d="Does a thing."))
+        self.assertEqual(rules(self.lint("u1")), ["user-invoked"])
+        make_skill(self.root, "u2", fm=self.FM.format(n="u2", d="User-invoked only. Does a thing."))
+        self.assertEqual(rules(self.lint("u2")), ["user-invoked"])
+        make_skill(self.root, "u3", fm=self.FM.format(n="u3", d="User-invoked only. Does a thing."),
+                   files={"agents/openai.yaml": self.YAML})
+        self.assertEqual(self.lint("u3"), [])
+
+
+class WordingTests(Base):
+    def test_vague_phrases_and_shouting_are_counted_outside_code(self):
+        body = ("Follow best practices where appropriate.\n"
+                "You MUST validate. NEVER skip it.\n"
+                "Handle errors properly, etc.\n"
+                "```\nMUST best practice\n```\n`as needed`\n"
+                "A JSON API is fine. The system SHALL log it.\n")
+        make_skill(self.root, "w", body=body)
+        v = self.lint("w")
+        self.assertEqual(rules(v), ["wording"])
+        self.assertEqual(v[0].measure, 6)
+
+
+class ReadmeTests(unittest.TestCase):
+    def test_each_skill_needs_row_install_line_and_layout_entry(self):
+        readme = ("| [`a`](a/) | x |\n| [`b`](b/) | x |\n"
+                  "npx skills add github:alexanderpino/skills/a\n"
+                  "├── a/      # skill\n")
+        v = ls.readme_violations(readme, ["a", "b"])
+        self.assertEqual([(x.key, x.measure) for x in v], [("readme:b", 2)])
+
+
 class BaselineTests(unittest.TestCase):
     V = ls.Violation
 
@@ -195,6 +271,9 @@ class MainTests(unittest.TestCase):
         self.root = Path(self._tmp.name)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         make_skill(self.root, "tracked", evals=False)
+        (self.root / "README.md").write_text(
+            "| [`tracked`](tracked/) |\nnpx skills add github:alexanderpino/skills/tracked\n"
+            "└── tracked/\n", encoding="utf-8")
         make_skill(self.root, "untracked-wip", fm="---\nname bad\n---\n")
         make_skill(self.root / "obsolete", "old-skill")
         subprocess.run(["git", "-C", str(self.root), "add", "tracked", "obsolete"], check=True)
@@ -209,6 +288,11 @@ class MainTests(unittest.TestCase):
     def test_only_tracked_live_skills_are_linted(self):
         self.assertEqual(sorted(ls.discover(self.root)), ["tracked"])
         self.assertEqual(ls.retired_names(self.root), {"old-skill"})
+
+    def test_missing_readme_entries_fail(self):
+        (self.root / "README.md").write_text("nothing\n", encoding="utf-8")
+        self.assertEqual(self.run_main("--write-baseline"), 0)
+        self.assertIn("readme:tracked", json.loads(self.baseline.read_text(encoding="utf-8")))
 
     def test_new_violation_fails_until_baselined(self):
         self.assertEqual(self.run_main(), 1)
