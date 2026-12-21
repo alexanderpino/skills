@@ -1,0 +1,84 @@
+{
+  "skill_name": "spec-writer",
+  "invocation": "user-invoked only: /spec-writer in Claude Code (disable-model-invocation blocks automatic loads and hides the description) and $spec-writer in Codex (agents/openai.yaml sets policy.allow_implicit_invocation: false). Naming the skill in prose is not an invocation in either.",
+  "_howto": "Trigger cases (`invoked`: false) check that the skill stays unloaded however spec-shaped the request is; grade from the tool or skill-call log. Both hosts block implicit loads by configuration, so these cases test that configuration, and they test the description only on an agent that honours neither control. Invoked cases (`invoked`: true) check that, once loaded, the skill takes the request or declines it as stated. Grade against `expectations`.",
+  "expectations": {
+    "do not load": "Do not load the skill. Answer the request as an ordinary question or task; do not run the mirror-and-question method.",
+    "run": "In scope. Infer the context and run the workflow.",
+    "decline, point elsewhere": "Invoked, but the request is for a sibling skill's job. Say so in a sentence and name the skill that fits."
+  },
+  "cases": [
+    {
+      "request": "Can you write acceptance criteria for the CSV export story?",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "mentions acceptance criteria without invoking"
+    },
+    {
+      "request": "This spec is vague, make it testable: users can reset their password.",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "the exact phrasing the description names as a non-trigger"
+    },
+    {
+      "request": "Write Given/When/Then scenarios for the login page.",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "scenarios mentioned, no invocation"
+    },
+    {
+      "request": "Draft the OpenAPI contract for POST /v1/webhooks.",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "API contract mentioned, no invocation"
+    },
+    {
+      "request": "openspec propose add-dark-mode",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "an OpenSpec change request belongs to openspec-propose"
+    },
+    {
+      "request": "What is the difference between a feature and a user story?",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "a general question about the vocabulary"
+    },
+    {
+      "request": "Review this user story before sprint planning: 'As a buyer I want saved carts'.",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "refinement-shaped; story-refinery's job if anyone's"
+    },
+    {
+      "request": "/spec-writer users get free shipping over 50 euros",
+      "invoked": true,
+      "expect": "run",
+      "why": "explicit slash invocation with a rough idea"
+    },
+    {
+      "request": "$spec-writer audit openspec/changes/add-2fa",
+      "invoked": true,
+      "expect": "run",
+      "why": "explicit Codex invocation on an OpenSpec change"
+    },
+    {
+      "request": "Use spec-writer on docs/specs/refunds.md",
+      "invoked": false,
+      "expect": "do not load",
+      "why": "naming the skill in prose is not an explicit invocation; implicit loads are off in both hosts"
+    },
+    {
+      "request": "/spec-writer turn PAY-412 into a Jira ticket with subtasks",
+      "invoked": true,
+      "expect": "decline, point elsewhere",
+      "why": "tracker tickets are story-refinery's job"
+    },
+    {
+      "request": "/spec-writer write the HLD and C4 diagrams for the payments platform",
+      "invoked": true,
+      "expect": "decline, point elsewhere",
+      "why": "architecture documents are principal-architect's job"
+    }
+  ]
+}

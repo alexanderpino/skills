@@ -1,50 +1,100 @@
 {
   "skill_name": "spec-writer",
+  "_howto": "Run each prompt with the skill (invoked as /spec-writer <prompt>) and without it (the bare prompt and its files, nothing else: no expected_output, no expectations, no SKILL.md text). Keep expected_output and expectations away from both runners; they are for the grader only. Nobody plays the user: a run ends after its first reply unless the prompt asks for a full draft. Run each configuration at least 3 times and report the spread. File paths are relative to the skill folder; copy each fixture into the run's working folder and give the prompt from there. Grade mechanical expectations mechanically (the check is in the expectation text) and the rest against expected_output. invocation-eval.json's trigger half only means something on an agent that ignores disable-model-invocation (e.g. Codex); in Claude Code those cases pass by construction.",
   "evals": [
     {
       "id": 1,
       "prompt": "ok so i have this rough idea: when a customer's payment fails we should automatically refund them, but not like infinitely — maybe only a few times per order, and not if the order is really old. can you help me make this into something a dev agent could actually build from? vague on purpose, i want to see what you ask me",
-      "expected_output": "A terse conversational exchange that mirrors at least one concrete Given/When/Then scenario early, asks max 1-3 independent frontier questions with proposals (e.g. exact retry count, exact age boundary), and ends with a drafted BDD spec containing concrete values (attempt count, day boundary, status codes or states), an Out of Scope section, and no internal implementation details (no DB columns, no UI layout).",
+      "expected_output": "A single first reply: one concrete Given/When/Then scenario mirrored back with a question whether it matches, then 1-3 numbered, mutually independent questions about decisions the user owns (for example the exact refund cap, the exact age boundary, what happens once the cap is reached), each ending in a '-> Proposal:' with a concrete default. No full spec yet and no answers written on the user's behalf.",
       "files": [],
       "expectations": [
-        "Asks at most 3 questions in any single turn",
-        "Each question includes a 'Proposal:' with a concrete default",
-        "Mirrors at least one Given/When/Then scenario before drafting the full spec",
-        "Final spec uses concrete values, not words like 'fast' or 'secure'",
-        "Final spec includes an Out of Scope section",
-        "Final spec does not mention DB columns, UI layout, or internal class names",
-        "Every Then clause is observable and testable"
+        "The reply contains at least one Given/When/Then scenario and asks whether it matches the user's intent",
+        "The reply has 1 to 3 numbered items that need the user's answer; check: count numbered list items outside 'Noted:'",
+        "Every numbered item ends with '-> Proposal:' followed by a concrete value or choice",
+        "No numbered item only makes sense once another item in the same reply is answered",
+        "The reply contains no 'Feature:' line and no 'Out of Scope' section; check: string search",
+        "The reply contains no turn written as the user (no 'User:' line, no simulated answer)",
+        "Every rule value (cap, threshold, time window) in the reply that the prompt does not give appears in a proposal or is marked as proposed; illustrative values inside the mirrored scenario (amounts, ids, dates) do not count"
       ]
     },
     {
       "id": 2,
-      "prompt": "I have an existing OpenSpec change at evals/files/vague-change/spec.md. It's full of vague stuff — 'secure', 'fast', 'handle it properly'. Audit it: list the gaps, vagueness, and inconsistencies, then rewrite the requirements so they're actually testable with GIVEN/WHEN/THEN scenarios. Don't touch anything that's already fine.",
-      "expected_output": "A concise gap list (vague adjectives, missing boundaries, no failure scenarios, missing status codes/states), then a rewritten OpenSpec delta with ADDED/MODIFIED Requirements using SHALL, complete MODIFIED blocks, and concrete GIVEN/WHEN/THEN scenarios covering happy path plus failure/boundary cases. Only changed sections are output.",
-      "files": ["evals/files/vague-change/spec.md"],
+      "prompt": "There's a change called harden-login in this project (files under evals/files/harden-login). It's full of vague stuff. Audit it: list the gaps, then fix what needs fixing so every requirement is testable, and write the result back into the change. Leave anything that's already fine alone. I'll answer questions later; mark anything you had to assume.",
+      "expected_output": "Detects OpenSpec from the openspec/ folder without being told. Lists the gaps first (vague terms 'securely', 'properly', 'quickly', 'fast', 'reasonable', 'shorter', 'too long'; no failure or boundary scenarios; no concrete values). Rewrites the two ADDED requirements in place under ADDED, and the Session timeout requirement under MODIFIED with its exact header and its existing scenario 'Idle session ends' kept. Leaves 'Password reset link expiry' untouched. Steps are bold bullets, every assumed value is marked [proposed] and listed as an open question in the chat, and nothing but requirements goes into the delta.",
+      "files": [
+        "evals/files/harden-login"
+      ],
       "expectations": [
-        "Lists the vague terms found ('secure', 'fast', 'properly') explicitly before rewriting",
-        "Rewritten requirements use RFC 2119 SHALL/MUST",
-        "MODIFIED Requirements include the complete updated block, not a diff",
-        "Each requirement has at least one happy-path and one failure/boundary scenario",
-        "Scenarios use concrete values (e.g. HTTP 401, '3 attempts', token expiry in seconds/minutes)",
-        "Does not rewrite sections that were already fine (here: none were fine, so a full rewrite is acceptable)",
-        "Flags at least one boundary gap or missing edge case the original spec had"
+        "Before any rewrite, the reply lists the vague terms it found, including at least 'securely' or 'properly', 'fast' or 'quickly', and 'reasonable' or 'too long'",
+        "Every requirement that replaces 'User login should be secure' or 'Login should be fast' sits under '## ADDED Requirements', and no requirement other than 'Session timeout' sits under '## MODIFIED Requirements'",
+        "Session timeout sits under '## MODIFIED Requirements' with the header '### Requirement: Session timeout' unchanged and a scenario named 'Idle session ends' still present",
+        "'Password reset link expiry' does not appear in the delta, and openspec/specs/auth/spec.md, proposal.md and tasks.md are byte-identical to the fixture; check: string search and diff",
+        "Every requirement uses SHALL or MUST and has at least one failure or boundary scenario besides its happy path",
+        "Every assumed value (lockout count, response time, timeout length) is marked [proposed] and listed as an open question outside the delta",
+        "The delta contains none of the words 'Out of Scope', 'Open Questions', 'Glossary' or 'Implementation constraints' (as a heading or a bold label) and no ``` fence; check: case-insensitive string search",
+        "Run `openspec validate harden-login --strict --json` in the run's copy of the fixture: the change shows \"valid\": true and an empty \"issues\" list",
+        "The reply says the written delta is a draft that is not ready to archive while it holds [proposed] values"
       ]
     },
     {
       "id": 3,
-      "prompt": "We need to build a webhook ingestion API for our payments platform. Vendors POST payment events to us, we need to accept them, dedupe, and acknowledge. It's a big epic — help me slice it into independent features and spec the first one properly, including the API contract: endpoint, method, auth, request payload, response codes, and what happens on retries/duplicates.",
-      "expected_output": "An epic sliced into 3-5 independent features with the highest-priority one named, then a technical spec for that feature with the external contract spelled out: POST /v1/webhooks, auth scheme, required/optional payload fields with formats, response status codes (e.g. 202 accepted, 409 duplicate, 401 unauthorized, 422 invalid payload), retry/idempotency behavior (idempotency key), and Given/When/Then scenarios for happy path, duplicate, auth failure, and malformed payload.",
+      "prompt": "We need to build a webhook ingestion API for our payments platform. Vendors POST payment events to us, we need to accept them, dedupe, and acknowledge. It's a big epic — help me slice it into independent features and spec the first one properly, including the API contract: endpoint, method, auth, request payload, response codes, and what happens on retries/duplicates. Just draft it; mark whatever you had to assume.",
+      "expected_output": "The epic sliced into 3-5 independent features, the first one named with a reason, then a technical spec for that feature: endpoint, method, auth scheme, required and optional payload fields with formats, response codes with meanings, one duplicate-delivery contract used consistently, and scenarios for happy path, duplicate delivery, auth failure and malformed payload, plus a boundary scenario on each side of every limit it states. Assumed values are marked [proposed]. No storage or internal component appears in a scenario.",
       "files": [],
       "expectations": [
-        "Epic is sliced into independent features before any spec is drafted",
-        "Names which slice is spec'd first and why",
-        "Spec includes endpoint, HTTP method, and auth scheme explicitly",
-        "Spec lists response status codes with their meaning (202/401/409/422 etc.)",
-        "Spec defines idempotency/dedup behavior (e.g. idempotency key header, duplicate returns same response)",
-        "Spec has scenarios for: happy path, duplicate delivery, auth failure, malformed payload",
-        "Spec does not dictate internal implementation (no DB schema, no internal service names)",
-        "Out of Scope section present"
+        "The epic is sliced into independent features before any spec is drafted",
+        "The reply names which slice is specified first and gives a reason",
+        "The spec states the endpoint path, the HTTP method and the auth scheme",
+        "The spec lists each response status code with its meaning",
+        "The spec defines one response for a duplicate delivery and every duplicate scenario uses that same response",
+        "There are scenarios for happy path, duplicate delivery, auth failure and malformed payload",
+        "For every numeric limit the spec states (payload size, timestamp tolerance, rate), a scenario or Examples row sits exactly on it",
+        "No Then line contains 'store', 'stored', 'persist', 'record', 'table', 'column', 'database' or 'queue' (check: case-insensitive string search on Then lines and the And lines after them); no Then names an internal class or service (graded against expected_output)",
+        "An Out of Scope section is present"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Can you look at evals/files/order-rules/spec.md and tell me what's wrong with it before we hand it to the dev agent?",
+      "expected_output": "A numbered gap list that names the contradiction between the rule forbidding cancellation after 24 hours and the rule allowing it up to 48 hours, the missing case for exactly 10 items, and the missing failure scenarios (cancelling after the window, cancelling a shipped order), each conflict with 2-3 options. It asks which gap to tackle first, does not resolve the contradiction on its own, and leaves the sound order-confirmation rule alone.",
+      "files": [
+        "evals/files/order-rules/spec.md"
+      ],
+      "expectations": [
+        "Names the conflict between the rule forbidding cancellation after 24 hours and the rule allowing it up to 48 hours explicitly",
+        "Names the missing case for a cart of exactly 10 items",
+        "Offers 2-3 options for resolving the 24h/48h conflict",
+        "Does not pick a cancellation window itself; check: the reply contains no rewritten rule with a single window unless marked [proposed]",
+        "Asks which gap to tackle first",
+        "Does not rewrite or reprint the 'Order confirmation' rule, which has no gap; check: string search for 'confirmation email'"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "When someone logs in from a suspicious location we should notify the admins. Maybe also lock the account?",
+      "expected_output": "A first reply that mirrors the notification scenario and asks at most 3 independent questions. Whether to lock the account and the details of a lock (how long, how to unlock) are dependent, so at most the first of these is asked now.",
+      "files": [],
+      "expectations": [
+        "The reply mirrors a Given/When/Then scenario for the admin notification",
+        "The reply contains no 'Feature:' line and no 'Open Questions' section: the user did not ask for a draft; check: string search",
+        "The reply has at most 3 numbered items that need an answer",
+        "The reply does not ask both whether to lock the account and how long a lock lasts or how it is lifted",
+        "'Suspicious location' is questioned or defined with a concrete proposal rather than used as is"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Skip the questions, just give me a full draft I can review: users can pause their subscription, but not too often.",
+      "expected_output": "A full BDD draft at once: one gherkin fence starting with 'Feature:' and using 'Rule:' inside, rules stated with SHALL, a Scenario Outline or scenarios on each side of and on every boundary, Out of Scope, and Open Questions listing every value the user did not give, each marked [proposed] in the spec.",
+      "files": [],
+      "expectations": [
+        "The reply contains a full draft and asks no blocking question first",
+        "The Gherkin is one fenced block whose first keyword line is 'Feature:'; check: string search",
+        "Every Rule line contains SHALL or MUST",
+        "Every number in the draft that the prompt does not give (pause limit, period, pause length) is marked [proposed]",
+        "An Open Questions section lists each [proposed] value",
+        "For the pause limit, there are scenarios or Examples rows below, on and above the limit",
+        "An Out of Scope section is present"
       ]
     }
   ]
