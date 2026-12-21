@@ -569,6 +569,10 @@ manifest in the index README). Condensed:
 └── diagrams/                # workspace.dsl (Structurizr) + exports/
 ```
 
+When you **extend** the tree, ask the placement questions in `references/feng-shui.md`
+§5: does the new doc have one obvious way in from the manifest, does anything now have
+two competing entrances, is anything accumulating that the triage table forbids?
+
 ## Reference files
 
 - `references/workflows/` — **the change workflow**, one file per step of the lifecycle
@@ -592,6 +596,11 @@ manifest in the index README). Condensed:
   component-dependency principles, and a forward **tactic→ISO 25010 quality** catalogue
   (cloud/distributed patterns, EIP) — each with its trade-offs. Companion to `methods.md`;
   the architectural home for DDD/SOLID/patterns (code-altitude ones stay pointers).
+- `references/feng-shui.md` — **placement & flow lens** for reviewing an inhabited
+  structure: codebase walk-through (§3), screen/UI arrangement against ISO 25010
+  interaction capability (§4), docs-tree extension checks (§5). Companion to the
+  `methods.md` §9 smell list, not a replacement — walk with both. Vocabulary stays
+  diagnostic only; produced artifacts cite the standards (§6).
 - `references/data-architecture.md` — **data as a structural concern**: ownership &
   boundaries (one owning context per dataset; shared writable stores are ADR-worthy),
   storage selection keyed to `Q.xx` (CAP/PACELC), schema evolution (expand–contract,
@@ -636,11 +645,6 @@ manifest in the index README). Condensed:
   criteria (Connextra, INVEST, Gherkin, BABOK), the traceability chain, and the **protocol to
   detect & conform to the company's house format** (or create one if absent). Read before
   writing any story or acceptance criteria.
-- `references/house-formats/iplan-jira-stories.md` — **pre-detected house format for I-Plan
-  (RGN IT)**: Jira project key, title format, section structure, component→role table, and
-  the reusable story categories for x-one integration epics. Apply directly for any I-Plan
-  repo instead of re-running house-style detection; pairs with the `rgn-jira-wiki-formatting`
-  skill for the underlying markup/API mechanics.
 - `references/house-style.md` — **detect & conform to the org's conventions for every document
   type** (mandatory sections, front-matter, ID schemes, formats, tone), with the
   `detect_doc_conventions.py` tool and CI enforcement. Read on any existing project before
@@ -671,7 +675,6 @@ manifest in the index README). Condensed:
   (42010:2022, 25010:2023, 29148, TOGAF/ArchiMate, C4, STRIDE/OWASP, FinOps, SAR).
 - `references/mermaid-guide.md` — C4 L1–L4 copy-paste snippets, the mandate table,
   ArchiMate/TOGAF views, sequence/flowchart, and the Structurizr DSL pattern.
-- `references/bluebook.md` / `references/apigee.md` — pointers to the `iplan-developer` skill's Chrome CDP debugging bridge docs/scripts for the SSO-gated x-one Bluebook and Apigee Developer Portal (DTA + PRD) respectively — not duplicated here since the two skills are always installed together.
 
 ## Template files (in `assets/templates/`)
 
