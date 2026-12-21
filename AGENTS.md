@@ -58,3 +58,10 @@ and OpenAI's Codex skills docs; where those disagree, the rule says which way th
    cases; a user-invoked skill does not need them. After changing a skill, run
    `python3 tools/wiki.py` (`py -3` on Windows) and commit the regenerated `site/` pages,
    so that `python3 tools/wiki.py --check` passes.
+
+`python3 tools/lint_skills.py` checks the mechanical half of these rules (frontmatter, name,
+description length, sizes, links, routes to retired skills, packages, tests, evals) and
+must pass before a push. The pre-push hook in `.githooks/` runs it; activate it once per
+clone with `git config core.hooksPath .githooks`. Violations that existed when a rule was
+added are frozen in `tools/lint_skills_baseline.json`: they may shrink, never grow. Add to
+it only in a commit that says why.
