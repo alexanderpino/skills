@@ -2,5 +2,4 @@ terrain-architect-workspace/
 __pycache__/
 *.py[cod]
 spec-writer-workspace/
-.refinery/
 scratchpad/

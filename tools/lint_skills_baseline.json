@@ -1,9 +1,5 @@
 {
   "asset-size:principal-architect/assets/ci/tools/arch_lint.py": 456,
-  "asset-size:story-refinery/assets/examples/example-bundle.json": 1768,
-  "asset-size:story-refinery/assets/refinery.example.yaml": 337,
-  "asset-size:story-refinery/assets/schemas/bundle.schema.json": 574,
-  "asset-size:story-refinery/assets/templates/bundle.skeleton.json": 386,
   "code-location:gaia": 56,
   "code-location:principal-architect": 1,
   "description:gaia": 1310,
@@ -13,7 +9,6 @@
   "evals:physically-based-rendering": 1,
   "help:gaia": 2,
   "help:principal-architect": 1,
-  "help:story-refinery": 3,
   "package:gaia/gpu/package.json": 1,
   "route:gaia/SKILL.md:game-engine-guru": 1,
   "route:gaia/SKILL.md:terrain-architect": 1,
@@ -33,12 +28,9 @@
   "script-size:openspec-roadmap/scripts/roadmap.mjs": 3305,
   "script-size:principal-architect/scripts/arch.py": 1605,
   "script-size:principal-architect/scripts/arch_export.py": 1139,
-  "script-size:story-refinery/scripts/validate.py": 2090,
   "skill-size:principal-architect/SKILL.md": 688,
-  "skill-size:story-refinery/SKILL.md": 874,
   "vendored:gaia/gpu/node_modules": 1,
   "wording:physically-based-rendering/SKILL.md": 1,
   "wording:principal-architect/SKILL.md": 5,
-  "wording:spec-writer/SKILL.md": 1,
-  "wording:story-refinery/SKILL.md": 2
+  "wording:spec-writer/SKILL.md": 1
 }
