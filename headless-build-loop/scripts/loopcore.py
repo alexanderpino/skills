@@ -5,17 +5,18 @@ Stdlib only, except PyYAML for reading autoloop.yaml.
 from __future__ import annotations
 
 import copy
-import fnmatch
 import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import procs  # noqa: E402
+from policy import GATE_SERVER, Policy, glob_match, read_rules_for_cli  # noqa: E402,F401
 
 try:
     import yaml  # type: ignore
@@ -27,7 +28,6 @@ STATE_DIR = ".autoloop"
 SEVERITIES = ("high", "medium", "low")
 ADVISOR_WHEN = {"plan", "stuck", "every_round"}
 PROMPT_FILE = "{prompt_file}"
-SHELL_META = re.compile(r"[;&|<>`\n]|\$\(")
 SHELL_WORD = re.compile(r"&&?|\|\|?|;|\d?>>?.*|<.*")  # an operator that stands by itself
 SKIP_DIRS = {".git", ".autoloop", "node_modules", "target", "build", "dist",
              "__pycache__", ".venv", "venv", ".idea", ".vs", "bin", "obj"}
@@ -176,126 +176,6 @@ def check_config(cfg: dict) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
-# --------------------------------------------------------------------------- paths
-
-# Config/.ENV and config/.env are one file there, so they have to be one name to the policy.
-CASELESS = sys.platform in ("win32", "darwin")
-
-
-def glob_match(rel: str, patterns) -> bool:
-    """fnmatch with `**/` also matching zero directories. `*` crosses `/`."""
-    if CASELESS:
-        rel = rel.lower()
-    for pat in patterns or []:
-        if CASELESS:
-            pat = pat.lower()
-        if fnmatch.fnmatchcase(rel, pat):
-            return True
-        if pat.startswith("**/") and fnmatch.fnmatchcase(rel, pat[3:]):
-            return True
-        if pat.endswith("/**") and rel == pat[:-3]:
-            return True
-    return False
-
-
-def rel_in_project(project: Path, p: str | None) -> str | None:
-    """Project-relative posix path, or None when it escapes the project."""
-    if p is None or p == "":
-        return "."
-    raw = Path(p)
-    full = raw if raw.is_absolute() else project / raw
-    real = Path(os.path.realpath(full))
-    root = Path(os.path.realpath(project))
-    try:
-        rel = real.relative_to(root)
-    except ValueError:
-        return None
-    return rel.as_posix() or "."
-
-
-# --------------------------------------------------------------------------- policy
-
-WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
-               "NotebookEdit": "notebook_path"}
-READ_TOOLS = {"Read": "file_path", "Glob": "path", "Grep": "path", "LS": "path"}
-GATE_SERVER = "loopgate"
-
-
-class Policy:
-    """Declarative permission policy. decide() -> ('allow'|'deny'|'unknown', reason)."""
-
-    def __init__(self, project: Path, perms: dict):
-        self.project = project
-        self.write = list(perms.get("write_paths") or [])
-        self.read_deny = list(perms.get("deny_paths") or [])
-        self.write_deny = list(perms.get("deny_paths") or []) + list(perms.get("protected_paths") or [])
-        cmds = perms.get("commands") or {}
-        self.cmd_allow = list(cmds.get("allow") or [])
-        self.cmd_deny = list(cmds.get("deny") or [])
-        self.tools = set(perms.get("allow_tools") or [])
-        self.web = bool(perms.get("web"))
-
-    def to_json(self) -> dict:
-        return {"write_paths": self.write, "deny_paths": self.read_deny,
-                "protected_paths": [p for p in self.write_deny if p not in self.read_deny],
-                "commands": {"allow": self.cmd_allow, "deny": self.cmd_deny},
-                "allow_tools": sorted(self.tools), "web": self.web}
-
-    def decide(self, tool: str, inp: dict) -> tuple[str, str]:
-        inp = inp or {}
-        if tool.startswith(f"mcp__{GATE_SERVER}__"):
-            return "allow", "loop gate tool"
-        if tool in WRITE_TOOLS:
-            rel = rel_in_project(self.project, inp.get(WRITE_TOOLS[tool]))
-            if rel is None:
-                return "deny", "path is outside the project"
-            if glob_match(rel, self.write_deny):
-                return "deny", f"{rel} is protected (deny_paths/protected_paths)"
-            if glob_match(rel, self.write):
-                return "allow", f"{rel} matches write_paths"
-            return "deny", f"{rel} is not in write_paths"
-        if tool in READ_TOOLS:
-            rel = rel_in_project(self.project, inp.get(READ_TOOLS[tool]))
-            if rel is None:
-                return "deny", "path is outside the project"
-            if glob_match(rel, self.read_deny):
-                return "deny", f"{rel} is in deny_paths"
-            return "allow", "read inside project"
-        if tool == "Bash":
-            return self._bash(str(inp.get("command", "")).strip())
-        if tool in {"WebFetch", "WebSearch"}:
-            return ("allow", "web enabled") if self.web else ("deny", "web access is off (permissions.web)")
-        if tool in self.tools:
-            return "allow", "allow_tools"
-        return "unknown", f"tool {tool} is not covered by the policy"
-
-    def _bash(self, cmd: str) -> tuple[str, str]:
-        if not cmd:
-            return "deny", "empty command"
-        for pat in self.cmd_deny:
-            if fnmatch.fnmatchcase(cmd, pat):
-                return "deny", f"matches deny pattern {pat!r}"
-        if SHELL_META.search(cmd):
-            # compound commands and redirects only when listed literally
-            if cmd in self.cmd_allow:
-                return "allow", "listed literally"
-            return "deny", ("compound command, pipe or redirect - only allowed when listed "
-                            "literally in permissions.commands.allow")
-        for pat in self.cmd_allow:
-            if fnmatch.fnmatchcase(cmd, pat):
-                return "allow", f"matches allow pattern {pat!r}"
-        return "unknown", "command is not in permissions.commands.allow"
-
-
-def read_rules_for_cli(perms: dict) -> list[str]:
-    """Claude Code auto-allows reads inside cwd without asking the gate, so deny_paths
-    are also passed as --disallowedTools Read(...) rules (best effort)."""
-    rules = []
-    for pat in perms.get("deny_paths") or []:
-        rules.append(f"Read(./{pat})" if not pat.startswith(("/", "./", "**")) else f"Read({pat})")
-    return rules
-
-
 # --------------------------------------------------------------------------- journal / inbox
 
 def now() -> str:
@@ -314,11 +194,23 @@ def journal(project: Path, event: str, **fields) -> None:
         fh.write(line + "\n")
 
 
-def write_json_atomic(path: Path, data) -> None:
+def write_text_atomic(path: Path, text: str) -> None:
+    """A reader sees the old file or the new one, never half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for pause in (0.01, 0.05, 0.1, 0.3, 0.5, 1, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:  # Windows, while a reader has the file open
+            if pause is None:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(pause)
+
+
+def write_json_atomic(path: Path, data) -> None:
+    write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False))
 
 
 class Inbox:
@@ -340,12 +232,25 @@ class Inbox:
             except FileExistsError:
                 n += 1
 
-    def add(self, kind: str, item: str, round_no: int, text: str, default: str | None = None,
+    def add(self, kind: str, item: str, step, text: str, default: str | None = None,
             options: list[str] | None = None) -> str:
         qid, path = self._next_path()
-        write_json_atomic(path, {"id": qid, "kind": kind, "item": item, "round": round_no,
+        write_json_atomic(path, {"id": qid, "kind": kind, "item": item, "round": step,
                                  "text": text, "default": default, "options": options or [],
                                  "status": "open", "answer": None, "created": now()})
+        return qid
+
+    def once(self, key: str, *args, **kw) -> str:
+        """add(), but one entry per key; two hooks may ask at the same moment."""
+        mark = self.dir / "keys" / hashlib.sha256(key.encode()).hexdigest()[:32]
+        mark.parent.mkdir(exist_ok=True)
+        try:
+            fd = os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return mark.read_text(encoding="utf-8") or "an open inbox entry"
+        qid = self.add(*args, **kw)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(qid)
         return qid
 
     def all(self) -> list[dict]:
@@ -428,6 +333,11 @@ def changed_files_excerpt(project: Path, diff: dict, per_file: int = 6000, total
 def tail(text: str, n: int = 4000) -> str:
     text = text or ""
     return text if len(text) <= n else "...\n" + text[-n:]
+
+
+def short(obj, n: int = 300) -> str:
+    s = json.dumps(obj, ensure_ascii=False)
+    return s if len(s) <= n else s[:n] + "..."
 
 
 def safe_id(item_id: str) -> str:

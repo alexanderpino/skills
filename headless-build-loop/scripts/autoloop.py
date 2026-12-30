@@ -331,8 +331,7 @@ def run_builder(project: Path, cfg: dict, item: pl.WorkItem, st: dict, rdir: Pat
     lc.write_json_atomic(policy_file, policy.to_json())
     mcp = {"mcpServers": {lc.GATE_SERVER: {
         "command": sys.executable,
-        "args": [str(HERE / "gate_mcp.py"), "--project", str(project), "--policy", str(policy_file),
-                 "--item", item.id, "--round", str(n)]}}}
+        "args": [str(HERE / "gate_mcp.py"), "--state", str(project), "--item", item.id, "--step", str(n)]}}}
     mcp_file = rdir / "mcp.json"
     lc.write_json_atomic(mcp_file, mcp)
     rules_file = rdir / "rules.md"  # as an argument, a Windows launcher would mangle it

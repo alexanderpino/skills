@@ -15,6 +15,9 @@ except ImportError:  # pragma: no cover
     yaml = None
 
 CHECK = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
+TASK_NUMBER = re.compile(r"([A-Za-z]{0,3}\d[\w.]*)(?=\s)")
+MARKER = re.compile(r"(?:[A-Za-z]{0,3}\d[\w.]*\s+)?\[(?:loop:(?P<loop>[A-Za-z0-9][\w-]*)|(?P<person>person))\](?=\s|$)")
+BAD_MARKER = re.compile(r"(?:[A-Za-z]{0,3}\d[\w.]*\s+)?\[\s*(?:loop|person)\b", re.I)
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STORY_ID = re.compile(r"\b([A-Z][A-Z0-9]*-\d+|US\d+)\b")
@@ -94,12 +97,130 @@ def parse_tasks(text: str, section: str | None = None) -> list[tuple[bool, str]]
     return tasks
 
 
+@dataclass(frozen=True)
+class Task:
+    line: int            # in the whole file, from 0
+    done: bool
+    text: str
+    group: int
+    loop: str | None = None      # [loop:<name>]: the loop runs this command from the config
+    person: bool = False         # [person]: only the person can do it
+
+    @property
+    def marked(self) -> bool:
+        return self.person or self.loop is not None
+
+    @property
+    def id(self) -> str:
+        """The number that the plan gives it, else its place: what `close` and `reject` take."""
+        m = TASK_NUMBER.match(self.text)
+        return m.group(1).rstrip(".") if m else f"line-{self.line + 1}"
+
+
+@dataclass
+class TaskList:
+    """The tasks of one item, by group: a `##` heading with checkboxes, or all of them."""
+    groups: list[str]
+    tasks: list[Task]
+
+    def open_in(self, group: int) -> list[Task]:
+        return [t for t in self.tasks if t.group == group and not t.done and not t.marked]
+
+    def current(self) -> int | None:
+        """The first group with work for a builder."""
+        return next((g for g in range(len(self.groups)) if self.open_in(g)), None)
+
+    def marked(self) -> list[Task]:
+        return [t for t in self.tasks if t.marked]
+
+    def unknown_commands(self, known) -> list[str]:
+        """Problems in the markers. Text from a plan is never run, so a name has to be known."""
+        out = [f"task {t.id}: the config has no `task_commands.{t.loop}`" for t in self.marked()
+               if t.loop is not None and t.loop not in known]
+        return out + [f"task {t.id}: unreadable marker; use `[loop:<name>]` or `[person]` right after the number"
+                      for t in self.tasks if BAD_MARKER.match(t.text) and not t.marked]
+
+
+def read_tasks(text: str, section: str | None = None) -> TaskList:
+    lines = text.splitlines()
+    first, last = _section_range(lines, section)
+    groups, tasks, title = [], [], section or ""
+    new_group = True
+    for n in range(first, last):
+        h = HEADING.match(lines[n])
+        if h and len(h.group(1)) == 2 and not section:
+            title, new_group = h.group(2).strip(), True
+        m = CHECK.match(lines[n])
+        if not m:
+            continue
+        if new_group:
+            groups.append(title)
+            new_group = False
+        marker = MARKER.match(m.group(2))
+        tasks.append(Task(n, m.group(1) in "xX", m.group(2), len(groups) - 1,
+                          marker.group("loop") if marker else None,
+                          bool(marker and marker.group("person"))))
+    return TaskList(groups, tasks)
+
+
+def _section_range(lines: list[str], section: str | None) -> tuple[int, int]:
+    if not section:
+        return 0, len(lines)
+    start, level = None, 0
+    for n, line in enumerate(lines):
+        m = HEADING.match(line)
+        if m and start is not None and len(m.group(1)) <= level:
+            return start, n
+        if m and start is None and m.group(2).strip() == section:
+            start, level = n + 1, len(m.group(1))
+    return (start, len(lines)) if start is not None else (0, 0)
+
+
+def unticked(text: str) -> str:
+    """The plan without its ticks and line ends: what an approval is about."""
+    return "\n".join(re.sub(r"^(\s*[-*]\s+\[)[xX](\])", r"\1 \2", x.rstrip()) for x in text.splitlines()).strip()
+
+
+def forbidden_changes(before: str, now: str, group: int | None, section: str | None = None) -> list[str]:
+    """What a builder did to the task list besides ticking tasks of its own group."""
+    if unticked(before) != unticked(now):
+        old, new = ([CHECK.match(x).group(2) for x in t.splitlines() if CHECK.match(x)] for t in (before, now))
+        out = [f"task removed or reworded: {t}" for t in old if t not in new]
+        out += [f"task added or reworded: {t}" for t in new if t not in old]
+        return out or ["the task list was changed or reordered; only ticks may change"]
+    was, own = read_tasks(before), {t.line for t in read_tasks(before, section).tasks}
+    mine = {t.line: t for t in read_tasks(before, section).tasks}
+    out = []
+    for a, b in zip(was.tasks, read_tasks(now).tasks):
+        if a.done == b.done:
+            continue
+        t = mine.get(a.line)
+        if a.done:
+            out.append(f"task unticked: {a.text}")
+        elif a.line not in own or t.marked or t.group != group:
+            out.append(f"task ticked that this round was not given: {a.text}")
+    return out
+
+
+def tick(text: str, tasks: list[Task]) -> str:
+    lines = text.splitlines(keepends=True)
+    for t in tasks:
+        lines[t.line] = re.sub(r"\[ \]", "[x]", lines[t.line], count=1)
+    return "".join(lines)
+
+
+def keep_ticks(corrected: str, worked_on: str) -> str:
+    """The corrected plan, with tasks ticked that were done and whose text did not change."""
+    done = {t.text for t in read_tasks(worked_on).tasks if t.done}
+    return tick(corrected, [t for t in read_tasks(corrected).tasks if t.text in done and not t.done])
+
+
 def task_status(project: Path, item: WorkItem) -> tuple[int, int, list[str]]:
     """(done, total, open_titles). total == 0 means no checklist (yet)."""
     if not item.tasks_file or not (project / item.tasks_file).exists():
         return 0, 0, []
-    tasks = parse_tasks((project / item.tasks_file).read_text(encoding="utf-8"), item.section)
-    open_ = [t for d, t in tasks if not d]
+    tasks = read_tasks((project / item.tasks_file).read_text(encoding="utf-8"), item.section).tasks
+    open_ = [t.text for t in tasks if not t.done]
     return len(tasks) - len(open_), len(tasks), open_
 
 

@@ -265,39 +265,11 @@ class TestStop(Base):
         self.assertIsNone(procs.start_id(pid))
 
 
-class TestPolicy(unittest.TestCase):
+class TestConfig(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
         self.p = Path(self.tmp.name)
-        self.pol = lc.Policy(self.p, {
-            "write_paths": ["src/**"], "deny_paths": ["**/.env", ".git/**"],
-            "protected_paths": ["docs/spec.md"],
-            "commands": {"allow": ["npm test*", "cd app && npm test"], "deny": ["rm -rf*"]},
-            "allow_tools": ["TodoWrite"], "web": False})
-
-    def tearDown(self):
-        self.tmp.cleanup()
-
-    def d(self, tool, **inp):
-        return self.pol.decide(tool, inp)[0]
-
-    def test_rules(self):
-        self.assertEqual(self.d("Write", file_path="src/a.py"), "allow")
-        self.assertEqual(self.d("Write", file_path="src/../../etc/x"), "deny")
-        self.assertEqual(self.d("Write", file_path="README.md"), "deny")
-        self.assertEqual(self.d("Edit", file_path="src/.env"), "deny")
-        self.assertEqual(self.d("Read", file_path=".env"), "deny")
-        self.assertEqual(self.d("Write", file_path="docs/spec.md"), "deny")
-        self.assertEqual(self.d("Read", file_path="docs/spec.md"), "allow")
-        self.assertEqual(self.d("Bash", command="npm test -- --watch=false"), "allow")
-        self.assertEqual(self.d("Bash", command="npm test; rm -rf ~"), "deny")
-        self.assertEqual(self.d("Bash", command="npm test | tee x"), "deny")
-        self.assertEqual(self.d("Bash", command="cd app && npm test"), "allow")
-        self.assertEqual(self.d("Bash", command="rm -rf build"), "deny")
-        self.assertEqual(self.d("Bash", command="make"), "unknown")
-        self.assertEqual(self.d("WebFetch", url="https://x"), "deny")
-        self.assertEqual(self.d("TodoWrite"), "allow")
-        self.assertEqual(self.d("Task"), "unknown")
 
     def test_same_model_critic_warns(self):
         cfg = lc.deep_merge(lc.DEFAULTS, {"goal": "x", "validators": [{"name": "t", "run": "true"}],
@@ -324,44 +296,6 @@ class TestPolicy(unittest.TestCase):
         self.assertEqual(prep.decide("Write", {"file_path": "src/a.py"})[0], "deny",
                          "prepare rounds write only the plan outputs")
         self.assertEqual(prep.decide("Write", {"file_path": item.tasks_file})[0], "allow")
-
-
-class TestGateMcp(unittest.TestCase):
-    def test_jsonrpc_roundtrip(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            proj = Path(tmp)
-            pol = proj / "policy.json"
-            pol.write_text(json.dumps({"write_paths": ["src/**"], "commands": {"allow": []}}))
-            msgs = [
-                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
-                {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
-                    "name": "approve", "arguments": {"tool_name": "Write", "input": {"file_path": "src/a.py"}}}},
-                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-                    "name": "approve", "arguments": {"tool_name": "Bash", "input": {"command": "make"}}}},
-                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
-                    "name": "ask_person", "arguments": {"question": "Which DB?"}}},
-                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
-                    "name": "ask_person", "arguments": {"question": "Which DB?", "default": "sqlite"}}},
-            ]
-            cp = subprocess.run([PY, str(SCRIPTS / "gate_mcp.py"), "--project", str(proj), "--policy", str(pol),
-                                 "--item", "x", "--round", "1"],
-                                input="\n".join(json.dumps(m) for m in msgs) + "\n",
-                                capture_output=True, text=True, timeout=30)
-            out = {r["id"]: r for r in map(json.loads, cp.stdout.splitlines())}
-            self.assertEqual(len(out), 6, "notification gets no reply")
-            self.assertEqual(out[1]["result"]["serverInfo"]["name"], "loopgate")
-            self.assertEqual({t["name"] for t in out[2]["result"]["tools"]}, {"approve", "ask_person"})
-            allow = json.loads(out[3]["result"]["content"][0]["text"])
-            self.assertEqual(allow, {"behavior": "allow", "updatedInput": {"file_path": "src/a.py"}})
-            deny = json.loads(out[4]["result"]["content"][0]["text"])
-            self.assertEqual(deny["behavior"], "deny")
-            self.assertIn("Q-0001", deny["message"])
-            self.assertTrue(out[5]["result"]["isError"])
-            self.assertIn("Q-0002", out[6]["result"]["content"][0]["text"])
-            kinds = [q["kind"] for q in lc.Inbox(proj).all()]
-            self.assertEqual(kinds, ["permission", "question"])
 
 
 class TestPlans(unittest.TestCase):

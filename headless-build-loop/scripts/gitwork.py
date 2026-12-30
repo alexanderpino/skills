@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import procs
-from loopcore import glob_match
+from policy import glob_match
 
 COMMIT_TIMEOUT_S = 1800  # a project's commit hook may run checks
 TRAILER = "Autoloop-Step"
@@ -32,8 +32,11 @@ def git(cwd: Path, *args: str, stdin: str | None = None, ok=(0,), literal: bool 
 
 
 def _git(cwd: Path, *args: str, stdin: str | None = None, literal: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd, input=stdin, env=_env(literal),
-                          capture_output=True, encoding="utf-8", errors="surrogateescape")
+    """Text both ways, but without newline translation: a lone \\r in a file is not a line end."""
+    cp = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd, env=_env(literal), capture_output=True,
+                        input=(stdin or "").encode("utf-8", "surrogateescape"))
+    cp.stdout, cp.stderr = (b.decode("utf-8", "surrogateescape") for b in (cp.stdout, cp.stderr))
+    return cp
 
 
 def _env(literal: bool = True) -> dict:
