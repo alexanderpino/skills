@@ -43,6 +43,9 @@ CODE_SUFFIXES = (".py", ".mjs", ".cjs", ".js", ".ts", ".sh", ".ps1", ".rb", ".go
                  ".java", ".cs", ".c", ".cpp", ".h", ".hpp", ".wgsl", ".hlsl", ".glsl")
 TEST_RE = re.compile(r"(^test_.*|.*_test\.[^.]+|.*\.test\.[^.]+|.*\.spec\.[^.]+|.*selftest.*)$")
 HELP_RE = re.compile(r"argparse|--help")
+PY_IMPORT_RE = re.compile(r"^[ \t]*(?:from[ \t]+(\w+)[ \t]+import\b|import[ \t]+([^#\n]+))", re.M)
+PY_MAIN_RE = re.compile(r"^if[ \t]+__name__[ \t]*==", re.M)
+JS_IMPORT_RE = re.compile(r"""^[ \t]*(?:import|export)\b[^'"\n]*['"]\./([^'"\n]+)['"]""", re.M)
 VAGUE_RE = re.compile(
     r"\bbest[- ]practices?\b|\b(?:where|when|as|if) appropriate\b|\bas (?:needed|necessary)\b"
     r"|\bproperly\b|\bhigh[- ]quality\b|\betc\.|\band so on\b", re.I)
@@ -146,6 +149,26 @@ def _text_lines(p: Path) -> int | None:
         return len(p.read_text(encoding="utf-8").splitlines())
     except (UnicodeDecodeError, ValueError):
         return None
+
+
+def _modules(scripts: list[Path]) -> set[Path]:
+    """Scripts that a sibling script imports; only a program's entry point needs --help.
+
+    A Python module with a __main__ block is run directly too, so it is an entry point.
+    When every script is imported by another there is no entry point, so none is exempt.
+    """
+    found = set()
+    for p in scripts:
+        text = p.read_text(encoding="utf-8", errors="ignore")
+        names = set(JS_IMPORT_RE.findall(text)) if p.suffix in (".mjs", ".js") else set()
+        if p.suffix == ".py":
+            for source, plain in PY_IMPORT_RE.findall(text):
+                names |= {f"{part.split()[0]}.py" for part in (source or plain).split(",")
+                          if part.strip()}
+        found |= {q for q in scripts if q != p and q.parent == p.parent and q.name in names}
+    found = {p for p in found
+             if not PY_MAIN_RE.search(p.read_text(encoding="utf-8", errors="ignore"))}
+    return found if len(found) < len(scripts) else set()
 
 
 def _is_test(p: Path) -> bool:
@@ -275,7 +298,7 @@ def lint_skill(skill: Path, root: Path, live: set[str], retired: set[str]) -> li
         parts = p.relative_to(skill).parts
         if p.name in PACKAGE_MARKERS or p.name.endswith(PACKAGE_SUFFIXES):
             out.append(Violation("package", f"package:{rel(p)}", 1,
-                                 f"{rel(p)} makes a package; ship single-file helpers"))
+                                 f"{rel(p)} makes a package; ship plain files in scripts/"))
         if (p.name.endswith(CODE_SUFFIXES) and parts[0] not in ("scripts", "assets")
                 and not _is_test(p)):
             stray += 1
@@ -286,10 +309,12 @@ def lint_skill(skill: Path, root: Path, live: set[str], retired: set[str]) -> li
     if stray:
         out.append(Violation("code-location", f"code-location:{folder}", stray,
                              f"{folder} has {stray} code file(s) outside scripts/; "
-                             "a skill bundles helpers in scripts/, not a framework"))
+                             "a skill bundles tools in scripts/, not a framework"))
 
     scripts = [p for p in _files(skill / "scripts") if not _is_test(p)]
+    modules = _modules(scripts)
     no_help = [p for p in scripts if p.name.endswith(CODE_SUFFIXES) and p.name not in PACKAGE_MARKERS
+               and p not in modules
                and not HELP_RE.search(p.read_text(encoding="utf-8", errors="ignore"))]
     if no_help:
         out.append(Violation("help", f"help:{folder}", len(no_help),
