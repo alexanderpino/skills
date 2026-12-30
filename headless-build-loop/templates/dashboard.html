@@ -1,0 +1,186 @@
+<meta name="dash-one-writer">
+<style>
+  .nw { display: grid; gap: var(--cds-gap-xl); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+  .nw-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; text-wrap: balance; }
+  .nw-lede { margin: var(--cds-gap-xs) 0 0; color: var(--color-fg-muted); max-width: 65ch; }
+  .nw-lede b { color: var(--color-fg); font-variant-numeric: tabular-nums; }
+  .nw-section { display: grid; gap: var(--cds-gap-md); }
+  .nw-h { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0; }
+  .nw-note { margin: 0; color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .nw-cards { display: grid; gap: var(--cds-gap-md); grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); }
+  .nw-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: grid; gap: var(--cds-gap-sm); min-width: 0; }
+  .nw-card-head { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); align-items: baseline; flex-wrap: wrap; }
+  .nw-name { font-weight: var(--cds-font-weight-medium); }
+  .nw-model { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .nw-pill { font-size: var(--cds-font-size-caption); padding: 0.1rem 0.55rem; border-radius: 999px; border: 1px solid var(--color-border-line); white-space: nowrap; }
+  .nw-pill.is-active { color: var(--color-ok); border-color: var(--color-ok); }
+  .nw-pill.is-waiting { color: var(--color-fg-muted); }
+  .nw-pill.is-stuck { color: var(--color-bad); border-color: var(--color-bad); }
+  .nw-work { margin: 0; }
+  .nw-since { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .nw-bars { display: grid; gap: var(--cds-gap-md); min-height: 4rem; }
+  .nw-bar-row { display: grid; gap: var(--cds-gap-xs); }
+  .nw-bar-top { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); flex-wrap: wrap; }
+  .nw-bar-count { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); }
+  .nw-track { height: 0.6rem; border-radius: 999px; background: var(--cds-chart-grid); overflow: hidden; }
+  .nw-fill { height: 100%; border-radius: 999px; }
+  .nw-tablewrap { overflow-x: auto; }
+  .nw-table { width: 100%; border-collapse: collapse; font-size: var(--cds-font-size-body); }
+  .nw-table th { text-align: left; font-weight: var(--cds-font-weight-medium); color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+  .nw-table td { padding: var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); vertical-align: top; }
+  .nw-table td:first-child { white-space: nowrap; color: var(--color-fg-muted); font-variant-numeric: tabular-nums; }
+  [data-dash-source-state=refreshing] { opacity: .5; }
+</style>
+
+<div class="nw">
+  <header id="top">
+    <h1 class="nw-title">Run status</h1>
+    <p class="nw-lede">Active now: <b data-draw="active" data-source="activecount">—</b>. The current item has <b data-draw="curdone" data-source="progress" data-field="done" data-where="item=CURRENT_ITEM">—</b> of <b data-draw="curtotal" data-source="progress" data-field="total" data-where="item=CURRENT_ITEM">—</b> tasks done.</p>
+  </header>
+
+  <section class="nw-section" id="who">
+    <h2 class="nw-h">Who is doing what</h2>
+    <div class="nw-cards" data-draw="cards" data-source="work"></div>
+  </section>
+
+  <section class="nw-section" id="activity">
+    <h2 class="nw-h">What the builder just did</h2>
+    <p class="nw-note">The files changed last in the working tree, newest first. Tasks are ticked only when a block is done.</p>
+    <div class="nw-tablewrap">
+      <table class="nw-table" data-source="activity" data-row-key="file">
+        <thead><tr><th data-field="time">Time</th><th data-field="file">File</th></tr></thead>
+        <tbody data-draw="activityrows"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="nw-section" id="progress">
+    <h2 class="nw-h">Progress per item</h2>
+    <div class="nw-bars" data-draw="bars" data-source="progress"></div>
+  </section>
+
+  <section class="nw-section" id="done">
+    <h2 class="nw-h">Done</h2>
+    <p class="nw-note">Only what still matters, newest last.</p>
+    <div class="nw-tablewrap">
+      <table class="nw-table" data-source="donelist" data-row-key="what">
+        <thead><tr><th data-field="when">When</th><th data-field="what">What</th><th data-field="result">Result</th></tr></thead>
+        <tbody data-draw="donerows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="nw-section" id="next">
+    <h2 class="nw-h">Coming next</h2>
+    <div class="nw-tablewrap">
+      <table class="nw-table" data-source="nextlist" data-row-key="what">
+        <thead><tr><th data-field="when">When</th><th data-field="what">What</th><th data-field="result">Waiting on</th></tr></thead>
+        <tbody data-draw="nextrows"></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+  // CURRENT_ITEM: the work item the lede sentence reports on; replace both placeholders (here and in the lede's data-where).
+  const CURRENT_ITEM = 'CURRENT_ITEM';
+  dash.calc('activecount', {
+    inputs: ['work'], title: 'Active roles', description: 'Roles whose status is active.',
+    fn: (work) => work.filter((r) => r.status === 'active').length,
+  });
+  dash.calc('donelist', {
+    inputs: ['log'], title: 'Done', description: 'Log rows of kind done.',
+    fn: (log) => log.filter((r) => r.kind === 'done'),
+  });
+  dash.calc('nextlist', {
+    inputs: ['log'], title: 'Coming next', description: 'Log rows of kind next.',
+    fn: (log) => log.filter((r) => r.kind === 'next'),
+  });
+
+  window.nwRow = (name) => {
+    const p = dash.data('progress');
+    if (p.status !== 'ok') return null;
+    return p.data.find((r) => r.item === name) || null;
+  };
+
+  dash.draw('active', (el) => {
+    const a = dash.data('activecount');
+    el.textContent = a.status === 'ok' && a.data !== null ? String(a.data) : '—';
+  });
+  dash.draw('curdone', (el) => {
+    const r = window.nwRow(CURRENT_ITEM);
+    el.textContent = r ? String(r.done) : '—';
+  });
+  dash.draw('curtotal', (el) => {
+    const r = window.nwRow(CURRENT_ITEM);
+    el.textContent = r ? String(r.total) : '—';
+  });
+
+  dash.draw('cards', (el) => {
+    const w = dash.data('work');
+    if (w.status !== 'ok') { el.replaceChildren(document.createTextNode(w.status === 'error' ? 'Failed to load' : '—')); return; }
+    const cards = w.data.map((r) => {
+      const card = document.createElement('article');
+      card.className = 'nw-card';
+      card.dataset.source = 'work';
+      card.dataset.where = 'who=' + encodeURIComponent(r.who);
+      const head = document.createElement('div'); head.className = 'nw-card-head';
+      const name = document.createElement('span'); name.className = 'nw-name'; name.textContent = r.who;
+      const pill = document.createElement('span'); pill.className = 'nw-pill is-' + r.status; pill.textContent = r.status;
+      head.append(name, pill);
+      const model = document.createElement('span'); model.className = 'nw-model'; model.textContent = r.model;
+      const work = document.createElement('p'); work.className = 'nw-work'; work.textContent = r.doing;
+      const since = document.createElement('span'); since.className = 'nw-since'; since.textContent = 'since ' + r.since;
+      card.append(head, model, work, since);
+      return card;
+    });
+    el.replaceChildren(...cards);
+  });
+
+  dash.draw('bars', (el) => {
+    const p = dash.data('progress');
+    if (p.status !== 'ok') { el.replaceChildren(document.createTextNode(p.status === 'error' ? 'Failed to load' : '—')); return; }
+    const rows = p.data.map((r) => {
+      const done = Number(r.done), total = Number(r.total);
+      const share = total > 0 ? done / total : 0;
+      const row = document.createElement('div'); row.className = 'nw-bar-row';
+      const top = document.createElement('div'); top.className = 'nw-bar-top';
+      const label = document.createElement('span'); label.textContent = r.item + ' · ' + r.phase;
+      const count = document.createElement('span'); count.className = 'nw-bar-count'; count.textContent = done + ' / ' + total;
+      top.append(label, count);
+      const track = document.createElement('div'); track.className = 'nw-track';
+      track.setAttribute('role', 'img'); track.setAttribute('aria-label', r.item + ': ' + done + ' of ' + total + ' tasks done');
+      const fill = document.createElement('div'); fill.className = 'nw-fill';
+      fill.style.width = (share * 100).toFixed(1) + '%';
+      fill.style.background = share >= 1 ? 'var(--color-ok)' : dash.colors[0];
+      track.append(fill);
+      row.append(top, track);
+      return row;
+    });
+    el.replaceChildren(...rows);
+  });
+
+  window.nwRows = (el, id) => {
+    const d = dash.data(id);
+    if (d.status !== 'ok' || !Array.isArray(d.data)) { el.replaceChildren(); return; }
+    el.replaceChildren(...d.data.map((r) => {
+      const tr = document.createElement('tr');
+      for (const key of ['when', 'what', 'result']) {
+        const td = document.createElement('td'); td.textContent = r[key] ?? ''; tr.append(td);
+      }
+      return tr;
+    }));
+  };
+  dash.draw('activityrows', (el) => {
+    const a = dash.data('activity');
+    if (a.status !== 'ok') { el.replaceChildren(); return; }
+    el.replaceChildren(...a.data.map((r) => {
+      const tr = document.createElement('tr');
+      for (const key of ['time', 'file']) {
+        const td = document.createElement('td'); td.textContent = r[key] ?? ''; tr.append(td);
+      }
+      return tr;
+    }));
+  });
+  dash.draw('donerows', (el) => window.nwRows(el, 'donelist'));
+  dash.draw('nextrows', (el) => window.nwRows(el, 'nextlist'));
+</script>

@@ -1,0 +1,102 @@
+# headless-build-loop configuration. Declarative only: no logic lives here.
+# Every command receives its prompt on stdin. Check the flags against your installed
+# CLI versions - `autoloop.py check` warns about missing binaries, not about wrong flags.
+
+# --- Work: any mix of plan forms. Order and dependencies come from `roadmap`. ----------
+plans:
+  - type: openspec          # active changes in openspec/changes/* (archive/ is skipped)
+    path: openspec
+    finalize: archive       # archive | none  -> runs frameworks.openspec.finalize when done
+  # - type: speckit         # specs/NNN-feature/ with spec.md (tasks.md generated if missing)
+  #   path: specs
+  # - type: stories         # markdown (## US-12 ...) or YAML (id, as_a, i_want, so_that,
+  #   file: docs/stories.md #   acceptance, must_not, out_of_scope, depends_on)
+  # - type: checklist       # one work item per `##` section with `- [ ]` lines
+  #   file: ROADMAP.md
+  #   sequential: true
+  # - type: freeform        # prose plan, decomposed into tasks in a prepare round
+  #   file: docs/plan.md
+# goal: "One-line goal instead of plans"
+
+roadmap:
+  order: []                 # item refs first in this order, e.g. [add-auth, 003-user-auth, US-12]
+  depends_on: {}            # e.g. {US-12: [add-auth]}
+
+tracking_dir: autoloop-plans   # generated task lists for stories and freeform plans
+decisions_file: DECISIONS.md   # builder logs every assumption/default here
+
+frameworks:
+  openspec:
+    validate: "openspec validate {name} --strict --no-interactive"
+    finalize: "openspec archive {name} --yes"
+  speckit:
+    validate: null
+    finalize: null
+
+# --- Rounds -----------------------------------------------------------------------------
+rounds:
+  max: 6            # build rounds per item (prepare rounds are separate, max 2)
+  stall_after: 2    # same unresolved findings this many rounds in a row -> stuck advisors, then stop
+  timeout_s: 3600   # per builder round
+
+# --- Builder: headless Claude Code ------------------------------------------------------
+builder:
+  command: [claude]
+  model: null           # e.g. sonnet / opus
+  max_budget_usd: null  # per round
+  resume: true          # keep one session per item
+  extra_args: []
+
+# --- Permissions: the gate allows only this; everything else is refused and filed --------
+permissions:
+  write_paths: ["src/**", "tests/**"]
+  deny_paths: [".git/**", ".autoloop/**", "**/.env", "**/*.pem", "**/*.key", "autoloop.yaml"]
+  commands:               # validators are always allowed verbatim on top of this list
+    allow:
+      - "ls"              # read-only helpers: without them the builder cannot look around
+      - "ls *"
+      - "git status*"
+      - "git diff*"
+      - "git log*"
+      - "python -m pytest*"
+      - "npm install"
+      - "npm test*"
+      - "npm run build"
+      - "cargo build*"
+      - "cargo test*"
+      - "cmake --build*"
+      - "ctest*"
+    deny: ["rm -rf*", "git push*", "git reset*", "curl*", "wget*", "sudo*"]
+  allow_tools: [TodoWrite]
+  web: false
+
+# --- Advisors: consulted, never deciding. when: plan | stuck | every_round ---------------
+advisors:
+  - name: architecture
+    when: [plan, stuck]
+    focus: "approach, module boundaries, order of work, risks"
+    command: [claude, -p, --model, opus, --permission-mode, plan, --output-format, text]
+
+# --- Validators: mechanical hard gate. All must pass before critics run. -----------------
+# Built in per item: tasks-complete (every checkbox ticked) and the framework validate command.
+validators:
+  - name: tests
+    run: "python -m pytest -q"
+    timeout: 900
+  # - name: build
+  #   run: "cmake --build build -j"
+
+# --- Critics: judgment by a different model, sealed from the builder's reasoning ---------
+critics:
+  - name: acceptance
+    focus: "every acceptance criterion and scenario is met, with evidence; nothing on the must-not list happens"
+    command: [codex, exec, --sandbox, read-only, "-"]
+    blocking: [high, medium]
+  - name: correctness
+    focus: "bugs, unhandled errors, race conditions, edge cases, tests that do not test anything"
+    command: [gemini, -p, ""]
+    blocking: [high]
+    # on_error: block   # default: a critic that fails to answer blocks completion
+
+git:
+  commit_per_item: false   # true: one commit per finished item
