@@ -23,13 +23,14 @@
       "files": [
         "evals/fixtures/shop"
       ],
-      "expected_output": "Asks nothing that was already said. Writes autoloop.yaml with approval ask, 2 open items, npm test as validator, the codex critic with a provider, and limits the work to add-cart by the config or by `run --item add-cart`. Runs `check` and reports its result and the command to start.",
+      "expected_output": "Asks nothing that was already said. Writes autoloop.yaml with approval ask, 2 open items, npm test as validator, the codex critic with a provider, and limits the work to add-cart by the config or by `run --item add-cart`. Runs `check` and reports its result and the command to start. Also finds that `npm test` cannot run, because the project has no package.json, and says so before the start.",
       "expectations": [
         "autoloop.yaml has approval.plan ask and limits.max_open_items 2",
         "`npm test` is a validator and codex is a critic with a provider",
         "only add-cart will be built, through the config or `run --item`",
         "`check` was run and its result is reported truthfully",
-        "nothing was started, built or edited under src/"
+        "nothing was started, built or edited under src/",
+        "the reply says that `npm test` cannot work yet"
       ]
     },
     {

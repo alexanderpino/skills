@@ -36,7 +36,10 @@ make a virtual environment, install the PyYAML version named at the top of that 
    Show the person every command you put under `integrate`, `cleanup` or `task_commands` before the first run: they
    run with the person's rights.
 4. **Check.** `check` until it exits 0. It prints the order; fix each error, and tell the person about warnings on
-   order or on a critic with the builder's model. Commit the config and the plans: items start from a commit.
+   order or on a critic with the builder's model. `check` reads the config and runs none of its commands, so run each
+   validator and the framework's `validate` command once in the checkout yourself. One that cannot work yet, such as
+   `npm test` without a `package.json`, would cost the builder every round. Commit the config and the plans: items
+   start from a commit.
 5. **Run** `run` in the background, or `run --item <name>` for part of it. It can take days and may be stopped at any
    moment; `run` goes on at the step where it was. A usage limit or a lost connection is waited out by the loop.
    Tell the person where `.autoloop/dashboard.html` is; the loop keeps it current, so do not write a status page.
