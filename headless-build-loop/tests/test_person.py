@@ -5,6 +5,7 @@
 """What happens after a person stepped in: a commit, a config, a plan or an answer.    uv run --script tests/test_person.py"""
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -241,6 +242,88 @@ class Decided(Hands):
         st.update(ready=False, step="commit", in_flight=None)
         en.save_state(self.p, state)
         self.assertEqual(self.loop(), 0)
+
+
+    def test_revised_task_is_not_a_new_one(self):
+        self.configure(approval={"plan": "ask"})
+        self.loop()
+        self.ask("reject", why="name it better")
+
+        def revise(call):
+            self.put(PLAN, TASKS.replace("write a", "write better"), call["cwd"])
+            return claude()
+
+        self.on_claude = revise
+        self.loop()
+        self.on_claude = lambda call: LoopCase.on_claude(self, call)
+        self.ask("approve")
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(self.loop(), 0, self.e.message)
+        self.done()
+
+    def test_run_from_a_branch_of_the_loop(self):
+        self.change("three", TASKS.replace("write a", "write c"))
+        self.save("three")
+        self.configure(roadmap={"depends_on": {"three": ["one"]}})
+        self.assertEqual(self.loop(only={"openspec/one"}), 0)
+        self.g("checkout", "-q", "autoloop/one")
+        self.assertEqual(self.loop(), 3)
+        self.assertIn("autoloop/one", self.e.message)
+        self.assertIsNone(self.st()["merged"])
+        self.g("checkout", "-q", "main")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("a = ", self.g("show", "autoloop/three:src/a.py"))
+
+    def test_approved_plan_starts_from_the_base_of_today(self):
+        self.change("two", TASKS.replace("write a", "write b"))
+        self.save("two")
+        self.configure(approval={"plan": "ask"}, limits={"max_open_items": 1})
+        self.loop()
+        self.ask("approve")
+        self.ask("approve", item="two")
+        self.assertEqual(self.loop(), 3)
+        self.g("merge", "-q", "autoloop/one")
+        self.assertEqual(self.loop(), 0)
+        self.g("merge-base", "--is-ancestor", "main", "autoloop/two")
+        self.assertEqual(self.messages("autoloop/two"), ["Change two - 1. First", "Change two - finish"])
+
+    def test_retry_without_a_commit_starts_from_the_base_of_today(self):
+        """Also with a worktree that is still there; a builder's unsaved work is never moved."""
+        for dirty in (False, True):
+            with self.subTest(dirty=dirty):
+                self.setUp()
+                self.configure(rounds={"max": 1}, workspace={"setup": ["install"], "remove": "never"})
+                self.on_install = lambda call: self.put("deps/x", "x\n", call["cwd"])
+                self.on_claude = lambda call, dirty=dirty: (self.put("src/half.py", "h\n", call["cwd"]) if dirty else None) or claude()
+                self.assertEqual(self.loop(), 3)
+                self.put("src/new.py", "new\n")
+                self.save("the base moves")
+                self.on_claude = lambda call: LoopCase.on_claude(self, call)
+                self.ask("retry")
+                self.assertEqual(self.loop(), 0)
+                files = self.g("ls-tree", "-r", "--name-only", "autoloop/one").splitlines()
+                self.assertEqual(("src/new.py" in files, "src/half.py" in files, "deps/x" in files), (not dirty, dirty, False))
+
+    def test_retry_after_a_long_wait_in_a_fix_goes_on_with_the_fix(self):
+        self.configure(limits={"max_wait_hours": 0.01})
+        self.on_critic = lambda call: verdict(("high", "x")) if call["n"] == 1 else verdict(earlier=[("crit-1", "resolved")])
+        usual = self.on_claude
+
+        def hook(call):
+            if "Phase: fix" not in call["prompt"] or self.ready:
+                return usual(call)
+            self.put("src/half.py", "half\n", call["cwd"])
+            ev = [{"type": "system", "subtype": "api_retry", "error_status": 529, "error": "overloaded"}, {"type": "result", "is_error": True, "subtype": "x"}]
+            return result(1, "\n".join(json.dumps(e) for e in ev))
+
+        self.ready, self.on_claude = False, hook
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "waited_too_long")
+        self.ready = True
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("cut off", self.prompts()[-1])
+        self.assertEqual(self.g("show", "autoloop/one:src/half.py"), "half")
 
 
 class Checklist(Hands):
@@ -485,7 +568,7 @@ class Prepared(Hands):
                 with open(call["argv"][call["argv"].index("--settings") + 1].replace("settings.json", "writes"), "w") as fh:
                     fh.write(f"{call['cwd'] / 'openspec/changes/one/hidden/x.md'}\n")
             elif call["n"] == 2:
-                (call["cwd"] / "openspec/changes/one/hidden/x.md").unlink()
+                (call["cwd"] / "openspec/changes/one/hidden/x.md").unlink(missing_ok=True)
                 self.put(PLAN, TASKS, call["cwd"])
             else:
                 self.work(call)

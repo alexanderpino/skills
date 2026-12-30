@@ -46,7 +46,15 @@ After a task group passes its checks, the loop SHALL commit it, staging files by
 
 #### Scenario: Source file that git ignores
 - **WHEN** `.gitignore` holds `cache/` and the builder writes `src/cache/store.py`
-- **THEN** the round fails, and the feedback names the file
+- **THEN** the round fails, the feedback names the file, and the file is moved out of the worktree and kept, so that the next checks show whether the committed files are enough
+
+#### Scenario: Base moved before the first round
+- **WHEN** the base moves while an item without a commit waits for approval or for a place among the open items
+- **THEN** its first round starts from the base of that moment
+
+#### Scenario: Branch of the loop checked out
+- **WHEN** no base is configured and a run starts while a branch of the loop is checked out
+- **THEN** the run stops with exit code 3 and says so, and no item counts as merged because of it
 
 #### Scenario: Source file in the wrong place
 - **WHEN** the builder adds `util.py` outside the allowed paths and the tests need it

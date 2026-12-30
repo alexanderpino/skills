@@ -369,6 +369,8 @@ class Engine:
                 if st["step"] == "fix" and work.head() != st["parked_at"]:
                     st["step"] = "final_checks"  # the person repaired it on the branch
                 st["retry"] = False
+            if st["step"] in STARTS and not st["started"] and not resumed:
+                work.start_from_today()
             if st["step"] == "build" and not resumed and not work.approved():
                 st["step"] = "approve_plan"
             if work.step_id != step_id:
@@ -424,7 +426,6 @@ class Engine:
         elif nxt == steps.PARK:
             if reason in ("max_rounds", "max_fixes", "stalled"):  # a retry starts with a new round, not with the check
                 st["step"] = "fix" if st["mode"] == "fix" or done in ("final_checks", "loop_tasks", "review") else "build"
-            st["parked_at"] = work.head()
             said = f"\n\nThe builder's last words:\n{st['said']}" if st["said"] and reason in ("max_rounds", "max_fixes", "stalled") else ""
             self.park(work, reason, work.unresolved() + said)
         else:
@@ -460,7 +461,8 @@ class Engine:
     def park(self, work: Work, reason: str, message: str) -> None:
         st = work.st
         st.update(status="parked", reason=reason, message=message, in_flight=None, waits_on=[])
-        if self.tip(st) == st["start"]:
+        st["parked_at"] = self.tip(st)
+        if st["parked_at"] == st["start"]:
             st["started"] = False  # nothing to merge, so it holds no place among the open items
         lc.journal(self.project, "parked", item=work.item.id, step=st["step"], reason=reason, message=message[:1000])
         self.say(f"[{work.item.id}] parked: {reason}", flush=True)
@@ -547,9 +549,14 @@ class Engine:
             self.inbox.add("note", "*", "run", "autoloop.yaml was changed during a run; the change applies from the next run")
 
     def begin(self) -> None:
-        self.state["base"] = gw.current_branch(self.project) or (None if self.state["base"] else gw.resolve(self.project, "HEAD")) \
-            or self.state["base"]
+        now = gw.current_branch(self.project)
+        on_ours = now if now in {st["branch"] for st in self.state["items"].values()} else None
+        if not (on_ours and self.state["base"]):  # a finished branch would hold itself, and count as merged for good
+            self.state["base"] = now or self.state["base"] or gw.resolve(self.project, "HEAD")
         self.discover()
+        if on_ours and not self.cfg["workspace"]["base"]:
+            raise StopRun(f"{on_ours} is checked out, a branch of the loop itself, so it cannot be what the items start from. "
+                          "Check out your own branch, or set workspace.base")
         folder = lc.state_dir(self.project)
         lc.write_json_atomic(folder / "run-config.json", {"hash": self.config_hash, "at": lc.now(), "config": self.cfg})
         lc.journal(self.project, "run_start", config=self.config_hash, items=[i.id for i in self.mine()])

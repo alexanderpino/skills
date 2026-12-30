@@ -168,6 +168,8 @@ class Integrating(LoopCase):
         self.assertEqual(self.inbox("parked"), [])
         self.assertEqual(self.loop(), 0)
         self.done("two")
+        self.assertEqual(self.st()["branch"], "autoloop/one", "not built again: the checkout was only never pulled")
+        self.assertEqual([c["argv"][1] for c in self.calls if c["name"] == "ship"], ["autoloop/two"])
 
     def test_base_moves_after_finalizing_and_between_attempts(self):
         usual = self.on_ship

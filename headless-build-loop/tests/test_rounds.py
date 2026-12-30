@@ -215,9 +215,10 @@ class Files(LoopCase):
             return usual(call)
 
         self.on_claude = hook
-        self.assertEqual(self.loop(), 3)
-        self.assertIn("src/cache/store.py", self.prompts()[2])
-        self.assertIn("src/cache/store.py", self.st()["message"])
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("src/cache/store.py", self.prompts()[2], "the round fails and names it")
+        self.assertEqual(len(self.prompts()), 3, "the file is out of the way, so the checks prove that the committed files are enough")
+        self.assertTrue(list((self.p / ".autoloop/items").rglob("store.py")), "kept")
 
     def test_protected_path_changed_by_a_command(self):
         self.put("tools/ship.py", "good\n")

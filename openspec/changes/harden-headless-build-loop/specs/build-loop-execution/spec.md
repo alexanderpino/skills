@@ -260,6 +260,10 @@ The loop SHALL save its position before and after every step. After a crash, a r
 - **WHEN** the person adds a task to a list that was finished and merged, or that was complete before the loop started
 - **THEN** the next run starts the item again; when the earlier branch is not merged yet, the run says so and exits with code 3
 
+#### Scenario: Checkout that was not pulled
+- **WHEN** an item is merged into the remote base, or the person says it is integrated, and the checkout still holds the old list or an earlier wording
+- **THEN** the item stays done and is not built again
+
 #### Scenario: Config corrected after an item was parked
 - **WHEN** an item was parked because of a wrong framework command, and the person corrects the config and retries it
 - **THEN** the next run uses the corrected command

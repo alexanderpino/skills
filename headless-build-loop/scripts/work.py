@@ -250,6 +250,28 @@ class Work:
         st["plan_from"] = self.plan_hash()
         return "ok"
 
+    def start_from_today(self) -> None:
+        """An item without a commit may have waited for days, for approval or for a place. Only ever fast-forward."""
+        st = self.st
+        try:
+            now = self.e.starting_point(self.item)
+        except ValueError:
+            return
+        if self.head() != st["start"] or now == st["start"] or not gw.is_ancestor(self.project, st["start"], now):
+            return
+        if (self.wt / ".git").exists():
+            if {p for p, _ in gw.status(self.wt)} - self.setup:
+                return  # unsaved work of an earlier round
+            gw.git(self.wt, "merge", "-q", "--ff-only", now)
+            st["ready"] = False  # setup again: the dependencies may have changed
+        else:
+            gw.git(self.project, "branch", "-f", st["branch"], now)
+        found = pl.find(self.project, self.cfg, self.item)
+        if found:
+            found.depends_on, self.item = self.item.depends_on, found
+        st.update(start=now, base=now, item=vars(self.item))
+        st["plan_from"] = self.plan_hash()
+
     def _plan_round(self, phase: str) -> str:
         if self.already():
             self.ensure()
@@ -303,6 +325,7 @@ class Work:
         if problems:
             raise Park("plan_problem", "; ".join(problems))
         self.set_level("plan", *rv.plan_level(self.cfg["review"]["rules"], docs))
+        self._know_tasks()
         if st["rejected"]:
             why, st["rejected"] = st["rejected"], None
             st["feedback"] = f"The person rejected the plan: {why}"
@@ -338,6 +361,10 @@ class Work:
         self.e.decide(self, "plan_approved", **by, level=st["levels"]["plan"])
         self._settled()
         return "approved"
+
+    def _know_tasks(self) -> None:
+        """Every task that this item ever had, also before a revision: any other in the checkout is a new one."""
+        self.st["tasks"] = sorted({*self.st["tasks"], *(t.text for t in self.tasks().tasks)})
 
     def _settled(self) -> None:
         """What was wrong with the plan is dealt with; advice that came with a retry stays."""
@@ -491,9 +518,12 @@ class Work:
     def _ignored_files(self) -> str | None:
         rel = [gw.relative(self.wt, p) for p in self.st["writes"]]
         lost = gw.ignored(self.wt, [p for p in rel if p and (self.wt / p).is_file()])
-        if lost:
+        if lost:  # out of the way, so that the next checks prove that the committed files are enough
+            gw.move_aside(self.wt, lost, self.ws.logs(self.item.id) / "strays")
+            self.note("moved out of the worktree, because git ignores them: " + ", ".join(lost[:20]))
             return ("Files written that git ignores, so they would be neither committed nor reviewed: " + ", ".join(lost)
-                    + ". Put them elsewhere, or record why they are not needed and delete them with an allowed command")
+                    + ". They were moved out of the worktree. Write what is needed to a place that git does not ignore, and "
+                    "record it when they were not needed")
         return None
 
     def _framework_check(self) -> str | None:
@@ -832,7 +862,7 @@ class Work:
         commands = cf.command_list(self.item.finalize_cmd)
         if st["finalized"]:
             return "ok" if self.head() == st["checked"] else "changed"
-        st["tasks"] = [t.text for t in self.tasks().tasks]  # to notice later what the person added
+        self._know_tasks()
         sha = self.already()
         if sha:
             return self._finalized(sha)
