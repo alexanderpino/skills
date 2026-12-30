@@ -33,6 +33,49 @@ A build round SHALL cover the first task group that has open tasks. A task list 
 - **WHEN** the builder ticks a task of a later group
 - **THEN** the round fails, and the feedback names that task
 
+### Requirement: Tasks for the loop and for the person
+A task marked for the loop or for the person SHALL NOT be given to a builder, and a builder that ticks one SHALL fail the round. The loop SHALL run only commands from the config for such tasks, never text from a plan. An item SHALL NOT be finalized or integrated while a task for the person is open.
+
+#### Scenario: Task for the loop
+- **WHEN** a task is marked `[loop:bench]` and the config has a command `bench`
+- **THEN** that command runs after the final checks and before the review, and the critics receive the end of its output
+
+#### Scenario: Command that the config does not have
+- **WHEN** a task is marked `[loop:deploy]` and the config has no command `deploy`
+- **THEN** nothing is run for it, `autoloop check` names the task, and the plan is not approved
+
+#### Scenario: Result after a fix
+- **WHEN** a loop task succeeded and a fix changes the code afterwards
+- **THEN** the task's command runs again before the next review
+
+#### Scenario: Task for the person
+- **WHEN** group 1 of 2 is finished except for a task marked `[person]`
+- **THEN** an inbox entry is made, and group 2 is built
+- **AND** the item is not finalized until the person closes the task
+
+#### Scenario: Person finds a fault
+- **WHEN** the person rejects a task marked for them with a reason
+- **THEN** a fix round starts with that reason
+
+#### Scenario: Builder ticks a marked task
+- **WHEN** the builder ticks a task marked `[loop:bench]` or `[person]`
+- **THEN** the round fails, and the feedback names that task
+
+### Requirement: Finalizing in several steps
+The loop SHALL run a framework's final commands in the configured order, then the validators marked for that moment, and SHALL put the result in one commit. When a command or a validator fails, it SHALL commit nothing and park the item.
+
+#### Scenario: Index after archiving
+- **WHEN** the final commands are an archive command and a command that writes an index
+- **THEN** one commit holds both results
+
+#### Scenario: Check after the final commands fails
+- **WHEN** a validator marked for finalizing fails
+- **THEN** nothing is committed, the item is parked with the output, and a retry starts from the last commit
+
+#### Scenario: Stopped between two final commands
+- **WHEN** the loop is killed after the first of two final commands and started again
+- **THEN** both run from the beginning, and there is one commit with the correct result
+
 ### Requirement: Fix rounds are limited
 The loop SHALL count every round that repairs a finished item, whether checks or critics asked for it, and SHALL park the item when the configured number is reached.
 
@@ -195,6 +238,7 @@ When a step exceeds its time limit, or the loop is stopped, the loop SHALL end t
 #### Scenario: Child outlives its parent's limit
 - **WHEN** a validator with a limit of 2 seconds has started a child that sleeps for 60 seconds
 - **THEN** the step is reported as timed out within 10 seconds, and the child no longer runs
+- **AND** the message says that waiting for a lock counts towards the limit
 
 #### Scenario: Background helper after success
 - **WHEN** a validator exits with code 0 and leaves a helper process running
@@ -206,6 +250,13 @@ The loop SHALL leave out the time the machine was suspended when it applies time
 #### Scenario: Laptop sleeps during a round
 - **WHEN** a round with a limit of 60 minutes has run for 20 minutes and the machine then sleeps for 4 hours
 - **THEN** the round still has about 40 minutes left when the machine wakes
+
+### Requirement: Order of the work is visible
+`autoloop check` SHALL show the items in the order in which the loop takes them, and SHALL warn when several items of one plan source have neither an order nor dependencies.
+
+#### Scenario: Order by accident
+- **WHEN** three OpenSpec changes exist and the config has no order or dependencies
+- **THEN** `autoloop check` lists them in the order used and warns that it is alphabetical
 
 ### Requirement: Commands start on Windows, macOS and Linux
 The loop SHALL start every tool that the system's command search finds, including Windows `.cmd` launchers, and SHALL accept Windows paths in configured commands. Text from a plan SHALL NOT be interpreted by a shell.

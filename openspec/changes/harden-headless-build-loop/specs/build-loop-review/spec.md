@@ -51,9 +51,13 @@ After a fix, a critic SHALL receive its open findings and the changes since the 
 - **WHEN** a critic blocked at commit A and the fix is commit B
 - **THEN** its next call contains the finding and the diff from A to B
 
-#### Scenario: Base has moved
-- **WHEN** the item's base changes after a review
+#### Scenario: Branch was rebased
+- **WHEN** the item's branch is rebased after a review
 - **THEN** the whole change is reviewed again
+
+#### Scenario: Moved base merged in
+- **WHEN** the loop merges a moved base into the item's branch after a review, and the item's own changes stay the same in all files but one
+- **THEN** the critics receive only that file again
 
 #### Scenario: Finding resolved in one of two parts
 - **WHEN** a later review has two parts, the first reports the finding as resolved and the second does not mention it
@@ -145,6 +149,14 @@ The loop's permission policy SHALL apply to every tool call of a builder, includ
 #### Scenario: Conflicting allow rule
 - **WHEN** the person's Claude settings allow `git push` and the loop's policy denies it
 - **THEN** a builder's `git push` is refused and recorded
+
+#### Scenario: Project hook asks for a person
+- **WHEN** the loop's policy allows a command and a hook of the project answers `ask`
+- **THEN** the command does not run, one inbox entry is made, and the round goes on
+
+#### Scenario: Project hook refuses
+- **WHEN** the loop's policy allows a command and a hook of the project answers `deny`
+- **THEN** the command does not run
 
 #### Scenario: Policy check breaks
 - **WHEN** the policy check crashes or gives no answer in time

@@ -20,6 +20,9 @@ Checked on 30 December 2026 on Windows 11 with Python 3.14, Claude Code 2.1.358 
 | `*.py -diff` in a `.gitattributes` that the builder may write turns the diff of `a.py` into "Binary files differ"; `git --attr-source=<empty tree>` shows the lines again | tried |
 | After a squash merge the branch is no ancestor of the base, but `git merge-tree --write-tree <base> <branch>` gives the base's own tree, until the base changes the same lines again | tried |
 | Allow rules from settings files approve a call before the permission-prompt tool is asked; hooks come before both | Agent SDK docs, permission evaluation order |
+| Hook decisions combine as `deny`, `defer`, `ask`, `allow`, strictest first. With the loop's hook on `allow` and a project's hook on `ask`, the permission-prompt tool was called, and its "allow" ran the command. With `deny` nothing ran. With only the loop's `allow` the tool was not called. The request does not say who asked | hooks docs, and one real call per case with Claude Code 2.1.358 |
+| A squash merge stays recognisable after the base changes the same lines, when every base commit since the branch started is compared instead of only the last | tried |
+| OpenSpec 2.3.0 accepts `- [ ] 1.2 [loop:bench] …` and `[person]`, and counts them as open tasks | tried |
 | Claude reports limits as a `rate_limit_event` with `status: "rejected"` and an optional `resetsAt`; error categories include `rate_limit`, `overloaded`, `server_error`, `authentication_failed`, `billing_error`, `model_not_found` | Claude Code docs: headless mode, Agent SDK reference |
 
 ## Goals / Non-Goals
@@ -55,10 +58,14 @@ A pure function takes the saved state and returns the next step, so tests cover 
 | `approve_plan` | `build` of the first open group, or `final_checks` when every task is already ticked | `critic`: `revise`, until `approval.max_rounds`, then park. `ask`: park until approved; a rejection with a reason starts `revise` |
 | `revise` (writes only the plan's files; commit) | `approve_plan` | park |
 | `build` → `check` → `commit`, per group | next group, or `final_checks` | `build` again with feedback, until `rounds.max` or a stall, then park |
-| `final_checks` | `review` | `fix`, or park when the limit for fix rounds is reached |
-| `review` | `finalize` | `fix`, or park when the limit for fix rounds is reached |
+| `final_checks` | `loop_tasks` | `fix`, or park when the limit for fix rounds is reached |
+| `loop_tasks` (commands named by the plan) | `review` | `fix`, or park when the limit for fix rounds is reached |
+| `review` | `person_tasks` | `fix`, or park when the limit for fix rounds is reached |
 | `fix` → `check` → `commit` | `final_checks`; without changes there is no commit | as `build`, with the limit for fix rounds |
-| `finalize` (framework command; commit) | done | park |
+| `person_tasks` | `sync`, when none is open | park until the person closes them; a rejection starts `fix` |
+| `sync` (only with `integrate`) | `finalize` when the base has not moved; `final_checks` after a clean merge of the base | park on a conflict, or after `integrate.max_syncs` |
+| `finalize` (framework commands, their checks, ticks; one commit) | `integrate` when configured, else done | park |
+| `integrate` | done, when the merge is seen | `waiting` for a temporary failure, else park |
 
 `rounds.max_fix` (default 3) counts every `fix` of the item, whether checks or critics asked for it, so the way back to `final_checks` is limited too. Stall detection covers these rounds as well.
 
@@ -66,12 +73,15 @@ Any step can also end in `waiting` (D9), which returns to the same step. A parke
 
 `state.json` stores `in_flight` (step id, attempt, start) before a step, adds the process group and its start time right after the process has started, and stores the result after the step. A process is only ended when its start time matches. On restart the loop first ends a surviving process group of that step, then:
 - Every step that commits (`prepare`, `revise`, `commit`, `finalize`): first look in `base..HEAD` for its trailer `Autoloop-Step: <item id>/<step id>`. When it is there, the step had finished and only its result was not saved.
-- `finalize` without that trailer: everything was committed before it, so the loop restores `finalize_paths` in its own worktree to `HEAD`, removes untracked files below them, and runs the command again.
+- `finalize` without that trailer: everything was committed before it, so the loop puts its own worktree back to `HEAD`, moves unknown untracked files aside, and runs all commands again from the first.
+- `integrate`: first look whether the merge is already there (D12).
 - All other steps, and the agent part of `prepare` and `revise`: run again; the attempt is not counted. A review keeps the parts already answered.
 
 The item id is a random id that an item gets at its first start. It is kept in `state.json` across restarts; only `--fresh` makes a new one. `--fresh` never deletes a branch: when `autoloop/<item>` exists, the new one is `autoloop/<item>-2`, and so on.
 
-Review comes before `finalize`, because a fix may need the plan that archiving moves. The finalize commit is exempt from review only if it touches nothing outside `finalize_paths`; otherwise it is undone in the worktree and the item is parked.
+**Finalize.** `frameworks.<name>.finalize` is one command or a list. A list is always a list of commands, each a string or a list of arguments. They run in order, then the validators marked `at: finalize`, then one commit holds everything. A failure, or a changed file outside `finalize_paths`, parks the item with nothing committed; the result is saved as a patch in the item's logs, and the worktree goes back to `HEAD`, so a retry starts clean. Only commands belong here. Text that needs judgement, such as a changelog entry or an updated guide, is a task in a normal group: there a critic sees it, and here nobody would.
+
+Review comes before `finalize`, because a fix may need the plan that archiving moves. The finalize commit is exempt from review because it can touch nothing outside `finalize_paths`.
 
 **Retry after a corrected plan.** The loop stores the hash of the checkout's committed plan each time it takes that plan over. `run --retry` imports it again only when the checkout has changed since: as a commit on the item's branch, with ticks kept for tasks whose text is unchanged, after which the item goes to `approve_plan`. When the plan was also revised on the item's branch, the item stays parked and the message names both versions. `--retry` resets the counters for rounds and fixes.
 
@@ -88,6 +98,20 @@ Groups are the `##` headings in the item's task list that contain checkboxes; wi
 After each `build` and `fix`, before anything else, the plan's files must equal the version in `HEAD` once checkboxes are normalised, and only boxes of the current group may have changed from open to ticked. Deleting, rewording or moving a task therefore fails the round.
 
 `rounds.max` becomes a limit per group. Critics run when all groups are finished: reviewing after each group would find faults sooner, but costs a review per group and judges half-finished work. *Risk accepted:* a wrong turn in group 1 is found late; plan approval is there to catch it.
+
+**Tasks the builder cannot do** carry a marker right after the number:
+
+```markdown
+- [ ] 3.2 [loop:bench] Compare speed with the previous version
+- [ ] 3.3 [person] Look at the result on screen
+```
+
+It stays an ordinary checkbox for OpenSpec and Spec Kit. These tasks are left out of the builder's list, a group is finished without them, and a builder that ticks one fails the round, as for any tick outside its list.
+- `[loop:<name>]` runs `task_commands.<name>` from the config. The plan supplies only the name; an unknown name makes `check` and plan approval fail. The prompt that writes a task list names the commands that exist.
+- `[person]` files an inbox entry when its group is finished, with the branch and the worktree. Later groups go on. `autoloop.py close <item> <task> ["note"]` closes it, and `reject <item> <task> "<why>"` turns it into a finding for a `fix`. The item is parked at `person_tasks`, after the review, while one is open, and keeps its worktree so that there is something to look at. A later fix does not reopen it, because every small fix would call the person back; the report names the commit they looked at.
+- The loop ticks both kinds in the finalize commit. Until then their state is in `state.json`, so the plan still equals `HEAD`.
+
+**Loop tasks run after `final_checks` and before `review`**, with all groups finished. Before the review, because critics should judge the outcome (the end of the output is in their packet) and a bad outcome must still be able to start a `fix`. Not per group, because later groups would make the outcome stale. An outcome belongs to the commit it was measured on, so a fix makes it run again. A result that a later task needs is a validator, not a loop task.
 
 ### D4. Handover through the gate, not through a file
 
@@ -107,6 +131,10 @@ Paths and patterns are compared without regard to case on Windows and macOS; tod
 
 *Limit:* a recursive search can show lines of a protected file that is tracked by git. Untracked secrets are not in the worktree at all.
 
+**When the project's own hook asks.** A project can have a hook that answers `ask` and expects a person. That beats the loop's `allow` and arrives at the loop's permission tool, without saying who asked (see Context). Because the loop's hook has already decided every call by then, a request that still arrives always comes from somewhere else: a project's hook, an ask rule, or a path that Claude Code itself protects. The permission tool therefore **refuses every request**, files one inbox entry per command, and the round goes on. Allowing what the policy allows would answer in the person's place. A project's `deny` always stands. A hook that answers `defer` ends the call early; that round counts as work and is named in the inbox. The loop's own validators do not pass through Claude, so a project hook does not stop them.
+
+*Rejected:* a setting that lets the loop answer "allow" to such requests: it cannot tell for which hook. A person who wants the command to run changes the project's hook.
+
 *Rejected:* leaving out settings with `--setting-sources`: it could also drop the project's own instructions and guards.
 
 ### D5. The review packet
@@ -115,7 +143,7 @@ The base is the commit at which the item's branch started. The packet comes from
 
 Coverage is a record per critic: commit range, part number, hash of the part, answer valid or not. An item is reviewed when for each critic the valid parts cover base to head. The loop therefore proves that a part was **delivered and answered**; whether the critic thought about it cannot be proven.
 
-After a fix the range is `<last reviewed commit>..<head>`, plus the open findings with ids. The answer must give each id `open`, `resolved` or `withdrawn`; a missing id stays open. When a review has several parts, a finding is closed if at least one part closes it and no part calls it open; parts that do not mention it change nothing. When the base moves (the branch was rebased or a dependency merged into it), all coverage is void.
+After a fix the range is `<last reviewed commit>..<head>`, plus the open findings with ids. The answer must give each id `open`, `resolved` or `withdrawn`; a missing id stays open. When a review has several parts, a finding is closed if at least one part closes it and no part calls it open; parts that do not mention it change nothing. When the branch is rebased, all coverage is void. When the loop merges a moved base into it (D12), coverage stays for each file whose own changes are the same against the new base; the other files are reviewed again.
 
 Faults that span parts: critics run with the worktree as working directory and may read other files. That is help, not a guarantee.
 
@@ -157,11 +185,11 @@ The run holds a copy of the config from its start in `.autoloop/`, and records i
 
 ### D7. Worktrees
 
-`workspace.root` defaults to `../.autoloop-worktrees/<repository>/`; branches are `autoloop/<item>`; `workspace.setup` lists commands for a new worktree (submodules, package install). State stays in `.autoloop/` of the person's checkout, so removing a worktree loses no history.
+`workspace.root` defaults to `../.autoloop-worktrees/<repository>/`, and `workspace.branch` to `autoloop/{name}` (also `{kind}`). The worktree is `<root>/<branch>`, with `/` as a folder, so both settings together follow most folder conventions; `check` refuses two items with the same branch. The loop knows its branches from `state.json`, not from their names. `workspace.setup` lists commands for a new worktree (submodules, package install). State stays in `.autoloop/` of the person's checkout, so removing a worktree loses no history.
 
 The plan's existing files must be committed, and present in the commit the worktree starts from; this matters for an item that starts from a dependency's branch. Files that `prepare` still has to write are exempt. The base is `workspace.base` (default: the branch checked out when the run starts), or the branch that contains all other unmerged dependencies.
 
-A branch counts as merged when it is an ancestor of the base, or when `git merge-tree --write-tree` gives the base's own tree, which covers squash merges. When the base has since changed the same lines this cannot be seen, so `autoloop.py integrated <item>` lets the person say it. A deleted branch that is not known as merged makes its dependants wait with that message.
+A branch counts as merged when it is an ancestor of the base, or when `git merge-tree --write-tree` of a base commit and the branch gives that commit's own tree, which covers squash merges. Every first-parent commit of the base since the branch started is compared, so later changes to the same lines do not hide the merge. A merge that was itself changed cannot be seen, so `autoloop.py integrated <item>` lets the person say it. `workspace.base` may be a remote-tracking ref such as `origin/main`. The loop does not fetch by itself. A deleted branch that is not known as merged makes its dependants wait with that message.
 
 **Changed files** come from `git status --porcelain=v1 -z --untracked-files=all`, at two moments:
 - After the agent, before any validator. The hook has seen every file that the agent wrote; one that git ignores fails the round and is named, because it would be neither committed nor reviewed, and would be lost with the worktree.
@@ -185,6 +213,8 @@ One function starts every process:
 - Windows: a job object per step, the process created suspended, assigned, then resumed. The job ends its processes if the loop dies; on a normal end that flag is cleared first, so shared helpers such as `mspdbsrv` survive. macOS and Linux: a new session per step, and a signal to its process group.
 - Limit: on macOS and Linux a process that starts its own session escapes the group. This is documented.
 - After the loop itself was killed, macOS and Linux have no job object; the restart ends the group stored in `in_flight`.
+
+A validator that waits for a lock, for example because another build runs on the machine, uses up its limit while it waits: the loop cannot see the difference. The message of a timeout says so, and the template advises a limit that includes the wait.
 
 A heartbeat wakes every 5 seconds. A gap of more than 60 seconds between two beats is counted as sleep and added to the step's limit. This avoids clocks that differ per system in whether they count sleep.
 
@@ -215,7 +245,7 @@ The loop removes what it can prove is its own, and leaves the rest alone. Agents
 | What | When |
 |---|---|
 | Temporary files: each step gets its own folder through `TEMP`, `TMP` and `TMPDIR`, with a short path (`limits.temp_root`, default a folder in the system's temporary folder), because socket paths may hold only about 100 characters | after the step, also after a failure; leftovers of a crash at the next start |
-| Worktree with its build output | when the item is done, and when it is parked without uncommitted changes. The branch keeps every commit, and `workspace` rebuilds the worktree when the item goes on. `workspace.remove: merged` waits until the branch is merged, `never` keeps it |
+| Worktree with its build output | when the item is done, and when it is parked without uncommitted changes. The branch keeps every commit, and `workspace` rebuilds the worktree when the item goes on. `workspace.remove: merged` keeps it until the branch is merged and `never` keeps it for good, both also for a parked item, so that a long build is not repeated |
 | Strays, logs and prompts | after `limits.keep_logs_days` (default 30) since the item last did something, whatever its state. The journal is cut by the same age; decisions, open inbox items and measurements stay |
 | Worktrees kept by `never`, by `merged` or by an older `--fresh` | `autoloop.py clean`, which lists them with their size and removes those without uncommitted changes |
 | Anything else, such as containers, volumes and package caches | `cleanup.after_item` and `cleanup.after_run`: commands that the project configures |
@@ -236,12 +266,45 @@ Each step's measurement holds the free disk space before and after, so `metrics`
 
 *Rejected:* instructions to agents only. They stay as one line in the builder's rules ("commands may write temporary files to `$TMPDIR`; do not write there with the Write tool"), but nothing depends on them.
 
+### D12. Integrating
+
+```yaml
+workspace:
+  base: origin/main
+integrate:                       # absent by default: an item ends as a local branch
+  refresh: "git fetch origin main"
+  commands: ["python tools/ship.py {branch}"]
+  wait_patterns: ["Could not resolve host"]
+  max_syncs: 3
+```
+
+Without this step an unattended run stops at `max_open_items`, because nobody merges. With it, the project says how a finished item gets into the base. The loop itself knows no push, pull request or merge; it runs the person's commands and checks the outcome. The builder's policy still refuses those actions.
+
+**The merge is what counts, not the exit code.** After the commands the loop runs `refresh` and looks for the merge in `workspace.base` (D7). Only then is the item integrated and no longer open. Commands that succeed without a visible merge park the item with their output, so a command that uses a merge queue has to wait for it itself. A failure whose output matches `wait_patterns` waits as in D9. Any other failure parks the item.
+
+**Never twice.** Before the commands, also after a restart or a wait, the loop runs `refresh` and looks for the merge first. If `refresh` fails, nothing else runs. A kill halfway, for instance after a push, does repeat the commands, so they must be safe to repeat; the template says so.
+
+**A moved base.** `sync` compares the base with the one the item was checked on. If it moved, the loop merges the base into the item's branch in its own worktree. A conflict parks the item. After a clean merge:
+- `final_checks` and the loop tasks run again on the combined code, always.
+- Critics see a file again only when the item's own changes in it differ from what they reviewed.
+
+A clean merge can still combine two changes that do not work together. Finding that is the job of the checks. *Risk accepted:* a fault that no check covers and that shows in no changed file. A full new review for each move of the base would cost as much as the first one.
+
+If the base moves between `finalize` and the first command, the loop drops its own finalize commit, which exists nowhere else, and goes back to `sync`. Once a command has started the branch is no longer rewritten; if the base then moves before a retry, the item is parked. If the merged tree differs from the checked one, because the base moved during the commands, the item is integrated and the inbox says so.
+
+**Dependent items** wait until the dependency is integrated and then start from the base. That avoids a stack that has to be rebased after every squash merge.
+
+Commands run in the item's worktree without a shell. `{branch}`, `{base}`, `{name}` and `{id}` are filled in; the title and the path of the item's report are in `AUTOLOOP_TITLE` and `AUTOLOOP_REPORT_FILE`, never on the command line, because they come from a plan. `check` requires `refresh` and an explicit `workspace.base`, and refuses a base that is a branch checked out somewhere, because the merge would then change the person's checkout or never arrive.
+
+*Rejected:* rebasing the branch instead of merging the base into it: it rewrites the commits that reviews and restarts refer to. *Rejected:* built-in support for a code host: every project has its own rules for messages, checks and approvals.
+
 ## Risks / Trade-offs
 
-- [The change is big] → Each task group leaves the tool working and can be merged by itself; groups 1 to 3 are already useful without the rest.
+- [The change is big] → Each task group leaves the tool working and can be merged by itself; groups 1 to 3 are already useful without the rest, though the repository's linter wants the evals and README entries of group 8 first.
 - [Fresh sessions read some files again] → Accepted: re-reading a long session on every request cost more in the measured sessions. The replay in task 8.4 checks it.
 - [Large diffs cost more to review] → That is the price of coverage; `exclude` and levels limit it, and `metrics` shows it.
 - [Suspended start through a job object needs `ctypes`] → Task 2.3 tries it first. If it fails, the fallback is `taskkill /T /F`, which misses orphans, and the spec scenario decides whether that is enough.
+- [`integrate` acts on a remote without a person] → Off by default, configured only by the person, after checks and reviews, and `workspace.base` shows the outcome.
 - [A provider changes its error format] → Unknown failures count as work, so the loop stops instead of waiting for ever.
 - [Diffs contain secrets that are not in `deny_paths`] → Documented; only listed providers receive anything.
 

@@ -19,11 +19,15 @@ The skill lives only in `~/.claude/skills` today, so it has no history, no revie
 - **Checks run cheapest first and stop at the first failure**; expensive ones can be kept for the end of the item.
 - **Agents cannot get around the checks** by deleting tasks, hiding files from the diff, or through allow rules in Claude's own settings.
 - **At most 3 open items by default:** the loop starts nothing new while three of its branches wait to be merged.
+- **Optional integration:** a project can list the commands that bring a finished item into the base. The loop holds no push, pull request or merge logic itself, checks the merge instead of the exit code, and repeats its checks when the base has moved. Without this setting an item ends as a local branch.
+- **Finalizing can take several commands**, followed by checks, in one commit.
+- **Tasks can be marked** for the loop (a command from the config) or for the person, so that they no longer block a builder.
+- **A project hook that asks for a person is respected:** the call is refused and filed, never answered in the person's place.
 - **The loop cleans up after itself:** temporary files after each step, the worktree when an item is done, and what the project's own cleanup commands remove, such as labelled containers.
 - **Windows support:** `.cmd` tools start, paths survive, and a timeout ends the whole process tree.
 - **Measurements** per step (tokens, time, suspended time, cost), a versioned `status.json`, and a local dashboard page, all written by the loop. The instructions that made an agent maintain the dashboard are removed.
 
-**Out of scope, for a second change:** plug-in work sources (including `openspec-roadmap`) and agents, configurable stages, parallel items, an integration queue, publishing the dashboard. **The loop never pushes, opens a pull request or merges**, so there is no setting for it yet.
+**Out of scope, for a second change:** plug-in work sources (including `openspec-roadmap`) and agents, configurable stages, parallel items, publishing the dashboard. Built-in support for a code host is not planned: `integrate` runs the project's own commands.
 
 ## Capabilities
 

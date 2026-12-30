@@ -9,6 +9,14 @@ The loop SHALL build each item in its own git worktree, outside the repository, 
 - **WHEN** an item is started with `--fresh` and its old branch still exists
 - **THEN** the old branch is unchanged, and the item gets a new branch name
 
+#### Scenario: Project with its own folder convention
+- **WHEN** the config sets the root `../.worktrees/app` and the branch `feature/{name}`, and item `x` is built
+- **THEN** its branch is `feature/x`, and its worktree is `../.worktrees/app/feature/x`
+
+#### Scenario: Two items with one branch name
+- **WHEN** the configured branch name gives two items the same branch
+- **THEN** `autoloop check` exits with an error that names both
+
 #### Scenario: Uncommitted work in the checkout
 - **WHEN** the person has uncommitted and untracked files in the checkout and an item is built
 - **THEN** those files are unchanged and are not in any of the loop's commits
@@ -75,16 +83,70 @@ An item that depends on a finished item whose branch is not in the base branch S
 - **WHEN** the person marks an item as integrated
 - **THEN** items that depend on it start from the base
 
+#### Scenario: Dependency that is integrated by the loop
+- **WHEN** integration commands are configured and item B depends on item A
+- **THEN** B starts only after A is integrated, and from the base
+
+#### Scenario: Base changed the same lines later
+- **WHEN** a dependency was squash-merged and the base changed the same lines afterwards
+- **THEN** the merge is still recognised
+
 #### Scenario: Two unmerged dependencies
 - **WHEN** item C depends on A and B, on separate unmerged branches
 - **THEN** C waits, and the report names the branches to merge
 
-### Requirement: Nothing leaves the machine through the loop
-The loop SHALL NOT push, open a pull request or merge. A finished item SHALL end as a local branch named in the report.
+### Requirement: Nothing leaves the machine unless the project configures it
+The loop SHALL NOT push, open a pull request or merge into the base by itself, and its policy SHALL refuse a builder that tries. Without integration commands in the config, a finished item SHALL end as a local branch named in the report.
 
-#### Scenario: Item finished
-- **WHEN** an item is done
+#### Scenario: Item finished without integration commands
+- **WHEN** an item is done and the config has no integration commands
 - **THEN** the report names its branch, base and last commit, and no remote was contacted by the loop
+
+#### Scenario: Builder tries to push
+- **WHEN** integration commands are configured and a builder runs `git push`
+- **THEN** the call is refused
+
+### Requirement: Integration is confirmed by the merge
+When integration commands are configured, the loop SHALL run them after an item is finalized. It SHALL count the item as integrated only when it finds the item's changes in the configured base, whatever the commands report. It SHALL look for the merge before it runs the commands.
+
+#### Scenario: Merged
+- **WHEN** the commands squash-merge the branch and the refreshed base contains it
+- **THEN** the item is integrated and no longer counts as open
+
+#### Scenario: Success without a merge
+- **WHEN** the commands exit with code 0 and the base does not contain the item's changes
+- **THEN** the item is parked with their output
+
+#### Scenario: Stopped after the merge
+- **WHEN** the loop is killed after the commands merged the item but before saving it
+- **THEN** the restart finds the merge and does not run the commands again
+
+#### Scenario: Base cannot be refreshed
+- **WHEN** the command that refreshes the base fails without a connection
+- **THEN** the loop waits, and the integration commands do not run
+
+#### Scenario: Integration fails
+- **WHEN** a command fails with output that matches no pattern for temporary failures
+- **THEN** the item is parked with that output
+
+#### Scenario: More items than may be open
+- **WHEN** five independent items are ready, three may be open, and each is integrated when it is done
+- **THEN** all five are built in one run
+
+### Requirement: A moved base is checked again
+When the base has moved since an item was checked, the loop SHALL merge it into the item's branch before integrating, and SHALL run the item's final checks again on the result.
+
+#### Scenario: Clean merge that breaks a test
+- **WHEN** the base moved, merging it gives no conflict, and a final check then fails
+- **THEN** the item is not integrated, and a fix round starts
+
+#### Scenario: Conflict
+- **WHEN** merging the moved base gives a conflict
+- **THEN** the item is parked, its branch is unchanged, and the message names the files
+
+#### Scenario: Base moves after finalizing
+- **WHEN** the base moves after the final commit and before the first integration command
+- **THEN** the checks run on the combined code, and the item is finalized again with one final commit
 
 ### Requirement: Clean up without losing work
 The loop SHALL remove its own temporary files after each step and an item's worktree when the item is done, unless the project chooses to keep it longer. It SHALL NOT remove a worktree in which a tracked file is changed or an unknown file is left, delete a branch, or remove anything that it did not create or was not configured to remove.
@@ -108,6 +170,14 @@ The loop SHALL remove its own temporary files after each step and an item's work
 #### Scenario: Parked item that goes on
 - **WHEN** a parked item without uncommitted changes lost its worktree and is retried
 - **THEN** the worktree is made again from its branch, setup included
+
+#### Scenario: Long builds
+- **WHEN** worktrees are kept until the merge and an item is parked
+- **THEN** its worktree and build output stay
+
+#### Scenario: Task open for the person
+- **WHEN** an item is parked because a task for the person is open
+- **THEN** its worktree stays
 
 #### Scenario: Kept worktrees
 - **WHEN** the person runs `autoloop clean`
