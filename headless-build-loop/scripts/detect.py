@@ -83,7 +83,7 @@ def _roadmap_needs(project: Path) -> tuple[dict[str, list[str]] | None, str]:
             continue
         if isinstance(front, dict) and front.get("state") not in ("dropped", "parked"):
             raw = front.get("needs") or []
-            needs[f.stem] = [str(n) for n in (raw if isinstance(raw, list) else str(raw).split(","))]
+            needs[f.stem] = [str(n).strip() for n in (raw if isinstance(raw, list) else str(raw).split(","))]
     return needs, folder.relative_to(project).as_posix()
 
 

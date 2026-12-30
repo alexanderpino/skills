@@ -85,11 +85,21 @@ class Inbox:
         try:
             fd = os.open(mark, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            return mark.read_text(encoding="utf-8") or "an open inbox entry"
+            qid = mark.read_text(encoding="utf-8")
+            if self._status(qid) != "closed":
+                return qid or "an open inbox entry"
+            mark.unlink(missing_ok=True)  # the loop closed it, for example with --fresh, and here it is again
+            return self.once(key, *args, **kw)
         qid = self.add(*args, **kw)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(qid)
         return qid
+
+    def _status(self, qid: str) -> str | None:
+        try:
+            return json.loads((self.dir / f"{qid}.json").read_text(encoding="utf-8"))["status"]
+        except (OSError, ValueError):
+            return None
 
     def all(self) -> list[dict]:
         out = []
@@ -109,15 +119,18 @@ class Inbox:
                 data.update(status="closed", answer=text, answered=now())
                 write_json_atomic(path, data)
 
-    def answer(self, qid: str, text: str) -> None:
+    def answer(self, qid: str, text: str) -> dict:
         path = self.dir / f"{qid}.json"
         if not path.exists():
             raise SystemExit(f"no inbox item {qid}")
         data = json.loads(path.read_text(encoding="utf-8"))
         if data["kind"] in ("approval", "person_task"):
             raise SystemExit(f"{qid} takes a command of its own: {data['text']}")
+        if data["status"] not in ("open", "answered"):
+            raise SystemExit(f"{qid} is {data['status']} already; give advice with `retry <item> \"<advice>\"`")
         data.update(status="answered", answer=text, answered=now())
         write_json_atomic(path, data)
+        return data
 
     def pending_answers(self, item: str | None = None) -> list[dict]:
         return [q for q in self.all() if q["status"] == "answered"

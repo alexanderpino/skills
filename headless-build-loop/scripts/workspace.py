@@ -31,8 +31,11 @@ class Workspace:
 
     # --- temporary files
 
+    def temp_of(self, step_id: str) -> Path:
+        return self.temp / hashlib.sha256(step_id.encode()).hexdigest()[:6]
+
     def temp_for(self, step_id: str) -> Path:
-        folder = self.temp / hashlib.sha256(step_id.encode()).hexdigest()[:6]
+        folder = self.temp_of(step_id)
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 

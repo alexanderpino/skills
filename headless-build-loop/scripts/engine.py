@@ -55,7 +55,7 @@ def new_item(item: pl.WorkItem) -> dict:
             "branch": None, "worktree": None, "start": None, "base": None, "ready": False, "setup_files": [],
             "mode": "build", "group": "", "rounds": 0, "total_rounds": 0, "prepares": 0, "plan_reviews": 0, "fixes": 0, "syncs": 0,
             "stall": 0, "last_fp": None, "stuck": False, "stuck_for": None, "feedback": "", "advice": {}, "note": "", "said": "", "last_session": None,
-            "told": "", "cause": "", "started": False, "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None, "staged": None,
+            "told": "", "cause": "", "answers": [], "passed": None, "started": False, "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None, "staged": None,
             "approval": None, "asked": None, "rejected": None, "plan_from": None, "two_plans": None, "retry": False,
             "levels": {}, "raised": {}, "level_person": None, "reviews": {"plan": {}, "code": {}}, "not_reviewed": [],
             "marked": [], "loop": {}, "person": {}, "parked_at": None, "checked": None, "finalized": None, "final_files": [], "merged": None,
@@ -76,7 +76,8 @@ def apply_request(state: dict, inbox: lc.Inbox, req: dict) -> str:
     st = state["items"][find_item(state, req["item"])]
     what, name = req["command"], req["item"]
     if what in ("approve", "reject") and not req.get("task"):
-        waits = st["status"] == "parked" and st["step"] == "approve_plan"
+        waits = st["status"] == "parked" and st["reason"] in ("approval", "plan_not_approved") or \
+            (st["step"], st["reason"]) == ("approve_plan", "critic_errors")
         if not waits:
             raise ValueError(f"{name} does not wait for approval")
         if what == "approve":
@@ -185,8 +186,10 @@ class Engine:
         have = {i.id for i in items}
         fields = pl.WorkItem.__dataclass_fields__
         for item_id, st in self.state["items"].items():
-            if item_id not in have and st["status"] != "done":
-                items.append(pl.WorkItem(**{k: v for k, v in st["item"].items() if k in fields}))
+            if item_id not in have and st["status"] != "done" and st["branch"]:  # begun, so its branch holds the plan
+                i = pl.WorkItem(**{k: v for k, v in st["item"].items() if k in fields})
+                if pl.wanted(i, self.cfg):
+                    items.append(i)
         finished = {k for k, v in self.state["items"].items() if v["status"] == "done"}
         self.items = pl.order(items, self.cfg["roadmap"], finished)
         for i in self.items:
@@ -194,7 +197,7 @@ class Engine:
             if st["branch"]:  # its own version may be further than the checkout's
                 known = {k: v for k, v in st["item"].items() if k in fields}
                 for k, v in known.items():
-                    if k != "depends_on":
+                    if k not in ("depends_on", "validate_cmd", "finalize_cmd", "skip_if_complete"):  # today's config decides those
                         setattr(i, k, v)
             st["item"] = vars(i)
 
@@ -334,7 +337,7 @@ class Engine:
     def step(self, item: pl.WorkItem) -> None:
         st = self.state["items"][item.id]
         work = Work(self, item, st)
-        resumed = bool(st["in_flight"])
+        resumed, step_id = bool(st["in_flight"]), work.step_id
         if resumed:
             for pid, started in st["in_flight"]["procs"]:
                 procs.end_survivor(pid, started)
@@ -361,15 +364,20 @@ class Engine:
             self._wait(work, exc)
         except (gw.GitError, OSError) as exc:
             self.park(work, "error", f"{type(exc).__name__}: {exc}")
+        except StopRun:
+            self.ws.drop_temp(self.ws.temp_of(step_id))
+            raise
         finally:
             self.now_doing = None
-        self.ws.drop_temp(self.ws.temp_for(f"{st['uid']}/{st['step']}-{st['seq']}"))
+        self.ws.drop_temp(self.ws.temp_of(step_id))
         self.save()
         self.report()
 
     def _after(self, work: Work, outcome: str) -> None:
         st, r = work.st, self.cfg["rounds"]
         done = st["step"]
+        if done in ("build", "fix"):
+            st.update(advice={}, stuck=False)
         if outcome in ("failed", "findings"):
             self._stall(st)
         facts = steps.Facts(
@@ -386,11 +394,7 @@ class Engine:
         begins = nxt in ("fix", "revise") or reason in ("max_fixes", "stalled")
         if begins and done not in ("build", "fix", "check", "commit"):
             st.update(cause=st["feedback"], feedback="")  # why these rounds are needed, whatever fails in one of them
-        old_temp = self.ws.temp_for(work.step_id)
         st.update(in_flight=None, seq=st["seq"] + 1, waits_on=[])
-        if done in ("build", "fix"):
-            st.update(advice={}, stuck=False)
-        self.ws.drop_temp(old_temp)
         if nxt == steps.DONE:
             self.finish(work)
         elif nxt == steps.PARK:

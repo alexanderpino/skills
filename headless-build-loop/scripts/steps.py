@@ -63,7 +63,11 @@ def after(step: str, outcome: str, f: Facts) -> tuple[str, str | None]:
         if outcome != "ok":
             return _again(f)
         return ("build" if f.has_open_group and not f.fixing else "final_checks"), None
+    if outcome == "changed":                 # the branch is not at the commit that the step before passed
+        return "final_checks", None
     if step == "final_checks":
+        if outcome == "unbuilt":             # somebody added a task or changed the plan on the branch
+            return "approve_plan", None
         return ("loop_tasks", None) if outcome == "ok" else _fix(f)
     if step == "loop_tasks":
         return ("review", None) if outcome == "ok" else _fix(f)
@@ -79,8 +83,6 @@ def after(step: str, outcome: str, f: Facts) -> tuple[str, str | None]:
         if outcome == "rejected":
             return (PARK, "failed_after_finalize") if f.finalized else ("fix", None)
         return ("sync" if f.integrates else "finalize"), None
-    if outcome == "changed" and step in ("sync", "finalize", "integrate"):
-        return "final_checks", None          # the branch is not at the commit that was checked
     if step == "sync":
         if outcome == "unmoved":
             return "finalize", None

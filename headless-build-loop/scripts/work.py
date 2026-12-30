@@ -260,14 +260,20 @@ class Work:
             problems.append(f"{self.item.tasks_file} is missing or has no `- [ ]` tasks")
         else:
             problems += found.unknown_commands(self.cfg["task_commands"] or {})
-        problems = problems or [p for p in [self._framework_check()] if p]
+        problems = problems or [p for p in [self._ignored_files() or self._framework_check()] if p]
         if problems:
             return self.fail("\n".join(problems))
         ok, out = gw.commit(self.wt, c.commit, self._message("plan"), self.step_id, self.log("commit"))
         if not ok:
             return self.fail(f"The commit was refused:\n```\n{lc.tail(out)}\n```")
+        self._round_done()
         self.reread()
         return "ok"
+
+    def _round_done(self) -> None:
+        """What the committed round was told and what it wrote is dealt with."""
+        self.e.inbox.consume(self.st["answers"])
+        self.st.update(feedback="", writes=[], answers=[])
 
     def prepare(self) -> str:
         outcome = self._plan_round("prepare")
@@ -353,6 +359,8 @@ class Work:
         seen, st["two_plans"] = st["two_plans"], None
         if both["ours"] == both["theirs"] or (seen and seen["theirs"] == both["theirs"] and seen["ours"] != both["ours"]):
             # The same on both sides, or the person brought the two together on the branch since they were told.
+            self.ensure()
+            self.reread()
             st.update(plan_from=both["theirs"], step="approve_plan", checked=None, mode="build")
             return
         if both["ours"] != st["plan_from"]:
@@ -410,7 +418,7 @@ class Work:
         prompt = ag.builder_prompt(self.cfg, self.item, phase, handover=self._handover(), feedback=self.unresolved(),
                                    answers=answers, interrupted=bool((st["in_flight"] or {}).get("resumed")), **kw)
         res, failure = self.ask(b, argv, prompt, "builder", phase, self.cfg["rounds"]["timeout_s"])
-        self.e.inbox.consume([a["id"] for a in answers])
+        st["answers"] = [a["id"] for a in answers]  # taken off the list with the commit; a round that fails gets them again
         if failure and failure.reason.startswith(fl.DEFERRED):
             self.e.inbox.once(f"{self.item.id} {failure.reason}", "permission", self.item.id, phase,
                               f"{failure.reason}. The builder's session ended there. Change that hook if the call should run unattended.")
@@ -482,10 +490,13 @@ class Work:
         now = pl.read_tasks((self.wt / self.item.tasks_file).read_text(encoding="utf-8"), self.item.section)
         if group is not None and now.open_in(group):
             return self.fail("Tasks still open:\n" + "\n".join(f"- [ ] {t.text}" for t in now.open_in(group)))
-        problem = self._file_problems() or self._framework_check() or self._validators("round") or self._file_problems()
+        problem = self._file_problems()
+        before = None if problem else gw.staged_tree(self.wt, self.look().commit)
+        problem = problem or self._framework_check() or self._validators("round") or self._file_problems()
         if problem:
             return self.fail(problem)
-        st["clean_check"] = not self.look().strays
+        c = self.look()  # a check that changed a file ran after others that had passed
+        st["clean_check"] = not c.strays and gw.staged_tree(self.wt, c.commit) == before
         return "ok"
 
     def _plan_changes(self, group: int | None) -> list[str]:
@@ -505,6 +516,9 @@ class Work:
         if c.outside:
             gw.restore(self.wt, c.outside)
             return "Files changed outside the allowed paths; they were put back: " + ", ".join(c.outside)
+        return self._ignored_files()
+
+    def _ignored_files(self) -> str | None:
         rel = [gw.relative(self.wt, p) for p in self.st["writes"]]
         lost = gw.ignored(self.wt, [p for p in rel if p and (self.wt / p).is_file()])
         if lost:
@@ -544,9 +558,10 @@ class Work:
         if sha:
             st["commits"].append({"group": title, "sha": sha})
         head = self.head()
+        self._round_done()
         tree = gw.tree(self.project, head)
         st["tree_ok"] = tree if st.pop("clean_check", False) and tree == st["staged"] else None  # a commit hook may change files
-        st.update(rounds=0, stall=0, last_fp=None, feedback="", cause="", told="", writes=[], advice={}, stuck=False)
+        st.update(rounds=0, stall=0, last_fp=None, cause="", told="", advice={}, stuck=False)
         return "ok"
 
     def _message(self, group: str) -> str:
@@ -559,6 +574,10 @@ class Work:
 
     def final_checks(self) -> str:
         self.ensure()
+        if not self.st["finalized"]:
+            self.reread()
+            if self.tasks().current() is not None or not self.approved():
+                return "unbuilt"
         self.clean_start()
         done = self.st["tree_ok"] == gw.tree(self.wt, "HEAD")  # the same files passed the round's checks already
         problem = None if done or self.st["finalized"] else self._framework_check()
@@ -568,11 +587,14 @@ class Work:
         if problem:
             self.st["tree_ok"] = None
             return self.fail(problem)
+        self.st["passed"] = self.head()
         return "ok"
 
     def loop_tasks(self) -> str:
         self.ensure()
         head = self.head()
+        if head != self.st["passed"]:
+            return "changed"
         for t in self.marked():
             have = self.st["loop"].get(t["id"])
             if t["loop"] is None or (have and have["commit"] == head and have["ok"]):
@@ -591,7 +613,10 @@ class Work:
 
     def review(self) -> str:
         head, st = self.head(), self.st
+        if head != st["passed"]:
+            return "changed"
         self.ensure()
+        self._new_base(head)
         denied = self.cfg["permissions"]["deny_paths"]
         final = self._as_finalized(head)
         files = [f for f in rv.diff(self.wt, st["base"], head) if f.path not in final]
@@ -615,6 +640,13 @@ class Work:
             self.e.decide(self, "code_reviewed", level=st["levels"]["code"], commit=head, critics=list(self._records("code")))
         st["checked"] = head
         return "ok"
+
+    def _new_base(self, head: str) -> None:
+        """The person may have merged the base into the branch: what came with it is not the item's work."""
+        st = self.st
+        at = gw.merge_base(self.project, head, self.base_ref())
+        if at and at not in (head, st["base"]) and gw.is_ancestor(self.project, st["base"], at):
+            st["base"] = at
 
     def _as_finalized(self, head: str) -> set[str]:
         """Files that the final commands wrote and nobody changed since. What was in them before had its review."""
@@ -735,7 +767,14 @@ class Work:
 
     def person_tasks(self) -> str:
         st, head = self.st, self.head()
+        if head != st["checked"]:
+            return "changed"
         rejected, is_open = [], False
+        texts = {t["id"]: t["text"] for t in self.marked() if t["person"]}
+        for i, have in list(st["person"].items()):  # a number may name another task since the plan was corrected
+            if have["status"] != "rejected" and have["text"] != texts.get(i):
+                self.e.inbox.close(have["qid"], "the plan does not hold this task any more")
+                del st["person"][i]
         for t in self.marked():
             if not t["person"]:
                 continue
@@ -754,7 +793,7 @@ class Work:
                         "person_task", self.item.id, st["step"],
                         f"Task {t['text']!r} of {self.item.id} is for you. Branch {st['branch']}, commit {head[:10]}, folder {self.wt}. "
                         f"Then `autoloop.py close {self.item.id} {t['id']} \"<note>\"` or `autoloop.py reject {self.item.id} {t['id']} \"<why>\"`")
-                    st["person"][t["id"]] = {"status": "open", "qid": qid, "commit": head}
+                    st["person"][t["id"]] = {"status": "open", "qid": qid, "commit": head, "text": t["text"]}
         if rejected:
             st["feedback"] = "\n".join(rejected)
             return "rejected"
@@ -819,7 +858,7 @@ class Work:
         if self.head() != st["checked"]:
             return "changed"
         marked = self.marked()
-        if not commands and not marked:
+        if not commands and not marked and not any(v.get("at") == "finalize" for v in self.cfg["validators"]):
             return "ok"
         self.ensure()
         aside = self.ws.logs(self.item.id) / "strays"

@@ -176,6 +176,10 @@ When the base has moved since an item was checked, the loop SHALL merge it into 
 - **WHEN** the person adds a commit to the branch of a parked item that was already checked, and retries it
 - **THEN** the checks and the review run before the item is finalized or integrated
 
+#### Scenario: Conflict resolved by the person
+- **WHEN** the person merges the base into the branch to resolve a conflict, and retries the item
+- **THEN** the checks and the review run, and the critics do not receive what others changed in the base
+
 #### Scenario: Base that keeps moving
 - **WHEN** the base has moved after each of the configured number of merges
 - **THEN** the item is parked, and a retry starts counting again

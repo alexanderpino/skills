@@ -26,7 +26,7 @@ make a virtual environment, install the PyYAML version named at the top of that 
 2. **Two questions, once per project,** when there is no `autoloop.yaml` yet. Ask them together with step 1:
    - *Who approves a plan before it is built?* `ask`: the person, per item (default). `critic`: the critics, when each
      scores it at least `pass_score` and none has a blocking finding. `auto`: nobody.
-   - *How many items may be open at a time?* Default 3. An item is open from its first commit until its branch is
+   - *How many items may be open at a time?* Default 3. An item is open from its first round until its branch is
      merged; at the limit the loop starts nothing new.
 3. **Config.** `init --plan-approval <mode> --max-open-items <n>`, with `--detected` to fill in what `detect` found. Then
    edit `autoloop.yaml`: order and items as agreed, the project's real check commands as `validators`, the paths and commands a
@@ -72,6 +72,7 @@ decisions: run the command only after they said so.
 | `protected_file` | a builder changed a file under `deny_paths`; look at it with the person before anything else |
 | any other | the message says what happened and what to do |
 
+Work that the person commits on an item's branch is welcome: after `retry` it goes through the checks and the review first.
 After a `retry` or `approve`, start `run` again; a loop that is running takes it up by itself.
 
 More: `level <item> light|normal|heavy "<why>"` sets how many critics look; `why <item>` shows who approved and

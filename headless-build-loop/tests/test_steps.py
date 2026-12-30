@@ -18,8 +18,9 @@ OUTCOMES = {
     "workspace": ("ok", "failed"), "prepare": ("ok", "failed"),
     "approve_plan": ("approved", "ask", "refused", "rejected", "error"), "revise": ("ok", "failed"),
     "build": ("ok", "failed"), "fix": ("ok", "failed"), "check": ("ok", "failed"), "commit": ("ok", "failed"),
-    "final_checks": ("ok", "failed"), "loop_tasks": ("ok", "failed"), "review": ("ok", "findings", "error"),
-    "person_tasks": ("ok", "open", "rejected"), "sync": ("unmoved", "merged", "conflict", "changed"),
+    "final_checks": ("ok", "failed", "unbuilt"), "loop_tasks": ("ok", "failed", "changed"),
+    "review": ("ok", "findings", "error", "changed"),
+    "person_tasks": ("ok", "open", "rejected", "changed"), "sync": ("unmoved", "merged", "conflict", "changed"),
     "finalize": ("ok", "failed", "changed"), "integrate": ("merged", "base_moved", "failed", "changed"),
 }
 
@@ -55,6 +56,10 @@ TABLE = [
     ("commit", "failed", {}, "build"),
     ("commit", "failed", {"fixing": True}, "fix"),
     ("final_checks", "ok", {}, "loop_tasks"),
+    ("final_checks", "unbuilt", {}, "approve_plan"),
+    ("loop_tasks", "changed", {}, "final_checks"),
+    ("review", "changed", {}, "final_checks"),
+    ("person_tasks", "changed", {}, "final_checks"),
     ("final_checks", "failed", {}, "fix"),
     ("final_checks", "failed", {"fixes_left": False}, "max_fixes"),
     ("final_checks", "failed", {"stalled": True}, "stalled"),

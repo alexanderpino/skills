@@ -10,7 +10,7 @@ import gitwork as gw
 import plans as pl
 import procs
 import review as rv
-from policy import glob_match
+from policy import glob_match, rel_in_project
 
 try:
     import yaml  # type: ignore
@@ -215,8 +215,6 @@ class _Check:
                 if Path(words[0]).name == Path(first[0]).name and model_of(c) in (None, model_of(builder)):
                     self.warnings.append(f"critic {c['name']!r} runs the same CLI and model as the builder - correlated "
                                          "errors; use another model (codex, gemini, or --model)")
-                if self.cfg["review"]["part_chars"] < 2000:
-                    self.errors.append("review.part_chars must be at least 2000")
 
     def _pattern(self, at: str, p: str) -> None:
         try:
@@ -269,7 +267,7 @@ class _Check:
 
     def numbers(self) -> None:
         for at, low in (("rounds.max", 1), ("rounds.max_fix", 0), ("rounds.stall_after", 1), ("rounds.timeout_s", 1),
-                        ("approval.max_rounds", 1), ("review.max_errors", 1), ("limits.max_open_items", 1),
+                        ("approval.max_rounds", 1), ("review.max_errors", 1), ("review.part_chars", 2000), ("limits.max_open_items", 1),
                         ("limits.max_wait_hours", 0), ("limits.min_free_gb", 0), ("limits.keep_logs_days", 1)):
             part, key = at.split(".")
             value = self.cfg[part][key]
@@ -335,10 +333,9 @@ def _writable_scripts(project: Path, cfg: dict) -> list[str]:
     out = []
     for at, cmd in cmds:
         for word in argv(cmd):
-            path = project / word
-            if not path.is_file():
+            rel = rel_in_project(project, word)
+            if rel is None or not (project / rel).is_file():
                 continue
-            rel = Path(word).as_posix()
             if glob_match(rel, perms["write_paths"]) and not glob_match(rel, perms["deny_paths"] + perms["protected_paths"]):
                 out.append(f"{at} runs {rel}, which a builder may write; add it to permissions.protected_paths")
     return out

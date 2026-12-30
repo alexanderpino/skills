@@ -248,6 +248,27 @@ class Deciding(Command):
         self.assertEqual(len(self.inbox("approval")), 1)
         self.assertIn("no inbox item", self.cli("answer", "Q-9999", "yes", code=1))
 
+    def test_answer_for_an_item_that_is_done(self):
+        self.yaml()
+        qid = lc.Inbox(self.p).add("question", "openspec/one", "build", "Which?", "v1")
+        self.assertIn("next round", self.cli("answer", qid, "v2"))
+        self.loop()
+        qid = lc.Inbox(self.p).add("question", "openspec/one", "build", "Which?", "v1")
+        self.assertIn("done already", self.cli("answer", qid, "v2"))
+
+    def test_script_of_integrate_that_a_builder_may_write(self):
+        self.put("src/ship.py", "x\n")
+        self.put("tools/x.py", "x\n")
+        for word in ("src/ship.py", "tools/../src/ship.py", str(self.p / "src/ship.py")):
+            self.configure(workspace={"base": "origin/main"}, integrate={"refresh": "git fetch", "commands": [["python", word]]})
+            self.assertIn("src/ship.py, which a builder may write", " ".join(cf._writable_scripts(self.p, self.cfg)), word)
+
+    def test_needs_of_a_roadmap_item_as_text(self):
+        import detect
+        self.put("roadmap/config.yaml", "x: 1\n")
+        self.put("roadmap/m.md", "---\nneeds: a, b\n---\n")
+        self.assertEqual(detect._roadmap_needs(self.p)[0]["m"], ["a", "b"])
+
     def test_fresh_for_an_item_that_never_started(self):
         self.yaml()
         self.assertEqual(self.cli("run", "--fresh", "--item", "nope", code=1).count("Traceback"), 0)

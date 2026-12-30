@@ -232,6 +232,22 @@ def _include(name: str, spec: dict) -> bool:
     return any(fnmatchcase(name, p) for p in inc) and not any(fnmatchcase(name, p) for p in exc)
 
 
+def wanted(item: WorkItem, cfg: dict) -> bool:
+    """Does the config still ask for this item, whose plan may be gone from the checkout?"""
+    if item.kind not in ("openspec", "speckit"):
+        return True
+    spec = next((s for s in cfg.get("plans") or [] if s["type"] == item.kind and _include(item.name, s)), None)
+    if spec is None:
+        return False
+    fw = cfg["frameworks"].get(item.kind) or {}
+    item.validate_cmd, item.finalize_cmd = fw.get("validate"), _finalize_cmd(spec, fw)
+    return True
+
+
+def _finalize_cmd(spec: dict, fw: dict):
+    return fw.get("finalize") if spec["type"] != "openspec" or spec.get("finalize", "archive") == "archive" else None
+
+
 def from_openspec(project: Path, spec: dict, fw: dict) -> list[WorkItem]:
     root = project / spec.get("path", "openspec") / "changes"
     items = []
@@ -249,7 +265,7 @@ def from_openspec(project: Path, spec: dict, fw: dict) -> list[WorkItem]:
                 if m:
                     title = m.group(2)
                     break
-        finalize = fw.get("finalize") if spec.get("finalize", "archive") == "archive" else None
+        finalize = _finalize_cmd({"type": "openspec", **spec}, fw)
         items.append(WorkItem(
             id=f"openspec/{d.name}", kind="openspec", name=d.name, title=title,
             context_files=ctx, tasks_file=rel(project, d / "tasks.md"),

@@ -230,8 +230,10 @@ def cmd_inbox(project: Path, args) -> int:
 
 
 def cmd_answer(project: Path, args) -> int:
-    lc.Inbox(project).answer(args.id, args.text)
-    print(f"{args.id} answered; the loop takes it up in the next round of its item")
+    q = lc.Inbox(project).answer(args.id, args.text)
+    done = en.load_state(project)["items"].get(q["item"], {}).get("status") == "done"
+    print(f"{args.id} answered; " + (f"{q['item']} is done already, so nobody reads it any more: plan a new change if it matters"
+                                     if done else "the loop takes it up in the next round of its item"))
     return 0
 
 

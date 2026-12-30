@@ -201,7 +201,14 @@ def staged_tree(wt: Path, paths: list[str]) -> str:
     git(wt, "reset", "-q")
     if paths:
         git(wt, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
-    return git(wt, "write-tree").strip()
+    out = git(wt, "write-tree").strip()
+    git(wt, "reset", "-q")
+    return out
+
+
+def merge_base(project: Path, a: str, b: str) -> str | None:
+    cp = _git(project, "merge-base", a, b)
+    return cp.stdout.strip() if cp.returncode == 0 else None
 
 
 def commit_of_step(cwd: Path, base: str, step_id: str, branch: str = "HEAD") -> str | None:
@@ -232,9 +239,12 @@ def merge_state(project: Path, start: str, tip: str, base: str) -> tuple[str, st
     """
     if start == tip:
         return NOT_MERGED, None
-    found = resolve(project, base) if is_ancestor(project, tip, base) else None
-    if not found:
-        for c in git(project, "rev-list", "--first-parent", "--reverse", f"{start}..{base}").split():
+    commits = git(project, "rev-list", "--first-parent", "--reverse", f"{start}..{base}").split()
+    if is_ancestor(project, tip, base):  # the first commit of the base that holds it: a later one may have taken it out
+        found = next((c for c in commits if is_ancestor(project, tip, c)), resolve(project, base))
+    else:
+        found = None
+        for c in commits:
             if tree(project, c) in (_applied(project, start, tip, c), _applied(project, start, tip, f"{c}^1")):
                 found = c
                 break

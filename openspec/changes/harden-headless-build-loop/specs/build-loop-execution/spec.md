@@ -57,6 +57,10 @@ A task marked for the loop or for the person SHALL NOT be given to a builder, an
 - **WHEN** the person rejects a task marked for them with a reason
 - **THEN** a fix round starts with that reason, and after it a new entry asks for the same task
 
+#### Scenario: Number that now names another task
+- **WHEN** the person closed task 3.2 and a corrected plan gives that number to another task for the person
+- **THEN** the new task gets its own inbox entry and is open until it is closed itself
+
 #### Scenario: Nothing to close
 - **WHEN** the person closes a task for which no entry is open
 - **THEN** the command exits with an error and nothing changes
@@ -239,6 +243,18 @@ The loop SHALL save its position before and after every step. After a crash, a r
 #### Scenario: Plan corrected after an item was parked
 - **WHEN** the person commits a corrected plan and retries the parked item
 - **THEN** the item goes on with the corrected plan, and approval is asked again
+
+#### Scenario: Task added on the branch
+- **WHEN** the person adds an open task to the list on the branch of a parked item whose tasks were all done, and retries it
+- **THEN** the changed plan needs approval again, and the task is built before the item is finalized
+
+#### Scenario: Config corrected after an item was parked
+- **WHEN** an item was parked because of a wrong framework command, and the person corrects the config and retries it
+- **THEN** the next run uses the corrected command
+
+#### Scenario: Item taken off the list
+- **WHEN** the person narrows the list of items in the config, or deletes a plan that was not started
+- **THEN** the next run does not build what is no longer listed
 
 #### Scenario: Item that is already ticked
 - **WHEN** an approved item has every task ticked before its first round
