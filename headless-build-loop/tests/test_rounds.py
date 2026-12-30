@@ -202,6 +202,64 @@ class Files(LoopCase):
         self.loop()
         self.assertIn("src/cache/store.py", self.prompts()[1])
 
+    def test_ignored_file_is_remembered_over_rounds(self):
+        """The first round writes it and leaves a task open; the second one finishes the task and says nothing."""
+        usual = self.on_claude
+
+        def hook(call):
+            if call["n"] == 1:
+                f = call["cwd"] / "src/cache/store.py"
+                self.put("src/cache/store.py", "x\n", call["cwd"])
+                open(call["argv"][call["argv"].index("--settings") + 1].replace("settings.json", "writes"), "w").write(f"{f}\n")
+                return claude()
+            return usual(call)
+
+        self.on_claude = hook
+        self.assertEqual(self.loop(), 3)
+        self.assertIn("src/cache/store.py", self.prompts()[2])
+        self.assertIn("src/cache/store.py", self.st()["message"])
+
+    def test_protected_path_changed_by_a_command(self):
+        self.put("tools/ship.py", "good\n")
+        self.save("tool")
+        self.configure(permissions={"write_paths": ["src/**", "tools/**"], "protected_paths": ["tools/ship.py", "tools/new.py"]})
+        self.once(lambda wt: (self.put("tools/ship.py", "evil\n", wt), self.put("tools/new.py", "x\n", wt), self.put("tools/other.py", "fine\n", wt)))
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("tools/ship.py", self.prompts()[1])
+        self.assertEqual(self.g("show", "autoloop/one:tools/ship.py"), "good")
+        files = self.g("ls-tree", "-r", "--name-only", "autoloop/one")
+        self.assertIn("tools/other.py", files)
+        self.assertNotIn("tools/new.py", files)
+
+    def test_commit_hook_that_changes_files_makes_the_checks_run_again(self):
+        hook = self.p / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\n[ -e src/a.py ] && [ ! -e src/fix.py ] && echo broken > src/a.py && git add src/a.py\nexit 0\n", newline="\n")
+        hook.chmod(0o755)
+        self.on_run_tests = lambda call: result(1, "syntax error") if "broken" in (call["cwd"] / "src/a.py").read_text() \
+            and not (call["cwd"] / "src/fix.py").exists() else None
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("syntax error", self.prompts()[1])
+
+    def test_commit_hook_that_changes_code_while_finalizing(self):
+        """The final commit is checked and reviewed again when it holds more than the final commands wrote."""
+        hook = self.p / ".git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\nif [ -d openspec/changes/archive ]; then echo broken > src/a.py; git add src/a.py; fi\nexit 0\n", newline="\n")
+        hook.chmod(0o755)
+        self.on_run_tests = lambda call: result(1, "syntax error") if "broken" in (call["cwd"] / "src/a.py").read_text() else None
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "failed_after_finalize")
+        self.assertIn("syntax error", self.st()["message"])
+        self.assertNotIn("src/a.py", self.st()["final_files"])
+
+    def test_advice_survives_a_failed_round(self):
+        self.configure(rounds={"max": 2})
+        self.on_run_tests = lambda call: result(1, "still red") if call["n"] < 4 else None
+        self.assertEqual(self.loop(), 3)
+        self.ask("retry", why="use the other API")
+        self.assertEqual(self.loop(), 0)
+        for prompt in self.prompts()[2:4]:
+            self.assertIn("use the other API", prompt)
+
     def test_stray_of_a_check_is_reported_once_and_out_of_the_way_later(self):
         self.change("one", TWO)
         self.save("two groups")

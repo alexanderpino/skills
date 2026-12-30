@@ -70,6 +70,7 @@ A marker right after the checkbox and number takes a task away from the builder:
   unknown name stops the item before any work.
 - `[person]` becomes an inbox entry after the review, with the branch and the folder to look at. Other items go on. The item is not finalized
   or integrated until `close <item> 3.2`; `reject <item> 3.2 "<why>"` starts a fix round.
+- Give each marked task its own number in the whole list; `check` and the approval refuse two with the same one.
 
 ## Finalizing
 

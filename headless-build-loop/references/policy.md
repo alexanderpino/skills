@@ -40,3 +40,8 @@ it through, so `check` refuses those versions.
 - A command that is allowed runs with the person's rights, and so do the scripts and tests it starts. Keep secrets out
   of the project, and run plans from strangers in a container or virtual machine.
 - `deny_paths` keeps files from the builder's tools, from prompts and from reviews, not from a program that a validator starts.
+
+A command or test can change a file without the write tools. Before each commit the loop therefore compares the files
+themselves: a changed file under `deny_paths` stops the item, one under `protected_paths` is put back and fails the round,
+and a new one there is not committed.
+Only the final commands of the loop itself may write `protected_paths`.

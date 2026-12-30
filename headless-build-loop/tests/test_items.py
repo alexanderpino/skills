@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from helpers import TASKS, TWO, LoopCase, claude, en, lc, result, verdict
+from helpers import TASKS, TWO, LoopCase, claude, en, lc, limit, result, verdict
 
 MARKED = "## 1. First\n- [ ] 1.1 write a\n- [ ] 1.2 [person] look at it\n## 2. Second\n- [ ] 2.1 write b\n- [ ] 2.2 [loop:bench] compare\n"
 PLAN = "openspec/changes/one/tasks.md"
@@ -119,8 +119,19 @@ class Approval(LoopCase):
         self.assertIn("write z", self.g("show", f"autoloop/one:{PLAN}"))
         self.assertIsNone(self.st()["approval"])
 
+    def test_feedback_that_was_dealt_with_is_gone(self):
+        self.configure(approval={"plan": "ask"})
+        only = {"openspec/one"}
+        self.loop(only=only)
+        self.ask("reject", why="too vague")
+        usual = self.on_claude
+        self.on_claude = lambda call: self.put("openspec/changes/one/proposal.md", "# New\n", call["cwd"]) or claude() if call["n"] == 1 else usual(call)
+        self.loop(only=only)
+        self.ask("approve")
+        self.assertEqual(self.loop(only=only), 0)
+        self.assertNotIn("too vague", self.prompts()[1])
+
     def test_plan_changed_in_two_places(self):
-        self.test_rejected_plan_setup = None
         self.configure(approval={"plan": "ask"})
         self.loop(only={"openspec/one"})
         self.ask("reject", why="x")
@@ -132,6 +143,35 @@ class Approval(LoopCase):
         self.assertEqual(self.loop(only={"openspec/one"}), 3)
         self.assertEqual(self.st()["reason"], "two_plans")
         self.assertIn("autoloop/one", self.st()["message"])
+        self.ask("retry")
+        self.assertEqual(self.loop(only={"openspec/one"}), 3)
+        self.assertEqual(self.st()["reason"], "two_plans", "nobody did anything about it")
+        wt = self.top / "mine"  # what the message asks for: both versions together on the branch
+        self.g("worktree", "prune")
+        self.g("worktree", "add", "-qf", str(wt), "autoloop/one")
+        self.put("openspec/changes/one/proposal.md", "# Mine and theirs\n", wt)
+        self.save("together", wt)
+        self.g("worktree", "remove", str(wt))
+        self.on_claude = lambda call: LoopCase.on_claude(self, call)
+        self.ask("retry")
+        self.assertEqual(self.loop(only={"openspec/one"}), 3)
+        self.assertEqual(self.st()["reason"], "approval")
+        self.ask("approve")
+        self.assertEqual(self.loop(only={"openspec/one"}), 0)
+        self.assertIn("Mine and theirs", self.g("show", "autoloop/one:openspec/changes/archive/2026-01-01-one/proposal.md"))
+
+    def test_same_plan_in_two_places(self):
+        self.configure(approval={"plan": "ask"})
+        only = {"openspec/one"}
+        self.loop(only=only)
+        self.ask("reject", why="x")
+        self.on_claude = lambda call: self.put("openspec/changes/one/proposal.md", "# Same\n", call["cwd"]) or claude()
+        self.loop(only=only)
+        self.put("openspec/changes/one/proposal.md", "# Same\n")
+        self.save("same")
+        self.ask("retry")
+        self.assertEqual(self.loop(only=only), 3)
+        self.assertEqual(self.st()["reason"], "approval")
 
     def test_retry_without_a_new_plan_keeps_the_revision(self):
         self.configure(approval={"plan": "critic"}, rounds={"max": 1}, roadmap={"order": ["one"]})
@@ -225,6 +265,27 @@ class PlanFiles(LoopCase):
         self.ask("approve")
         self.assertEqual(self.loop(), 0)
 
+    def test_waiting_is_no_attempt_to_prepare(self):
+        def hook(call):
+            if call["n"] == 1:
+                return limit(self.time + 60)
+            if call["n"] == 3:
+                self.put(PLAN, TASKS, call["cwd"])
+            elif call["n"] > 3:
+                self.work(call)
+            return claude()
+
+        self.on_claude = hook
+        self.assertEqual(self.loop(), 0)
+
+    def test_two_marked_tasks_with_one_number(self):
+        self.put(PLAN, "## A\n- [ ] 1. write a\n- [ ] 2. [loop:x] one\n## B\n- [ ] 1. write b\n- [ ] 2. [loop:y] two\n")
+        self.save("numbers")
+        self.configure(task_commands={"x": "x", "y": "y"})
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual((self.st()["reason"], self.calls), ("plan_problem", []))
+        self.assertIn("2", self.st()["message"])
+
     def test_prepare_fails_twice(self):
         self.on_claude = lambda call: claude()
         self.assertEqual(self.loop(), 3)
@@ -262,6 +323,14 @@ class Reviews(LoopCase):
         self.on_critic = lambda call: verdict(("high", "leak")) if call["n"] == 1 else verdict()
         self.assertEqual(self.loop(), 3)
         self.assertEqual((self.st()["reason"], self.st()["fixes"]), ("max_fixes", 2))
+
+    def test_failing_check_in_a_fix_round_keeps_the_reason(self):
+        self.on_critic = lambda call: verdict(("high", "leaks memory")) if call["n"] == 1 else verdict(earlier=[("crit-1", "resolved")])
+        self.on_run_tests = lambda call: result(1, "broke a test") if call["n"] == 2 else None
+        self.assertEqual(self.loop(), 0)
+        for text in ("leaks memory", "broke a test"):
+            self.assertIn(text, self.prompts()[2])
+        self.assertNotIn("broke a test", self.prompts()[1])
 
     def test_fix_without_changes_asks_the_critic_again(self):
         self.on_critic = lambda call: verdict(("high", "leak")) if call["n"] == 1 else verdict(earlier=[("crit-1", "withdrawn")])
@@ -547,6 +616,27 @@ class Dependencies(LoopCase):
         self.assertIn("integrated openspec/a", self.st("c")["blocked"])
         self.ask("integrated", "a")
         self.assertEqual(self.loop(only={"openspec/c"}), 0)
+
+    def test_limit_holds_for_items_approved_together(self):
+        for n in "de":
+            self.change(n, TASKS)
+        self.save("five")
+        self.configure(approval={"plan": "ask"}, limits={"max_open_items": 2})
+        self.assertEqual(self.loop(), 3)
+        for n in "abcde":
+            self.ask("approve", n)
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.e.open_items(), ["openspec/a", "openspec/b"])
+        self.assertIn("max_open_items", self.st("c")["blocked"])
+
+    def test_limit_counts_an_item_that_waits_before_its_first_commit(self):
+        self.configure(limits={"max_open_items": 1})
+        usual, until = self.on_claude, self.time + 600
+        self.on_run_tests = lambda call: result(1, "again") if call["n"] == 1 else None
+        self.on_claude = lambda call: limit(until) if call["n"] == 2 else usual(call)
+        self.loop()
+        self.done("a")
+        self.assertEqual({c["cwd"].name for c in self.calls if c["name"] == "claude"}, {"a"})
 
     def test_limit_of_open_items(self):
         self.change("d", TASKS)

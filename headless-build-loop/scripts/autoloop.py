@@ -148,7 +148,8 @@ def _fresh(project: Path, refs: list[str] | None) -> dict:
         old.replace(old.with_name("state.old.json"))
         return en.new_state()
     inbox = lc.Inbox(project)
-    for item_id in [en.find_item(state, r) for r in refs] if refs else list(state["items"]):
+    named = [i for i in state["items"] if any(r in (i, i.split("/", 1)[1]) for r in refs or [i])]
+    for item_id in named:
         st = state["items"].pop(item_id)
         for q in inbox.all():
             if q["item"] == item_id and q["status"] == "open":

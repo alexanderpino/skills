@@ -181,6 +181,10 @@ The loop SHALL NOT start a new item while the configured number of its items is 
 - **WHEN** two items are done but not merged, one is parked, and a fourth is ready
 - **THEN** the fourth is not started, the run exits with code 3, and the message names the branches to merge and the open question
 
+#### Scenario: Several plans approved together
+- **WHEN** the limit is two and the person approves five plans at once
+- **THEN** two are built and the other three wait until a branch is merged
+
 #### Scenario: Open item can go on
 - **WHEN** the limit is reached and one open item has a finding to fix
 - **THEN** the loop goes on with that item

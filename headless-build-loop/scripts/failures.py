@@ -41,19 +41,22 @@ def classify(res: dict, wait_patterns=(), person_patterns=()) -> Failure | None:
     """None when the call succeeded. Only how the call ended counts, never what it recovered from."""
     evs = events(res["stdout"])
     if evs:
-        return _claude(res, evs)
+        return _claude(res, evs, wait_patterns, person_patterns)
     if res["code"] == 0:
         return None
     # An answer is never searched: without stderr, a failed call's stdout is its error message.
     text = res["stderr"] if res["stderr"].strip() else res["stdout"]
+    return _by_pattern(text, wait_patterns, person_patterns) or Failure(WORK, f"exit {res['code']}: {_last_line(text)}")
+
+
+def _by_pattern(text: str, wait_patterns, person_patterns) -> Failure | None:
     for patterns, kind in ((person_patterns, PERSON), (wait_patterns, WAIT)):
-        for p in patterns or ():
-            if re.search(p, text, re.I):
-                return Failure(kind, _last_line(text))
-    return Failure(WORK, f"exit {res['code']}: {_last_line(text)}")
+        if any(re.search(p, text, re.I) for p in patterns or ()):
+            return Failure(kind, _last_line(text))
+    return None
 
 
-def _claude(res: dict, evs: list[dict]) -> Failure | None:
+def _claude(res: dict, evs: list[dict], wait_patterns, person_patterns) -> Failure | None:
     result = next((e for e in reversed(evs) if e["type"] == "result"), None)
     if result and result.get("stop_reason") == "tool_deferred":  # by a hook of the project; nobody will resume it
         call = result.get("deferred_tool_use") or {}
@@ -86,7 +89,7 @@ def _claude(res: dict, evs: list[dict]) -> Failure | None:
     if last:
         return last
     text = str((result or {}).get("result") or subtype or res["stderr"] or "no result")
-    return Failure(WORK, _last_line(text))
+    return _by_pattern(text, wait_patterns, person_patterns) or Failure(WORK, _last_line(text))
 
 
 def _by_name(name: str, last: Failure | None) -> Failure | None:

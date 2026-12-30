@@ -114,6 +114,8 @@ class Inbox:
         if not path.exists():
             raise SystemExit(f"no inbox item {qid}")
         data = json.loads(path.read_text(encoding="utf-8"))
+        if data["kind"] in ("approval", "person_task"):
+            raise SystemExit(f"{qid} takes a command of its own: {data['text']}")
         data.update(status="answered", answer=text, answered=now())
         write_json_atomic(path, data)
 

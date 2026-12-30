@@ -116,14 +116,15 @@ def status(wt: Path) -> list[tuple[str, bool]]:
     return [(e[3:], not e.startswith("??")) for e in out.split("\0") if e]
 
 
-def changes(wt: Path, allowed: list[str], denied: list[str], from_setup: set[str] = frozenset()) -> Changes:
+def changes(wt: Path, allowed: list[str], denied: list[str], from_setup: set[str] = frozenset(), guarded: list[str] = ()) -> Changes:
+    """`denied` stops the item; `guarded` is simply not the item's, even inside `allowed`."""
     res = Changes()
     for path, tracked in status(wt):
         if path in from_setup:
             continue
         if glob_match(path, denied):
             res.protected.append(path)
-        elif glob_match(path, allowed):
+        elif glob_match(path, allowed) and not glob_match(path, list(guarded)):
             res.commit.append(path)
         else:
             (res.outside if tracked else res.strays).append(path)
@@ -193,6 +194,14 @@ def commit(wt: Path, paths: list[str], message: str, step_id: str, log: Path) ->
         git(wt, "reset", "-q")
         return False, (r["stdout"] + "\n" + r["stderr"]).strip()
     return True, resolve(wt, "HEAD") or ""
+
+
+def staged_tree(wt: Path, paths: list[str]) -> str:
+    """The tree that a commit of these files has, before a commit hook gets at them."""
+    git(wt, "reset", "-q")
+    if paths:
+        git(wt, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", stdin="\0".join(paths) + "\0")
+    return git(wt, "write-tree").strip()
 
 
 def commit_of_step(cwd: Path, base: str, step_id: str, branch: str = "HEAD") -> str | None:

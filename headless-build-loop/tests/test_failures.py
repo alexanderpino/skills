@@ -119,5 +119,14 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(self.w.data, {})
 
 
+class PatternTests(unittest.TestCase):
+    def test_patterns_also_count_for_an_error_that_claude_reports_without_events(self):
+        out = json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "usage limit reached"})
+        res = {"code": 1, "stdout": out, "stderr": ""}
+        self.assertEqual(classify(res).kind, WORK)
+        self.assertEqual(classify(res, ["usage limit"]).kind, WAIT)
+        self.assertEqual(classify(res, (), ["usage limit"]).kind, PERSON)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -56,6 +56,7 @@ in Claude Code's own output. For other tools add `wait_patterns` (regular expres
 ## Commands of common tools
 
 Check them against the installed version:
-- Claude Code: `claude -p --model <other> --permission-mode plan --output-format json` (reports tokens)
+- Claude Code: `claude -p --model <other> --permission-mode plan --output-format stream-json --verbose` (the only format that
+  shows a usage limit and its reset time; also reports tokens)
 - Codex: `codex exec --sandbox read-only -`
 - Gemini: `gemini -p ""`

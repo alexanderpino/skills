@@ -63,7 +63,6 @@ class TestPlans(unittest.TestCase):
         self.assertEqual(us1.constraints, ["subtraction"])
         self.assertEqual(us2.depends_on, ["US-1"])
         self.assertEqual(us2.constraints, ["change add()"])
-        self.assertTrue(us1.needs_prepare(self.p))
 
     def test_yaml_stories(self):
         self.write("s.yaml", """\
@@ -101,7 +100,6 @@ class TestPlans(unittest.TestCase):
         by = {i.id: i for i in items}
         self.assertEqual(pl.task_status(self.p, by["openspec/b-change"])[:2], (1, 2))
         self.assertIn("openspec/changes/b-change/specs/cap/spec.md", by["openspec/b-change"].context_files)
-        self.assertTrue(by["speckit/001-login"].needs_prepare(self.p))
         self.assertIn("specs/001-login/plan.md", by["speckit/001-login"].prepare_outputs)
         self.assertTrue(by["speckit/001-login"].notes)
         self.assertEqual(pl.task_status(self.p, by["checklist/phase-two"])[:2], (1, 1))

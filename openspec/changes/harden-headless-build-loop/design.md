@@ -89,7 +89,7 @@ Review comes before `finalize`, because a fix may need the plan that archiving m
 
 **End of a run.** The loop waits while any item has a known time to go on. When every open item needs the person, or depends on one that does, it writes the report and exits with code 3. Approvals and answers are files in the inbox, which a running loop never overwrites. It reads them between steps and, while it waits, at every heartbeat, so an approval for one item is not held up by another item's usage limit.
 
-**Open items.** An item counts as open from its first commit on a branch of the loop until that branch is merged, whether it is being built, parked or done. With `limits.max_open_items` (default 3) open, the loop starts no new item and goes on with the open ones. When none of them can go on, the run ends as above, and the message names the branches to merge and the questions to answer. `init` takes `--max-open-items`, and `SKILL.md` has the agent ask for it together with the way plans are approved.
+**Open items.** An item counts as open while a builder works on it, and from its first commit on a branch of the loop until that branch is merged, whether it is being built, parked or done. Asking for approval of a plan takes no place; the first round after the approval does. With `limits.max_open_items` (default 3) open, the loop starts no new item and goes on with the open ones. When none of them can go on, the run ends as above, and the message names the branches to merge and the questions to answer. `init` takes `--max-open-items`, and `SKILL.md` has the agent ask for it together with the way plans are approved.
 
 `run.lock` holds the process id and its start time; a lock whose process is gone is taken over.
 

@@ -193,6 +193,9 @@ class _Check:
                     self.errors.append(f"{at}: the name {c['name']!r} is used twice")
                 seen.add(c["name"])
                 words = argv(c["command"])
+                if Path(words[0]).stem == "claude" and "stream-json" not in words and "--output-format=stream-json" not in words:
+                    self.warnings.append(f"{at} {c['name']}: without `--output-format stream-json --verbose` the loop cannot tell a "
+                                         "usage limit of Claude from failed work")
                 way = c.get("prompt", "stdin")
                 if way not in ("stdin", "file"):
                     self.errors.append(f"{at}: `prompt` is stdin or file, not {way!r}")

@@ -80,7 +80,7 @@ advisors:                     # advise the builder, decide nothing. when: plan, 
     provider: anthropic
     when: [stuck]
     focus: "approach, module boundaries, order of work, risks"
-    command: [claude, -p, --model, opus, --permission-mode, plan, --output-format, text]
+    command: [claude, -p, --model, opus, --permission-mode, plan, --output-format, stream-json, --verbose]
 
 workspace:
   root: null                  # default: .autoloop-worktrees/<project>/ beside the project

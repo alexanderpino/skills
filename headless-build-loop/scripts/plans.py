@@ -47,9 +47,6 @@ class WorkItem:
     notes: list[str] = field(default_factory=list)
     skip_if_complete: bool = True
 
-    def needs_prepare(self, project: Path) -> bool:
-        return bool(self.tasks_file) and not (project / self.tasks_file).exists()
-
 
 def unsafe_names(items: list[WorkItem]) -> list[str]:
     """One error per item whose name cannot be a branch name, a folder and a command argument."""
@@ -137,6 +134,8 @@ class TaskList:
         """Problems in the markers. Text from a plan is never run, so a name has to be known."""
         out = [f"task {t.id}: the config has no `task_commands.{t.loop}`" for t in self.marked()
                if t.loop is not None and t.loop not in known]
+        ids = [t.id for t in self.marked()]
+        out += [f"two marked tasks are numbered {i}; give each its own number" for i in dict.fromkeys(ids) if ids.count(i) > 1]
         return out + [f"task {t.id}: unreadable marker; use `[loop:<name>]` or `[person]` right after the number"
                       for t in self.tasks if BAD_MARKER.match(t.text) and not t.marked]
 

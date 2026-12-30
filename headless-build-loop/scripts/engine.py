@@ -24,6 +24,7 @@ SCHEMA = 2
 BEAT_S = 5
 EXIT_OK, EXIT_CONFIG, EXIT_PERSON, EXIT_STOPPED = 0, 2, 3, 130
 COUNTERS = ("rounds", "prepares", "plan_reviews", "fixes", "syncs", "stall")
+STARTS = {"prepare", "build"}  # the steps in which a builder begins on an item
 PARKED_BY_REQUEST = {"approval", "person_task"}  # these have an inbox entry with a command of their own
 
 
@@ -54,8 +55,8 @@ def new_item(item: pl.WorkItem) -> dict:
             "branch": None, "worktree": None, "start": None, "base": None, "ready": False, "setup_files": [],
             "mode": "build", "group": "", "rounds": 0, "total_rounds": 0, "prepares": 0, "plan_reviews": 0, "fixes": 0, "syncs": 0,
             "stall": 0, "last_fp": None, "stuck": False, "stuck_for": None, "feedback": "", "advice": {}, "note": "", "said": "", "last_session": None,
-            "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None,
-            "approval": None, "asked": None, "rejected": None, "plan_from": None, "retry": False,
+            "told": "", "cause": "", "started": False, "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None, "staged": None,
+            "approval": None, "asked": None, "rejected": None, "plan_from": None, "two_plans": None, "retry": False,
             "levels": {}, "raised": {}, "level_person": None, "reviews": {"plan": {}, "code": {}}, "not_reviewed": [],
             "marked": [], "loop": {}, "person": {}, "parked_at": None, "checked": None, "finalized": None, "final_files": [], "merged": None,
             "waits_on": [], "blocked": None}
@@ -100,10 +101,11 @@ def apply_request(state: dict, inbox: lc.Inbox, req: dict) -> str:
     if what == "integrated":
         if not st["branch"]:
             raise ValueError(f"{name} has no branch")
-        st["merged"] = "person"
-        if st["step"] == "integrate" or st["status"] == "done":
-            inbox.close(st["ask_id"], "integrated")
-            st.update(status="done", reason=None, message="")
+        if st["status"] not in ("parked", "done") and st["step"] != "integrate":
+            raise ValueError(f"{name} is still being worked on")
+        for qid in [st["ask_id"], *(t["qid"] for t in st["person"].values() if t["status"] == "open")]:
+            inbox.close(qid, "integrated")
+        st.update(merged="person", status="done", reason=None, message="", ask_id=None)
         return f"{name}: counts as integrated"
     if what == "retry":
         if st["status"] != "parked":
@@ -111,7 +113,7 @@ def apply_request(state: dict, inbox: lc.Inbox, req: dict) -> str:
         inbox.close(st["ask_id"], "retried")
         retry(st)
         if req.get("why"):
-            st["feedback"] = f"The person says: {req['why']}\n{st['feedback']}"
+            st["told"] = f"The person says: {req['why']}"
         return f"{name}: goes on"
     raise ValueError(f"unknown request {what!r}")
 
@@ -222,11 +224,11 @@ class Engine:
         return state == gw.MERGED
 
     def open_items(self) -> list[str]:
-        """Items with a commit on a branch of the loop that is not merged yet."""
+        """Items that a builder started on, or that have a commit, and whose branch is not merged yet."""
         out = []
         for item_id, st in self.state["items"].items():
             tip = self.tip(st)
-            if tip and tip != st["start"] and not self.is_merged(st):
+            if tip and (st["started"] or tip != st["start"]) and not self.is_merged(st):
                 out.append(item_id)
         return out
 
@@ -303,13 +305,15 @@ class Engine:
                 continue
             if st["status"] == "waiting":
                 st.update(status="active", waits_on=[])
-            if st["branch"] is None:
-                if self._skip(item, st):
-                    continue
+            if st["branch"] is None and self._skip(item, st):
+                continue
+            # An approved plan has a branch already, but only its first round makes the item an open one.
+            if st["branch"] is None or (st["step"] in STARTS and not st["started"]):
                 full = self.open_items() if full is None else full
-                if len(full) >= self.cfg["limits"]["max_open_items"]:
+                if item.id not in full and len(full) >= self.cfg["limits"]["max_open_items"]:
                     st["blocked"] = f"limits.max_open_items is reached; merge or finish {', '.join(full)}"
                     continue
+            if st["branch"] is None:
                 try:
                     self.starting_point(item)
                 except ValueError as exc:
@@ -343,6 +347,7 @@ class Engine:
                 st["retry"] = False
             if st["step"] == "build" and not resumed and not work.approved():
                 st["step"] = "approve_plan"
+            st["started"] = st["started"] or st["step"] in STARTS
             st["in_flight"] = {"id": work.step_id, "started": self.clock(), "procs": [], "resumed": resumed}
             st["touched"] = self.clock()
             self.now_doing = {"item": item.id, "title": item.title, "step": st["step"], "group": st["group"], "since": self.clock()}
@@ -378,6 +383,9 @@ class Engine:
         nxt, reason = steps.after(done, outcome, facts)
         lc.journal(self.project, "step", item=work.item.id, step=done, outcome=outcome, next=nxt, reason=reason)
         self.say(f"[{work.item.id}] {done}: {outcome}", flush=True)
+        begins = nxt in ("fix", "revise") or reason in ("max_fixes", "stalled")
+        if begins and done not in ("build", "fix", "check", "commit"):
+            st.update(cause=st["feedback"], feedback="")  # why these rounds are needed, whatever fails in one of them
         old_temp = self.ws.temp_for(work.step_id)
         st.update(in_flight=None, seq=st["seq"] + 1, waits_on=[])
         if done in ("build", "fix"):
@@ -390,7 +398,7 @@ class Engine:
                 st["step"] = "fix" if st["mode"] == "fix" or done in ("final_checks", "loop_tasks", "review") else "build"
             st["parked_at"] = work.head()
             said = f"\n\nThe builder's last words:\n{st['said']}" if st["said"] and reason in ("max_rounds", "max_fixes", "stalled") else ""
-            self.park(work, reason, st["feedback"] + said)
+            self.park(work, reason, work.unresolved() + said)
         else:
             st["step"] = nxt
 
@@ -424,6 +432,8 @@ class Engine:
     def park(self, work: Work, reason: str, message: str) -> None:
         st = work.st
         st.update(status="parked", reason=reason, message=message, in_flight=None, waits_on=[])
+        if self.tip(st) == st["start"]:
+            st["started"] = False  # nothing to merge, so it holds no place among the open items
         lc.journal(self.project, "parked", item=work.item.id, step=st["step"], reason=reason, message=message[:1000])
         self.say(f"[{work.item.id}] parked: {reason}", flush=True)
         if reason not in PARKED_BY_REQUEST:
@@ -434,7 +444,7 @@ class Engine:
 
     def finish(self, work: Work) -> None:
         st = work.st
-        st.update(status="done", reason=None, message="", feedback="")
+        st.update(status="done", reason=None, message="", feedback="", cause="", told="")
         lc.journal(self.project, "item_done", item=work.item.id, branch=st["branch"], commit=work.head(), merged=st["merged"])
         self.say(f"[{work.item.id}] done on {st['branch']}", flush=True)
         self.save()

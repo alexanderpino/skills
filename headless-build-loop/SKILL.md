@@ -64,10 +64,10 @@ decisions: run the command only after they said so.
 | `person_task` | `close <item> <task> "<note>"`, or `reject <item> <task> "<why>"`: a fix round, then asked again |
 | a question | `answer <id> "<text>"`: the builder went on with its own assumption and gets this next round |
 | `max_open_items` is reached | the person merges a branch; the loop sees merges, squash merges too |
-| a merge it cannot see | `integrated <item>` |
+| a merge it cannot see, or an item merged by hand | `integrated <item>` |
 | `max_rounds`, `max_fixes`, `stalled` | read the last output in `status`. Usually the plan or a check is wrong: correct and commit it, then `retry <item> "<advice>"` |
 | `plan_problem`, `plan_not_approved`, `prepare_failed` | correct and commit the plan, then `retry <item>`; `approve <item>` overrides the critics |
-| `two_plans`, `conflict` | bring both versions together on the item's branch, commit, `retry <item>` |
+| `two_plans`, `conflict` | bring both versions together on the item's branch, commit, `retry <item>`; undoing the change in the checkout also ends `two_plans` |
 | `finalize_failed`, `integrate_failed`, `workspace_failed`, `critic_errors` | the command's output is in the message; repair the cause, then `retry <item>` |
 | `protected_file` | a builder changed a file under `deny_paths`; look at it with the person before anything else |
 | any other | the message says what happened and what to do |

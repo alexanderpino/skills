@@ -37,6 +37,9 @@ class Command(LoopCase):
                 got = autoloop.main(["--project", str(self.p), *args])
             except SystemExit as exc:
                 got = exc.code
+                if isinstance(got, str):  # what Python itself does with a message
+                    print(got)
+                    got = 1
         self.assertEqual(got, code, out.getvalue())
         return out.getvalue()
 
@@ -236,6 +239,24 @@ class Deciding(Command):
         self.loop()
         self.cli("run", "--retry", code=3)
         self.assertEqual(len(self.inbox("approval")), 1)
+
+    def test_answer_names_the_right_command(self):
+        self.yaml(approval={"plan": "ask"})
+        self.loop()
+        q = self.inbox("approval")[0]["id"]
+        self.assertIn("approve openspec/one", self.cli("answer", q, "yes", code=1))
+        self.assertEqual(len(self.inbox("approval")), 1)
+        self.assertIn("no inbox item", self.cli("answer", "Q-9999", "yes", code=1))
+
+    def test_fresh_for_an_item_that_never_started(self):
+        self.yaml()
+        self.assertEqual(self.cli("run", "--fresh", "--item", "nope", code=1).count("Traceback"), 0)
+        self.assertEqual(autoloop._fresh(self.p, ["one"])["items"], {})
+
+    def test_claude_as_a_critic_has_to_show_its_limits(self):
+        for form, warned in (("json", True), ("stream-json", False)):
+            self.yaml(critics=[{"name": "c", "provider": "anthropic", "focus": "f", "command": ["claude", "-p", "--model", "x", "--output-format", form]}])
+            self.assertEqual("stream-json" in " ".join(cf.check(self.cfg)[1]), warned)
 
     def test_versions_that_are_too_old(self):
         self.yaml(builder={"command": ["claude"]})

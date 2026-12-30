@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import shutil
 import tempfile
 import time
@@ -13,10 +12,6 @@ import gitwork as gw
 import loopcore as lc
 
 GB = 1024 ** 3
-
-
-def safe_id(item_id: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", item_id)
 
 
 class Workspace:
@@ -32,7 +27,7 @@ class Workspace:
         return self.root / branch
 
     def logs(self, item_id: str) -> Path:
-        return lc.state_dir(self.project) / "items" / safe_id(item_id)
+        return lc.state_dir(self.project) / "items" / lc.safe_id(item_id)
 
     # --- temporary files
 
@@ -43,7 +38,7 @@ class Workspace:
 
     def env(self, item_id: str, temp: Path | None = None) -> dict:
         """For every command, so that a project can label and find what it makes."""
-        env = {"AUTOLOOP_PROJECT": safe_id(self.project.name), "AUTOLOOP_ITEM": safe_id(item_id)}
+        env = {"AUTOLOOP_PROJECT": lc.safe_id(self.project.name), "AUTOLOOP_ITEM": lc.safe_id(item_id)}
         return {**env, **({k: str(temp) for k in ("TEMP", "TMP", "TMPDIR")} if temp else {})}
 
     def drop_temp(self, folder: Path | None = None) -> bool:

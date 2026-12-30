@@ -154,6 +154,21 @@ class Integrating(LoopCase):
         self.assertEqual(self.loop(), 0, self.st()["message"])
         self.assertEqual(self.g("show", "main:src/a.py", cwd=self.other), "both")
 
+    def test_person_merges_a_conflict_and_says_so(self):
+        self.change("two", TASKS.replace("write a", "write b"))
+        self.save("two")
+        self.g("push", "-q", "origin", "main")
+        self.g("fetch", "-q")
+        self.configure(roadmap={"depends_on": {"two": ["one"]}})
+        usual = self.on_critic
+        self.on_critic = lambda call: (self.push_other("src/a.py", "theirs\n") if call["n"] == 1 else None) or usual(call)
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "conflict")
+        self.ask("integrated")
+        self.assertEqual(self.inbox("parked"), [])
+        self.assertEqual(self.loop(), 0)
+        self.done("two")
+
     def test_base_moves_after_finalizing_and_between_attempts(self):
         usual = self.on_ship
 

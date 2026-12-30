@@ -184,9 +184,11 @@ class Work:
         return [*perms["write_paths"], *perms["generated_paths"], self.cfg["decisions_file"],
                 *([self.item.tasks_file] if self.item.tasks_file else [])]
 
-    def look(self, allowed: list[str] | None = None) -> gw.Changes:
-        """The changed files. One that nobody may touch stops the item."""
-        c = gw.changes(self.wt, self.allowed() if allowed is None else allowed, self.cfg["permissions"]["deny_paths"], self.setup)
+    def look(self, allowed: list[str] | None = None, builder: bool = True) -> gw.Changes:
+        """The changed files. One that nobody may touch stops the item. Only the loop's own commands may write protected_paths."""
+        perms = self.cfg["permissions"]
+        c = gw.changes(self.wt, self.allowed() if allowed is None else allowed, perms["deny_paths"], self.setup,
+                       perms["protected_paths"] if builder else ())
         if c.protected:
             raise Park("protected_file", "a protected file was changed: " + ", ".join(c.protected))
         new = [p for p in c.strays if p not in self.st["strays"]]
@@ -268,8 +270,9 @@ class Work:
         return "ok"
 
     def prepare(self) -> str:
-        self.st["prepares"] += 1
-        return self._plan_round("prepare")
+        outcome = self._plan_round("prepare")
+        self.st["prepares"] += 1  # only now: a wait or a stop is no attempt
+        return outcome
 
     def revise(self) -> str:
         return self._plan_round("revise")
@@ -289,6 +292,7 @@ class Work:
             st["feedback"] = f"The person rejected the plan: {why}"
             return "rejected"
         if self.approved():
+            self._settled()
             return "approved"
         st["asked"] = now
         if mode == "ask":
@@ -315,7 +319,16 @@ class Work:
             by = {"by": "critic", "critics": {n: r["score"] for n, r in recs.items()}, "pass_score": need}
         st["approval"] = {**by, "hash": now, "at": lc.now()}
         self.e.decide(self, "plan_approved", **by, level=st["levels"]["plan"])
+        self._settled()
         return "approved"
+
+    def _settled(self) -> None:
+        """What was wrong with the plan is dealt with; advice that came with a retry stays."""
+        self.st["cause"] = ""
+
+    def unresolved(self) -> str:
+        """Why this round is needed, and what went wrong in the round before."""
+        return "\n\n".join(x for x in (self.st["told"], self.st["cause"], self.st["feedback"]) if x)
 
     def approved(self) -> bool:
         return bool(self.st["approval"]) and self.st["approval"]["hash"] == self.plan_hash()
@@ -336,9 +349,16 @@ class Work:
         if plan_hash(theirs) == st["plan_from"]:
             return
         ours = {p: t for p, t in self.docs().items() if p in known}
-        if plan_hash(ours) != st["plan_from"]:
+        both = {"theirs": plan_hash(theirs), "ours": plan_hash(ours)}
+        seen, st["two_plans"] = st["two_plans"], None
+        if both["ours"] == both["theirs"] or (seen and seen["theirs"] == both["theirs"] and seen["ours"] != both["ours"]):
+            # The same on both sides, or the person brought the two together on the branch since they were told.
+            st.update(plan_from=both["theirs"], step="approve_plan", checked=None, mode="build")
+            return
+        if both["ours"] != st["plan_from"]:
+            st["two_plans"] = both
             raise Park("two_plans", f"the plan was changed on {st['branch']} and in your checkout "
-                       f"({gw.resolve(self.project, 'HEAD')[:10]}). Bring your version onto the branch, or undo it in the checkout")
+                       f"({gw.resolve(self.project, 'HEAD')[:10]}). Bring them together on the branch and commit that, or undo yours in the checkout; then retry")
         self.ensure()
         gone = [p for p in known if p not in theirs]
         for path, text in theirs.items():
@@ -352,7 +372,7 @@ class Work:
         if not ok:
             raise Park("plan_problem", f"the corrected plan could not be committed: {lc.tail(out)}")
         self.reread()
-        st.update(plan_from=plan_hash(theirs), step="approve_plan", approval=None, feedback="", checked=None, mode="build")
+        st.update(plan_from=plan_hash(theirs), step="approve_plan", approval=None, feedback="", cause="", checked=None, mode="build")
 
     # ----------------------------------------------------------------------- steps: build
 
@@ -387,7 +407,7 @@ class Work:
         log.parent.mkdir(parents=True, exist_ok=True)
         argv = ag.builder_argv(self.cfg, self.item, policy, phase, self.project, log, self.step_id)
         answers = [a for a in self.e.inbox.pending_answers(self.item.id) if a["kind"] == "question"]
-        prompt = ag.builder_prompt(self.cfg, self.item, phase, handover=self._handover(), feedback=st["feedback"],
+        prompt = ag.builder_prompt(self.cfg, self.item, phase, handover=self._handover(), feedback=self.unresolved(),
                                    answers=answers, interrupted=bool((st["in_flight"] or {}).get("resumed")), **kw)
         res, failure = self.ask(b, argv, prompt, "builder", phase, self.cfg["rounds"]["timeout_s"])
         self.e.inbox.consume([a["id"] for a in answers])
@@ -399,7 +419,8 @@ class Work:
         st["said"] = lc.tail(ag.answer_text(res), 1500)  # for the person only
         st["last_session"] = self.step_id
         writes = Path(f"{log}.writes")
-        st["writes"] = sorted(set(writes.read_text(encoding="utf-8").splitlines())) if writes.exists() else []
+        if writes.exists():  # kept until the commit, for a file that git ignores may be named in an earlier round
+            st["writes"] = sorted({*st["writes"], *writes.read_text(encoding="utf-8").splitlines()})
         return res, failure, policy
 
     def _handover(self) -> str:
@@ -425,7 +446,7 @@ class Work:
 
         def one(a: dict) -> None:
             log = self.log(f"advisor-{lc.safe_id(a['name'])}")
-            argv, prompt = ag.tool_argv(a, ag.advisor_prompt(a, self.item, ", ".join(sorted(reasons)), st["feedback"], tasks), log)
+            argv, prompt = ag.tool_argv(a, ag.advisor_prompt(a, self.item, ", ".join(sorted(reasons)), self.unresolved(), tasks), log)
             res, failure = self.ask(a, argv, prompt, log.name, "advice", a.get("timeout", VALIDATOR_TIMEOUT_S))
             text = f"(advisor failed: {failure.reason})" if failure else ag.answer_text(res).strip()
             with self.e.lock:
@@ -514,6 +535,8 @@ class Work:
         sha = self.already()
         if not sha:
             c = self.look()
+            st["staged"] = gw.staged_tree(self.wt, c.commit)
+            self.e.save()
             ok, out = gw.commit(self.wt, c.commit, self._message(title), self.step_id, self.log("commit"))
             if not ok:
                 return self.fail(f"The project's commit hook refused the commit:\n```\n{lc.tail(out)}\n```")
@@ -521,8 +544,9 @@ class Work:
         if sha:
             st["commits"].append({"group": title, "sha": sha})
         head = self.head()
-        st["tree_ok"] = gw.tree(self.project, head) if st.pop("clean_check", False) else None
-        st.update(rounds=0, stall=0, last_fp=None, feedback="", advice={}, stuck=False)
+        tree = gw.tree(self.project, head)
+        st["tree_ok"] = tree if st.pop("clean_check", False) and tree == st["staged"] else None  # a commit hook may change files
+        st.update(rounds=0, stall=0, last_fp=None, feedback="", cause="", told="", writes=[], advice={}, stuck=False)
         return "ok"
 
     def _message(self, group: str) -> str:
@@ -812,14 +836,16 @@ class Work:
             res = self.framework(cmd, f"finalize-{n}", "finalize")
             if res["code"]:
                 self._undo_finalize(_output(f"finalize command {n}", res))
-        c = self.look(own)
+        c = self.look(own, builder=False)
         if c.outside or c.strays:
             self._undo_finalize("the final commands changed files outside finalize_paths: " + ", ".join(c.outside + c.strays))
         problem = self._validators("finalize")
-        after = self.look(own)
+        after = self.look(own, builder=False)
         if problem or after.outside:
             self._undo_finalize(problem or "a check for finalizing changed: " + ", ".join(after.outside))
         gw.move_aside(self.wt, after.strays, aside)
+        st.update(final_files=after.commit, staged=gw.staged_tree(self.wt, after.commit))
+        self.e.save()
         ok, out = gw.commit(self.wt, after.commit, self._message("finish"), self.step_id, self.log("commit"))
         if not ok:
             self._undo_finalize(f"the commit was refused:\n{lc.tail(out)}")
@@ -829,8 +855,9 @@ class Work:
         """The plan may be archived now, so no builder can work on this item any more."""
         names = gw.git(self.project, "diff", "--name-only", "--no-renames", "-z", f"{sha}^", sha).split("\0") if sha else []
         sha = sha or self.head()  # the commands changed nothing, so the last commit is a builder's
-        self.st.update(finalized=sha, checked=sha, final_files=[n for n in names if n])
-        return "ok"
+        same = gw.tree(self.project, sha) == self.st["staged"]
+        self.st.update(finalized=sha, checked=sha if same else None, final_files=[n for n in names if n and n in self.st["final_files"]])
+        return "ok" if same else "changed"  # by a commit hook, after the checks
 
     def _undo_finalize(self, message: str) -> None:
         patch = self.log("result.patch")
