@@ -14,7 +14,7 @@ The loop SHALL record for every agent call and check: item, kind of step, model 
 - **THEN** it shows tokens, working time and rounds per item and per kind of step
 
 ### Requirement: Status file
-The loop SHALL write `status.json` whenever its state changes and at least once a minute while running. It SHALL hold a schema version, the time of writing, and what needs the person, runs now, comes next, is done and is waiting. A reader SHALL never see a half-written file.
+The loop SHALL write `status.json` whenever its state changes and at least once a minute while running. It SHALL hold a schema version, the time of writing, and what needs the person, runs now, comes next, is done and is waiting. A reader SHALL never see a half-written file, and a program that keeps the file open SHALL NOT stop the loop.
 
 #### Scenario: Waiting for a usage limit
 - **WHEN** the loop waits for a limit to reset

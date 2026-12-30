@@ -109,7 +109,7 @@ def status(engine, running: bool) -> dict:
 
 def write_all(engine, data: dict) -> None:
     _write_status(engine, data)
-    lc.write_text_atomic(lc.state_dir(engine.project) / "REPORT.md", report_text(engine, data))
+    _view(engine, "REPORT.md", report_text(engine, data))
 
 
 def beat(engine) -> None:
@@ -118,11 +118,18 @@ def beat(engine) -> None:
     _write_status(engine, engine.told)
 
 
+def _view(engine, name: str, text: str) -> None:
+    """On Windows a program that holds the file open blocks this. That stops no work: the next write brings it up to date."""
+    try:
+        lc.write_text_atomic(lc.state_dir(engine.project) / name, text)
+    except PermissionError as exc:
+        lc.journal(engine.project, "view_not_written", file=name, error=str(exc))
+
+
 def _write_status(engine, data: dict) -> None:
-    folder = lc.state_dir(engine.project)
-    lc.write_json_atomic(folder / "status.json", data)
+    _view(engine, "status.json", json.dumps(data, indent=2, ensure_ascii=False))
     embedded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", " ").replace("\u2029", " ")
-    lc.write_text_atomic(folder / "dashboard.html", TEMPLATE.read_text(encoding="utf-8").replace("__STATUS__", embedded))
+    _view(engine, "dashboard.html", TEMPLATE.read_text(encoding="utf-8").replace("__STATUS__", embedded))
 
 
 # --------------------------------------------------------------------------- reports

@@ -398,6 +398,23 @@ class Telling(Command):
             t.join()
         self.assertEqual(bad, [])
 
+    def test_a_view_that_cannot_be_written_stops_nothing(self):
+        """Another program can keep a file open for longer than any wait, on Windows."""
+        real, views, held = os.replace, ("status.json", "dashboard.html"), [True]
+
+        def replace(src, dst):
+            if held[0] and Path(dst).name in views:
+                raise PermissionError(13, "in use", str(dst))
+            return real(src, dst)
+
+        with mock.patch.object(lc.os, "replace", replace), mock.patch.object(lc.time, "sleep"):
+            self.assertEqual(self.loop(), 0, self.e.message)
+            self.done()
+            held[0] = False
+            self.e.report(False)
+        self.assertEqual(self.status()["state"], "stopped")
+        self.assertEqual(list((self.p / ".autoloop").glob("*.tmp")), [])
+
     def test_dashboard_shows_markup_as_text(self):
         self.put("openspec/changes/one/proposal.md", "# </script><script>alert(1)</script>\n")
         self.save("nasty")
