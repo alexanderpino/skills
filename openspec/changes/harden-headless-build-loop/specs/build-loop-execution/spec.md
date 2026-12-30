@@ -50,12 +50,20 @@ A task marked for the loop or for the person SHALL NOT be given to a builder, an
 
 #### Scenario: Task for the person
 - **WHEN** group 1 of 2 is finished except for a task marked `[person]`
-- **THEN** an inbox entry is made, and group 2 is built
+- **THEN** group 2 is built, and after the review an inbox entry names the task, the branch, the commit and the worktree
 - **AND** the item is not finalized until the person closes the task
 
 #### Scenario: Person finds a fault
 - **WHEN** the person rejects a task marked for them with a reason
-- **THEN** a fix round starts with that reason
+- **THEN** a fix round starts with that reason, and after it a new entry asks for the same task
+
+#### Scenario: Nothing to close
+- **WHEN** the person closes a task for which no entry is open
+- **THEN** the command exits with an error and nothing changes
+
+#### Scenario: Loop task changes a file
+- **WHEN** the command of a loop task changes a tracked file
+- **THEN** the file is put back, and the report names it
 
 #### Scenario: Builder ticks a marked task
 - **WHEN** the builder ticks a task marked `[loop:bench]` or `[person]`
@@ -67,6 +75,10 @@ The loop SHALL run a framework's final commands in the configured order, then th
 #### Scenario: Index after archiving
 - **WHEN** the final commands are an archive command and a command that writes an index
 - **THEN** one commit holds both results
+
+#### Scenario: Marked tasks and archiving
+- **WHEN** an item has a finished loop task and its final command moves the task list
+- **THEN** the moved task list has that task ticked
 
 #### Scenario: Check after the final commands fails
 - **WHEN** a validator marked for finalizing fails

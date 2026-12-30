@@ -125,6 +125,22 @@ When integration commands are configured, the loop SHALL run them after an item 
 - **WHEN** the command that refreshes the base fails without a connection
 - **THEN** the loop waits, and the integration commands do not run
 
+#### Scenario: Merge reported as a failure
+- **WHEN** a command merges the item and then exits with an error
+- **THEN** the item is integrated
+
+#### Scenario: Merge taken out again
+- **WHEN** the item was merged and somebody reverted that merge before the loop looked
+- **THEN** the item is parked, and is neither merged again nor counted as integrated
+
+#### Scenario: Base moves during the commands
+- **WHEN** the merged result differs from the checked one because the base moved meanwhile
+- **THEN** the item is integrated, and the inbox names both commits
+
+#### Scenario: Unsafe settings
+- **WHEN** integration is configured without a critic, without a refresh command, with a base that is checked out, or with a script that a builder may write
+- **THEN** `autoloop check` exits with an error that names the setting
+
 #### Scenario: Integration fails
 - **WHEN** a command fails with output that matches no pattern for temporary failures
 - **THEN** the item is parked with that output
@@ -145,8 +161,24 @@ When the base has moved since an item was checked, the loop SHALL merge it into 
 - **THEN** the item is parked, its branch is unchanged, and the message names the files
 
 #### Scenario: Base moves after finalizing
-- **WHEN** the base moves after the final commit and before the first integration command
-- **THEN** the checks run on the combined code, and the item is finalized again with one final commit
+- **WHEN** the base moves after the final commit, before or between attempts to integrate
+- **THEN** it is merged on top, the checks run on the combined code, and the final commands do not run again
+
+#### Scenario: Push rejected once
+- **WHEN** an integration command fails because the remote moved, and the person retries the parked item
+- **THEN** the moved base is merged and checked, and the item is integrated
+
+#### Scenario: Stopped while merging the base
+- **WHEN** the loop is killed during or right after merging a moved base
+- **THEN** the restart leaves no half merge behind, and the checks run before anything is integrated
+
+#### Scenario: Branch changed by hand
+- **WHEN** the person adds a commit to the branch of a parked item that was already checked, and retries it
+- **THEN** the checks and the review run before the item is finalized or integrated
+
+#### Scenario: Base that keeps moving
+- **WHEN** the base has moved after each of the configured number of merges
+- **THEN** the item is parked, and a retry starts counting again
 
 ### Requirement: Clean up without losing work
 The loop SHALL remove its own temporary files after each step and an item's worktree when the item is done, unless the project chooses to keep it longer. It SHALL NOT remove a worktree in which a tracked file is changed or an unknown file is left, delete a branch, or remove anything that it did not create or was not configured to remove.

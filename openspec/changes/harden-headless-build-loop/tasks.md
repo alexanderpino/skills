@@ -1,6 +1,6 @@
 # Tasks
 
-Every behaviour starts with a test that fails for the right reason. Tests use fake agents and temporary git repositories; none calls a model or the network.
+Every behaviour starts with a test that fails for the right reason. Tests use fake agents and temporary git repositories; none calls a model or the network; checks with a real model are named as done by hand.
 
 ## 1. Import
 
@@ -25,22 +25,22 @@ Every behaviour starts with a test that fails for the right reason. Tests use fa
 
 - [ ] 4.1 Create a worktree and branch per item, with a configurable root and branch name, with setup commands, the check that the plan is in the starting commit, and the refusal without git; verify that an untidy checkout is unchanged after a run, a project's own folder convention, and two items with one branch name
 - [ ] 4.2 Commit after a passed check with files staged by name and the step trailer, and move strays aside before the final checks; verify the stray over two rounds, the file made by setup, a restored tracked file, a source file that git ignores, the generated and protected file, the refusing hook, a file name with spaces and non-ASCII characters, and a kill between commit and save
-- [ ] 4.3 Start dependent items from an unmerged dependency and recognise merges; verify one, two separate and two nested branches, a squash merge, one after which the base changed the same lines, a deleted branch and `integrated`
+- [ ] 4.3 Start dependent items from an unmerged dependency and recognise merges; verify one, two separate and two nested branches, a squash merge, one after which the base changed the same lines, one with repeated lines, one that was reverted, a stack on a squashed dependency, a deleted branch and `integrated`
 - [ ] 4.4 Finalize with one or more commands, their own paths, the validators marked for it and one commit; verify a kill between two commands and between `openspec archive` and the commit, a failing validator followed by a retry, and a command that touches code
 - [ ] 4.5 Clean up what the loop made, as in design D11: temporary folders, worktrees, logs and pending removals, and add `clean`; verify a failed step, a kill during a removal, a file in use, a setup file, a submodule, a link and a Windows junction, a parked item with and without changes, one that is kept until the merge, one that waits for the person, and that nothing outside the loop's own folders is touched
 - [ ] 4.6 Bring a corrected plan into a parked item on `--retry`, and give `--fresh` a new branch; verify a retry without a new plan, a plan changed in two places, kept and dropped ticks, the voided approval, and an unchanged old branch
 - [ ] 4.7 Run the project's cleanup commands with the project and item names, and warn about Docker's disk file; verify the order, a failing command and the warning with a fake file
-- [ ] 4.8 Add `integrate` as in design D12, with `refresh` and the check for the merge; verify with a local bare repository as the remote: a squash merge, a merge commit, success without a merge, a failure, a lost connection, a failing refresh, a kill after the merge, a dependent item, and five items with a limit of three
-- [ ] 4.9 Add `sync` for a moved base; verify a clean merge that breaks a test, a conflict, a base that moves after finalizing, one that moves after the first command, and a base that keeps moving
+- [ ] 4.8 Add `integrate` as in design D12, with `refresh` and the check for the merge; verify with a local bare repository as the remote: a squash merge, a merge commit, success without a merge, a failure, a lost connection, a failing refresh, a merge followed by an error, a push rejected once and then a retry, a kill after the merge, a dependent item, and five items with a limit of three
+- [ ] 4.9 Add `sync` for a moved base; verify a clean merge that breaks a test, a conflict, a base that moves after finalizing and between two attempts, a base that keeps moving, a commit added by hand, a kill during and after the merge, and that a large foreign change reaches no critic
 
 ## 5. Rounds
 
 - [ ] 5.1 Limit a round to one group and compare the plan's files with `HEAD`; verify three groups, no headings, a shared checklist, and a task that is deleted, reworded, moved or ticked outside the group
 - [ ] 5.2 Start every call fresh and add `leave_note` and the handover; verify the builder's arguments and prompt, the length limit, and that no critic prompt holds a note
-- [ ] 5.3 Apply the policy through a hook as well; verify the arguments with the fake agent, with a hook that crashes and one that hangs, with a project hook that answers `ask` and one that answers `deny`, with `grep`, `ToolSearch`, `git diff --output`, `rg --pre`, `find -delete`, a read outside the project, protected names in other spelling, and once by hand with real Claude calls: a conflicting allow rule, and a project hook that asks
+- [ ] 5.3 Apply the policy through a hook as well; verify the arguments with the fake agent, with a hook that crashes and one that hangs, with a project hook that answers `ask` one that answers `deny` and one that answers `defer`, with `grep`, `ToolSearch`, `git diff --output`, `rg --pre`, `find -delete`, a read outside the project, protected names in other spelling, and once by hand with real Claude calls: a conflicting allow rule, and a project hook that asks
 - [ ] 5.4 Order the checks, stop at the first failure and add the end-of-item mark; verify that no validator starts while tasks are open
 - [ ] 5.5 Read the markers for the loop and the person, and leave those tasks out of the builder's list; verify a group with only marked tasks, a tick by the builder, a marker in the middle of a sentence, and that OpenSpec still accepts the list
-- [ ] 5.6 Run loop tasks before the review and file person tasks, with `close` and `reject`; verify an unknown command name, a failing command, a rerun after a fix, a later group that goes on, a rejection, and that plan text is never run
+- [ ] 5.6 Run loop tasks before the review and file person tasks, with `close` and `reject`; verify an unknown command name, a failing command, a rerun after a fix, a command that changes a tracked file, a later group that goes on, a rejection with its new entry, a close without an entry, and that plan text is never run
 
 ## 6. Review and approval
 

@@ -57,7 +57,7 @@ After a fix, a critic SHALL receive its open findings and the changes since the 
 
 #### Scenario: Moved base merged in
 - **WHEN** the loop merges a moved base into the item's branch after a review, and the item's own changes stay the same in all files but one
-- **THEN** the critics receive only that file again
+- **THEN** the critics receive only that file again, and nothing of what others changed in the base
 
 #### Scenario: Finding resolved in one of two parts
 - **WHEN** a later review has two parts, the first reports the finding as resolved and the second does not mention it
@@ -157,6 +157,10 @@ The loop's permission policy SHALL apply to every tool call of a builder, includ
 #### Scenario: Project hook refuses
 - **WHEN** the loop's policy allows a command and a hook of the project answers `deny`
 - **THEN** the command does not run
+
+#### Scenario: Project hook ends the call
+- **WHEN** a hook of the project answers `defer` and the builder's session ends
+- **THEN** it counts as a round, and the inbox names the command
 
 #### Scenario: Policy check breaks
 - **WHEN** the policy check crashes or gives no answer in time
