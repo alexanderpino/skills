@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import TASKS, Killed, LoopCase, gw, result
+from helpers import AUTOCRLF, TASKS, Killed, LoopCase, gw, result
 
 
 class Integrating(LoopCase):
@@ -22,8 +22,8 @@ class Integrating(LoopCase):
         self.g("remote", "add", "origin", str(self.remote))
         self.g("fetch", "-q", "origin")
         self.other = self.top / "other"
-        self.g("clone", "-q", str(self.remote), str(self.other))
-        for k, v in (("user.name", "o"), ("user.email", "o@example.org"), ("core.autocrlf", "false")):
+        self.g("clone", "-q", "-c", f"core.autocrlf={AUTOCRLF}", str(self.remote), str(self.other))
+        for k, v in (("user.name", "o"), ("user.email", "o@example.org")):
             self.g("config", k, v, cwd=self.other)
         self.configure(workspace={"base": "origin/main"}, integrate={"refresh": "fetch", "commands": ["ship {branch}"], "wait_patterns": ["no route"]})
 

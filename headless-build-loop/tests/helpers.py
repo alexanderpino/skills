@@ -22,6 +22,7 @@ import gitwork as gw  # noqa: E402, F401
 import loopcore as lc  # noqa: E402
 import plans as pl  # noqa: E402
 
+AUTOCRLF = os.environ.get("TEST_AUTOCRLF", "false")  # true is what Git for Windows installs
 TASKS = "## 1. First\n- [ ] 1.1 write a\n"
 TWO = TASKS + "## 2. Second\n- [ ] 2.1 write b\n"
 
@@ -64,7 +65,7 @@ class LoopCase(unittest.TestCase):
         repo = Path(cls.model.name)
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
         with open(repo / ".git/config", "a") as fh:
-            fh.write("[user]\nemail = t@example.org\nname = t\n[core]\nautocrlf = false\n[commit]\ngpgsign = false\n")
+            fh.write("[user]\nemail = t@example.org\nname = t\n[core]\nautocrlf = " + AUTOCRLF + "\n[commit]\ngpgsign = false\n")
 
     def setUp(self):
         for name in [k for k in vars(self) if k.startswith("on_")]:  # a test may start over
@@ -156,6 +157,8 @@ class LoopCase(unittest.TestCase):
         name = call["argv"][1]
         old = call["cwd"] / "openspec/changes" / name
         new = call["cwd"] / "openspec/changes/archive" / f"2026-01-01-{name}"
+        if new.exists():  # as openspec does
+            return result(1, "", f"Archive '{new.name}' already exists.")
         new.parent.mkdir(parents=True, exist_ok=True)
         os.replace(old, new)
 

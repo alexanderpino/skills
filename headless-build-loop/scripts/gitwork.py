@@ -162,6 +162,10 @@ def move_aside(wt: Path, paths: list[str], to: Path) -> None:
         if target.exists():
             target.unlink()
         shutil.move(str(wt / p), str(target))
+        for folder in (wt / p).parents:  # a command that finds its target folder there may refuse to run
+            if folder == wt or any(folder.iterdir()):
+                break
+            folder.rmdir()
 
 
 def back_to_head(wt: Path, aside: Path, from_setup: set[str] = frozenset()) -> None:
