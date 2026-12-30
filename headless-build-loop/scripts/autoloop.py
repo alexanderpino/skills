@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.5"]
+# ///
 """headless-build-loop orchestrator.
 
 Takes a roadmap of work items from any plan form (OpenSpec, Spec Kit, user stories,

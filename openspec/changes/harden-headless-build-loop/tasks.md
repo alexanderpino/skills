@@ -6,7 +6,7 @@ Every behaviour starts with a test that fails for the right reason. Tests use fa
 
 - [x] 1.1 Wait until the clarified rule 5 is on `main`; verify that the linter accepts modules without `--help` beside an entry point
 - [x] 1.2 Import the present files unchanged into `headless-build-loop/` in one commit; verify with a file-by-file hash comparison against the source
-- [ ] 1.3 Pin PyYAML in the script header; verify that `uv run --script headless-build-loop/scripts/autoloop.py --help` exits 0 with a Python that lacks PyYAML
+- [x] 1.3 Pin PyYAML in the script header; verify that `uv run --script headless-build-loop/scripts/autoloop.py` runs `--help`, `init` and `check` with a Python that lacks PyYAML
 
 ## 2. Processes on every system
 

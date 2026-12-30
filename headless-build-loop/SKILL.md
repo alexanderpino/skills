@@ -27,9 +27,10 @@ person. Read `references/roles.md` before tuning advisors, validators or critics
 
 ## Steps
 
-1. **Set up.** In the project root run `python3 <skill>/scripts/autoloop.py init`. It writes
-   `autoloop.yaml` and adds `.autoloop/` to `.gitignore`. Requires Python 3.10+, PyYAML,
-   and a signed-in `claude` (`claude auth status`).
+1. **Set up.** In the project root run `uv run --script <skill>/scripts/autoloop.py init`; every
+   `autoloop.py` command below starts the same way. It writes
+   `autoloop.yaml` and adds `.autoloop/` to `.gitignore`. Requires `uv`, which
+   fetches the pinned PyYAML, and a signed-in `claude` (`claude auth status`).
 2. **Describe the work** in `plans:`. Pick the source type per plan form; see
    `references/plans.md` for what each parser reads and how it decides "complete".
    Put cross-plan order and dependencies in `roadmap:`.
@@ -77,7 +78,7 @@ person. Read `references/roles.md` before tuning advisors, validators or critics
 - `scripts/loopcore.py` - config, policy, inbox, journal, snapshots
 - `templates/autoloop.yaml` - annotated starting config
 - `templates/dashboard.html` - the run dashboard's page (`references/dashboard.md`)
-- `tests/test_loop.py` - offline self-test with fake builder and critics: `python3 tests/test_loop.py`
+- `tests/test_loop.py` - offline self-test with fake builder and critics: `uv run --script tests/test_loop.py`
 
 State lives in `.autoloop/`: `state.json`, `journal.jsonl` (every permission decision, question,
 round), `inbox/`, and `items/<item>/round-N/` with the builder prompt, stream log, advice,

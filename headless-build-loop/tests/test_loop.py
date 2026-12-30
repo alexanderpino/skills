@@ -1,11 +1,16 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.5"]
+# ///
 """Self-test for headless-build-loop. Runs fully offline with fake builder/critics.
 
-    python3 tests/test_loop.py      (or: python3 scripts/autoloop.py selftest is not needed)
+    uv run --script tests/test_loop.py
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -369,6 +374,15 @@ class TestPlans(unittest.TestCase):
         items = pl.discover(self.p, self.cfg([{"type": "stories", "file": "b.md"}]))
         out = pl.order(items, {}, finished={"openspec/gone-change"})
         self.assertEqual(out[0].depends_on, ["openspec/gone-change"])
+
+
+class TestDependencies(unittest.TestCase):
+    def test_entry_point_and_tests_pin_the_same_version(self):
+        def pins(path: Path) -> list[str]:
+            return re.findall(r"^# dependencies = (.*)$", path.read_text(encoding="utf-8"), re.M)
+
+        self.assertEqual(pins(SCRIPTS / "autoloop.py"), pins(Path(__file__)))
+        self.assertRegex(pins(SCRIPTS / "autoloop.py")[0], r'^\["PyYAML==[\d.]+"\]$')
 
 
 class TestCriticParsing(unittest.TestCase):

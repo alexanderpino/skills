@@ -80,7 +80,7 @@ def load_config(project: Path) -> dict:
     if not path.exists():
         raise SystemExit(f"{path} not found - run `autoloop.py init` first")
     if yaml is None:
-        raise SystemExit("PyYAML is required: pip install pyyaml")
+        raise SystemExit("PyYAML is required: start the loop with `uv run --script autoloop.py`")
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise SystemExit(f"{path} must contain a mapping")
