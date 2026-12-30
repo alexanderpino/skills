@@ -12,6 +12,7 @@ PERSON_ERRORS = {"authentication_failed", "oauth_org_not_allowed", "account_on_h
 MODEL_IN_LIMIT = re.compile(r"opus|sonnet|haiku|fable", re.I)
 MIN_PAUSE_S = 60
 MAX_PAUSE_S = 30 * 60
+DEFERRED = "a hook of the project put off the call"
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,9 @@ def classify(res: dict, wait_patterns=(), person_patterns=()) -> Failure | None:
 
 def _claude(res: dict, evs: list[dict]) -> Failure | None:
     result = next((e for e in reversed(evs) if e["type"] == "result"), None)
+    if result and result.get("stop_reason") == "tool_deferred":  # by a hook of the project; nobody will resume it
+        call = result.get("deferred_tool_use") or {}
+        return Failure(WORK, f"{DEFERRED} {call.get('name')} {json.dumps(call.get('input'), ensure_ascii=False)[:300]}")
     if result and not result.get("is_error") and res["code"] == 0:
         return None
     subtype = str((result or {}).get("subtype") or "")

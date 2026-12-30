@@ -1,7 +1,6 @@
 """The loop: which item goes on, one step at a time, with everything saved around each step."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import secrets
@@ -16,6 +15,7 @@ import loopcore as lc
 import plans as pl
 import procs
 import reporting
+import review as rv
 import steps
 from work import Park, StopRun, Waiting, Work, text_hash
 from workspace import Workspace
@@ -108,8 +108,8 @@ def apply_request(state: dict, inbox: lc.Inbox, req: dict) -> str:
     if what == "retry":
         if st["status"] != "parked":
             raise ValueError(f"{name} is not parked")
-        retry(st)
         inbox.close(st["ask_id"], "retried")
+        retry(st)
         if req.get("why"):
             st["feedback"] = f"The person says: {req['why']}\n{st['feedback']}"
         return f"{name}: goes on"
@@ -143,6 +143,7 @@ class Engine:
         self.now_doing: dict | None = None
         self.message = ""
         self.docker = None
+        self.told: dict | None = None
         self._merged_seen: dict = {}
         self._config_text = self._read_config()
         self.config_hash = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -270,9 +271,16 @@ class Engine:
     # --- choosing
 
     def roles(self, st: dict) -> list[tuple[str, str | None]]:
-        """The providers that the item's next step certainly calls."""
-        b = self.cfg["builder"]
-        return [(b["provider"], cf.model_of(b))] if st["step"] in ("prepare", "revise", "build", "fix") else []
+        """The providers that the item's next step calls."""
+        step, kind = st["step"], "plan" if st["step"] == "approve_plan" else "code"
+        if step in ("prepare", "revise", "build", "fix"):
+            agents = [self.cfg["builder"]]
+        elif step == "review" or (step == "approve_plan" and self.cfg["approval"]["plan"] == "critic"):
+            level = (st["levels"].get(kind) or {}).get("level", "normal")
+            agents = rv.choose(self.cfg["critics"], self.cfg["review"]["levels"][level]) or []
+        else:
+            agents = []
+        return [(a["provider"], cf.model_of(a)) for a in agents]
 
     def waits_until(self, st: dict, now: float) -> float | None:
         times = [self.state["waits"][s]["until"] for s in st["waits_on"] if s in self.state["waits"]]
@@ -290,7 +298,8 @@ class Engine:
                 continue
             until = self.waits_until(st, now)
             if until:
-                st["status"] = "waiting"
+                st.update(status="waiting", waits_on=st["waits_on"] or [
+                    s for s in self.state["waits"] if any(fl.blocks(s, p, m) for p, m in self.roles(st))])
                 continue
             if st["status"] == "waiting":
                 st.update(status="active", waits_on=[])
@@ -363,7 +372,7 @@ class Engine:
             has_open_group=not st["finalized"] and work.tasks().current() is not None,
             fixing=st["mode"] == "fix", prepares_left=st["prepares"] < 2,
             revises_left=st["plan_reviews"] < self.cfg["approval"]["max_rounds"],
-            rounds_left=st["rounds"] < r["max"], fixes_left=st["fixes"] < r["max_fix"], review_errors_left=False,
+            rounds_left=st["rounds"] < r["max"], fixes_left=st["fixes"] < r["max_fix"],
             stalled=st["stall"] >= r["stall_after"] and not st["stuck"], integrates=bool(self.cfg["integrate"]),
             finalized=bool(st["finalized"]))
         nxt, reason = steps.after(done, outcome, facts)
@@ -570,15 +579,17 @@ class Engine:
     # --- telling
 
     def report(self, running: bool = True) -> None:
+        """Only from the main thread: the heartbeat must not read a state that is being changed."""
         with self.lock:
-            reporting.write_all(self, running)
+            self.told = reporting.status(self, running)
+            reporting.write_all(self, self.told)
 
     def _heartbeat(self, end: threading.Event) -> None:
         while not end.wait(30):
             try:
-                self.report()
-            except (OSError, RuntimeError):
+                with self.lock:
+                    if self.told:
+                        reporting.beat(self)
+            except OSError:
                 continue  # the next beat tries again
 
-    def snapshot(self) -> dict:
-        return copy.deepcopy(self.state)

@@ -31,6 +31,19 @@ class Approval(LoopCase):
         self.done("one")
         self.assertEqual([q["item"] for q in self.inbox("approval")], ["openspec/three", "openspec/two"])
 
+    def test_request_for_approval_is_never_lost(self):
+        self.configure(approval={"plan": "ask"})
+        only = {"openspec/one"}
+        self.loop(only=only)
+        self.ask("retry")
+        self.loop(only=only)
+        self.assertEqual(len(self.inbox("approval")), 1, "closed by the retry, so asked again")
+        self.ask("reject", why="no")
+        self.on_claude = lambda call: claude()  # changes nothing
+        self.loop(only=only)
+        self.assertEqual(self.st()["reason"], "approval")
+        self.assertEqual(len(self.inbox("approval")), 1)
+
     def test_approval_during_a_run(self):
         self.configure(approval={"plan": "ask"})
         self.assertEqual(self.loop(), 3)
@@ -172,6 +185,25 @@ class Approval(LoopCase):
         self.assertIn("next run", self.inbox("note")[0]["text"])
 
 
+    def test_critics_that_must_wait_hold_other_items_too(self):
+        self.configure(critics=[{"name": "crit", "provider": "acme", "focus": "x", "command": ["critic"], "wait_patterns": ["busy"]}])
+        times = []
+
+        def critic(call):
+            times.append(self.time)
+            return result(1, "", "busy") if len(times) < 3 else verdict()
+
+        def pause():
+            waiting = {w["item"]: w["for"] for w in json.loads((self.p / ".autoloop/status.json").read_text(encoding="utf-8"))["waiting"]}
+            if len(waiting) == 2:
+                seen.append(waiting)
+
+        self.on_critic, self.on_pause, seen = critic, pause, []
+        self.assertEqual(self.loop(), 0)
+        self.assertGreater(times[1] - times[0], 30, "the second item does not try the same provider meanwhile")
+        self.assertEqual(seen[0], {"openspec/one": "acme", "openspec/two": "acme"})
+
+
 class PlanFiles(LoopCase):
     CHANGES = {"one": None}
 
@@ -266,6 +298,14 @@ class Reviews(LoopCase):
         self.assertEqual([int(k) for k, _ in parts], [1, 2, *range(2, n + 1)])
         self.assertTrue(all("src/big.py: +150" in p for p in self.prompts("critic")))
 
+    def test_critic_that_raises_the_level_is_not_asked_twice(self):
+        self.configure(critics=[{"name": n, "provider": n, "focus": "x", "command": [n]} for n in ("aa", "bb")], review={"levels": {"heavy": {"critics": 2}}})
+        self.on_aa = lambda call: verdict(("high", "leak"), raise_to="heavy") if call["n"] == 1 else verdict(earlier=[("aa-1", "resolved")])
+        self.on_bb = lambda call: verdict()
+        self.assertEqual(self.loop(), 0)
+        n = [x for x in self.names() if x in ("aa", "bb", "claude")]
+        self.assertEqual(n[:4], ["claude", "aa", "bb", "claude"])
+
     def test_code_heavier_than_the_plan(self):
         self.configure(approval={"plan": "critic"}, critics=[{"name": n, "provider": n, "focus": "x", "command": [n]} for n in ("aa", "bb")],
                        review={"levels": {"heavy": {"critics": 2, "distinct_providers": True}}, "rules": [{"level": "heavy", "paths": ["src/a.py"]}]})
@@ -343,6 +383,15 @@ class Marked(LoopCase):
         self.ask("reject", task="2.2", why="too loud")
         self.assertEqual(self.loop(), 3)
         self.assertEqual(["listen" in q["text"] for q in self.inbox("person_task")], [True])
+
+    def test_open_task_points_at_the_fixed_commit(self):
+        self.put(PLAN, MARKED.replace("[loop:bench] compare", "[person] listen"))
+        self.save("two for the person")
+        self.loop()
+        self.ask("reject", task="1.2", why="x")
+        self.loop()
+        head = self.g("rev-parse", "--short=10", "autoloop/one")
+        self.assertEqual([head in q["text"] for q in self.inbox("person_task")], [True, True])
 
     def test_failing_loop_task_starts_a_fix(self):
         self.on_bench = lambda call: result(1, "slower!") if call["n"] == 1 else "ok"
@@ -436,6 +485,35 @@ class Dependencies(LoopCase):
 
     def deps(self, **kw):
         self.configure(roadmap={"depends_on": kw})
+
+    def test_plan_missing_from_the_dependency(self):
+        self.deps(c=["a"])
+        self.loop(only={"openspec/a"})
+        self.change("late", TASKS)
+        self.save("a plan that the branch of a does not have")
+        self.deps(late=["a"], c=["b"])
+        self.assertEqual(self.loop(only={"openspec/late"}), 3)
+        self.assertIn("autoloop/a, from which it starts, does not hold its plan openspec/changes/late", self.st("late")["blocked"])
+        self.g("merge", "-q", "autoloop/a")
+        self.assertEqual(self.loop(only={"openspec/late"}), 0)
+
+    def test_open_item_goes_on_at_the_limit(self):
+        self.configure(limits={"max_open_items": 1})
+        self.on_critic = lambda call: verdict(("high", "x")) if call["n"] == 1 else verdict(earlier=[("crit-1", "resolved")])
+        self.assertEqual(self.loop(), 3)
+        self.done("a")
+        self.assertIn("fix = ", self.g("show", "autoloop/a:src/fix.py"))
+        self.assertIsNone(self.st("b")["branch"])
+
+    def test_own_folder_and_branch_names(self):
+        self.configure(workspace={"root": str(self.top / "trees"), "branch": "work/{kind}/{name}"})
+        seen = []
+        self.on_run_tests = lambda call: seen.append(call["cwd"])
+        self.assertEqual(self.loop(only={"openspec/a"}), 0)
+        self.assertEqual(seen[0], self.top / "trees/work/openspec/a")
+        self.assertEqual(self.st("a")["branch"], "work/openspec/a")
+        self.assertTrue((self.top / "trees").exists(), "the person's own folder stays")
+        self.assertEqual(list((self.top / "trees").iterdir()), [])
 
     def test_one_unmerged_dependency(self):
         self.deps(b=["a"], c=["b"])

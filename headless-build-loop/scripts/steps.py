@@ -28,8 +28,6 @@ class Facts:
     revises_left: bool = True
     rounds_left: bool = True        # in the current group
     fixes_left: bool = True
-    review_errors_left: bool = True
-    syncs_left: bool = True
     stalled: bool = False
     integrates: bool = False        # the project configured `integrate`
     finalized: bool = False         # the plan may be archived, so a builder can no longer fix anything
@@ -51,7 +49,7 @@ def after(step: str, outcome: str, f: Facts) -> tuple[str, str | None]:
         if outcome == "ask":
             return PARK, "approval"
         if outcome == "error":
-            return ("approve_plan", None) if f.review_errors_left else (PARK, "critic_errors")
+            return PARK, "critic_errors"
         if outcome == "rejected":            # by the person, who may do so as often as they like
             return "revise", None
         return ("revise", None) if f.revises_left else (PARK, "plan_not_approved")
@@ -73,7 +71,7 @@ def after(step: str, outcome: str, f: Facts) -> tuple[str, str | None]:
         if outcome == "ok":
             return "person_tasks", None
         if outcome == "error":
-            return ("review", None) if f.review_errors_left else (PARK, "critic_errors")
+            return PARK, "critic_errors"
         return _fix(f)
     if step == "person_tasks":
         if outcome == "open":
@@ -87,7 +85,7 @@ def after(step: str, outcome: str, f: Facts) -> tuple[str, str | None]:
         if outcome == "unmoved":
             return "finalize", None
         if outcome == "merged":
-            return ("final_checks", None) if f.syncs_left else (PARK, "base_keeps_moving")
+            return "final_checks", None
         return PARK, "conflict"
     if step == "finalize":
         if outcome != "ok":

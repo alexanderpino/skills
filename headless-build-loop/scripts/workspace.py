@@ -100,9 +100,10 @@ class Workspace:
             state["removals"].remove(entry)
 
     def _empty_parents(self, path: Path) -> None:
-        top = self.root if self.cfg["workspace"]["root"] else self.root.parent  # the default root is the loop's own
+        """The folders that made up the branch's name. The default root is the loop's own, another one is the person's."""
+        top = self.root if self.cfg["workspace"]["root"] else self.root.parent.parent
         for p in path.parents:
-            if top not in (p, *p.parents):
+            if top not in p.parents:
                 return
             try:
                 p.rmdir()

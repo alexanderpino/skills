@@ -174,6 +174,22 @@ class Integrating(LoopCase):
         tests = [i for i, n in enumerate(self.names()) if n == "run-tests"]
         self.assertGreater(tests[-1], self.names().index("ship"))
 
+    def test_final_command_that_changes_nothing(self):
+        self.configure(frameworks={"openspec": {"finalize": "nothing"}})
+        usual = self.on_ship
+
+        def ship(call):
+            if call["n"] == 1:
+                self.push_other("src/z.py", "z\n")
+                return result(1, "", "rejected")
+            return usual(call)
+
+        self.on_ship = ship
+        self.loop()
+        self.assertEqual(self.st()["final_files"], [], "the last commit was the builder's")
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+
     def test_check_that_fails_after_finalizing(self):
         self.on_ship = lambda call: self.push_other() or result(1, "", "rejected")
         self.on_run_tests = lambda call: result(1, "broken") if (call["cwd"] / "other.txt").exists() else None

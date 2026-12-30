@@ -37,8 +37,7 @@ TABLE = [
     ("approve_plan", "refused", {}, "revise"),
     ("approve_plan", "refused", {"revises_left": False}, "plan_not_approved"),
     ("approve_plan", "rejected", {"revises_left": False}, "revise"),
-    ("approve_plan", "error", {}, "approve_plan"),
-    ("approve_plan", "error", {"review_errors_left": False}, "critic_errors"),
+    ("approve_plan", "error", {}, "critic_errors"),
     ("revise", "ok", {}, "approve_plan"),
     ("revise", "failed", {}, "revise_failed"),
     ("build", "ok", {}, "check"),
@@ -67,15 +66,13 @@ TABLE = [
     ("review", "ok", {}, "person_tasks"),
     ("review", "findings", {}, "fix"),
     ("review", "findings", {"fixes_left": False}, "max_fixes"),
-    ("review", "error", {}, "review"),
-    ("review", "error", {"review_errors_left": False}, "critic_errors"),
+    ("review", "error", {}, "critic_errors"),
     ("person_tasks", "ok", {}, "finalize"),
     ("person_tasks", "ok", {"integrates": True}, "sync"),
     ("person_tasks", "open", {}, "person_task"),
     ("person_tasks", "rejected", {"fixes_left": False}, "fix"),
     ("sync", "unmoved", {"integrates": True}, "finalize"),
     ("sync", "merged", {"integrates": True}, "final_checks"),
-    ("sync", "merged", {"syncs_left": False}, "base_keeps_moving"),
     ("sync", "conflict", {}, "conflict"),
     ("sync", "changed", {"finalized": True}, "final_checks"),
     ("finalize", "changed", {}, "final_checks"),
@@ -113,12 +110,11 @@ class StepTests(unittest.TestCase):
 
     def test_used_up_limits_end_every_loop(self):
         """With every limit used up and nothing but failure, no item goes round for ever."""
-        f = Facts(prepares_left=False, revises_left=False, rounds_left=False, fixes_left=False,
-                  review_errors_left=False, syncs_left=False)
+        f = Facts(prepares_left=False, revises_left=False, rounds_left=False, fixes_left=False)
         for step, outcome in (("prepare", "failed"), ("approve_plan", "refused"), ("approve_plan", "error"),
                               ("build", "failed"), ("check", "failed"), ("commit", "failed"),
                               ("final_checks", "failed"), ("loop_tasks", "failed"), ("review", "findings"),
-                              ("review", "error"), ("sync", "merged")):
+                              ("review", "error")):
             self.assertEqual(after(step, outcome, f)[0], PARK, (step, outcome))
 
 

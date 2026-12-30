@@ -351,7 +351,9 @@ def _claude_version(cfg: dict) -> list[str]:
     except (OSError, subprocess.TimeoutExpired):
         return ["`claude --version` gives no answer"]
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
-    if m and tuple(map(int, m.groups())) < MIN_CLAUDE:
+    if not m:
+        return ["`claude --version` shows no version; check that Claude Code is installed and works"]
+    if tuple(map(int, m.groups())) < MIN_CLAUDE:
         return [f"Claude Code {m.group(0)} is too old: {'.'.join(map(str, MIN_CLAUDE))} or later is needed, because in an "
                 "older version a policy check that breaks lets the call through"]
     return []

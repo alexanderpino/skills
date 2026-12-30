@@ -75,6 +75,7 @@ class OneItem(LoopCase):
         self.on_run_tests = lambda call: None
         self.ask("retry", why="use the other API")
         self.assertEqual(self.loop(), 0)
+        self.assertEqual(self.inbox("parked"), [])
         self.assertIn("use the other API", self.prompts()[3])
 
     def test_same_problem_asks_the_stuck_advisor_once(self):
@@ -392,6 +393,15 @@ class Waiting(LoopCase):
         self.assertEqual(self.loop(), 3)
         self.assertEqual(len(self.calls), 1)
         self.assertIn("anthropic needs you", self.e.message)
+
+    def test_call_that_a_project_hook_defers(self):
+        usual = self.on_claude
+        self.on_claude = lambda call: claude(stop_reason="tool_deferred", deferred_tool_use={"id": "t", "name": "Bash", "input": {"command": "deploy it"}}) \
+            if call["n"] == 1 else usual(call)
+        self.assertEqual(self.loop(only={"openspec/one"}), 0)
+        self.assertEqual(self.st()["total_rounds"], 3)
+        self.assertIn("deploy it", self.inbox("permission")[0]["text"])
+        self.assertIn("deploy it", self.prompts()[1])
 
     def test_unknown_failure_is_a_round(self):
         usual = self.on_claude

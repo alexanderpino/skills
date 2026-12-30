@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from helpers import TASKS, TWO, LoopCase, cf, en, lc, limit, result, verdict
+from helpers import TASKS, TWO, LoopCase, cf, en, gw, lc, limit, result, verdict
 
 import autoloop
 import procs
@@ -55,6 +55,9 @@ class Setup(Command):
         self.put("roadmap/middle.md", "---\nneeds: b-first\n---\n")
         self.put("roadmap/b-first.md", "---\nneeds: []\n---\n")
         self.put("roadmap/no-front.md", "text\n")
+        self.put("roadmap/z-done.md", "---\nneeds: []\n---\n")
+        self.put("roadmap/shipped.md", "---\nneeds: []\n---\n")
+        self.put("openspec/changes/archive/2026-01-01-shipped/tasks.md", "- [x] a\n")
         d = json.loads(self.cli("detect"))
         self.assertEqual(d["sources"], [{"type": "openspec", "items": ["b-first", "a-last"]}])
         self.assertEqual(d["suggested"]["roadmap"]["depends_on"], {"a-last": ["b-first"]})
@@ -209,7 +212,45 @@ class Deciding(Command):
         self.yaml()
         self.put(".autoloop/state.json", '{"items": {"openspec/one": {"status": "stalled"}}}')
         self.assertIn("--fresh", str(self._refused()))
+        self.assertIn("--fresh", self.cli("check", code=2))
+        self.assertIn("--fresh", self.cli("run", code=2))
         self.assertEqual(autoloop._fresh(self.p, None), en.new_state())
+
+    def test_request_reads_the_state_only_when_it_has_the_lock(self):
+        self.yaml(approval={"plan": "ask"})
+        self.loop()
+        usual = lc.RunLock.acquire
+
+        def acquire(lock):  # the loop saves its last step just before it lets go
+            state = en.load_state(self.p)
+            state["items"]["openspec/one"]["notes"].append("LAST-STEP")
+            en.save_state(self.p, state)
+            return usual(lock)
+
+        with mock.patch.object(lc.RunLock, "acquire", acquire):
+            self.cli("approve", "one")
+        self.assertIn("LAST-STEP", self.st()["notes"])
+
+    def test_retry_of_all_leaves_what_waits_for_the_person(self):
+        self.yaml(approval={"plan": "ask"})
+        self.loop()
+        self.cli("run", "--retry", code=3)
+        self.assertEqual(len(self.inbox("approval")), 1)
+
+    def test_versions_that_are_too_old(self):
+        self.yaml(builder={"command": ["claude"]})
+        for out, code, text in (("2.1.200 (Claude Code)", 0, "too old"), ("", 1, "no version"), ("2.1.358 (Claude Code)", 0, "")):
+            real = subprocess.run
+
+            def fake(argv, *a, **k):
+                return subprocess.CompletedProcess(argv, code, out, "") if argv[-1] == "--version" and argv[0] == "claude" else real(argv, *a, **k)
+
+            with mock.patch.object(procs, "find_program", lambda n: n), mock.patch.object(cf.subprocess, "run", fake):
+                errors = cf._claude_version(self.cfg)
+            self.assertIn(text, " ".join(errors))
+            self.assertEqual(bool(errors), bool(text))
+        with mock.patch.object(gw, "version", lambda: (2, 30)):
+            self.assertIn("git", self.cli("check", code=2))
 
     def _refused(self):
         with self.assertRaises(SystemExit) as c:

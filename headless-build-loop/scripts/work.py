@@ -293,7 +293,7 @@ class Work:
         st["asked"] = now
         if mode == "ask":
             st["ask_id"] = self.e.inbox.once(
-                f"approve {st['uid']} {now}", "approval", self.item.id, st["step"],
+                f"approve {self.step_id}", "approval", self.item.id, st["step"],
                 f"Approve the plan of {self.item.id} ({len(tasks.tasks)} tasks, branch {st['branch']}): "
                 f"`autoloop.py approve {self.item.id}` or `autoloop.py reject {self.item.id} \"<why>\"`")
             return "ask"
@@ -391,6 +391,9 @@ class Work:
                                    answers=answers, interrupted=bool((st["in_flight"] or {}).get("resumed")), **kw)
         res, failure = self.ask(b, argv, prompt, "builder", phase, self.cfg["rounds"]["timeout_s"])
         self.e.inbox.consume([a["id"] for a in answers])
+        if failure and failure.reason.startswith(fl.DEFERRED):
+            self.e.inbox.once(f"{self.item.id} {failure.reason}", "permission", self.item.id, phase,
+                              f"{failure.reason}. The builder's session ended there. Change that hook if the call should run unattended.")
         note = Path(f"{log}.note.md")
         st["note"] = note.read_text(encoding="utf-8") if note.exists() else ""
         st["said"] = lc.tail(ag.answer_text(res), 1500)  # for the person only
@@ -624,12 +627,12 @@ class Work:
 
     def _review(self, kind: str, packet, facts: str, head: str) -> str:
         """Ask every critic of the level about every part it has not answered yet: ok, findings or error."""
-        st, by_name = self.st, {c["name"]: c for c in self.cfg["critics"]}
+        st, by_name, heard = self.st, {c["name"]: c for c in self.cfg["critics"]}, set()
         while True:
             recs = self._records(kind)
             packets = {n: packet(r) for n, r in recs.items()}
             for n, p in packets.items():
-                if not p.parts and rv.open_findings(recs[n], True):
+                if not p.parts and n not in heard and rv.open_findings(recs[n], True):
                     p.parts = ["(nothing changed since your last review; look at your open findings again)"]
 
             def one(name: str) -> None:
@@ -641,6 +644,7 @@ class Work:
                 for r in recs.values():
                     r.pop("failed", None)
                 return "error"
+            heard |= {n for n, p in packets.items() if p.parts}
             before = st["levels"][kind]["level"]
             for n, rec in recs.items():
                 answers = list((rec.get("pending") or {}).values())
@@ -669,11 +673,13 @@ class Work:
             self.e.decide(self, "level_request_ignored", of=kind, critic=critic, asked=level, level=now)
 
     def _ask_critic(self, critic: dict, kind: str, packet: rv.Packet, rec: dict, facts: str) -> None:
-        pending, errors = rec.setdefault("pending", {}), rec.setdefault("errors", {})
+        with self.e.lock:
+            pending, errors = rec.setdefault("pending", {}), rec.setdefault("errors", {})
         prompts = [ag.critic_prompt(critic, self.item, kind, packet, k, rv.open_findings(rec), facts) for k in range(len(packet.parts))]
         keys = [text_hash(p) for p in prompts]
-        for key in set(pending) - set(keys):
-            del pending[key]  # answers about an earlier version
+        with self.e.lock:
+            for key in set(pending) - set(keys):
+                del pending[key]  # answers about an earlier version
         for k, (key, prompt) in enumerate(zip(keys, prompts), 1):
             while key not in pending:
                 log = self.log(f"critic-{lc.safe_id(critic['name'])}-{kind}-{k}-{errors.get(key, 0) + 1}")
@@ -685,14 +691,13 @@ class Work:
                 with self.e.lock:
                     if answer:
                         pending[key] = answer
+                        rec.pop("failed", None)
                     else:
                         errors[key] = errors.get(key, 0) + 1
                         rec["failed"] = f"no usable answer about part {k}: {problem}"
                     self.e.save()
                 if not answer and errors[key] >= self.cfg["review"]["max_errors"]:
                     return
-                if answer:
-                    rec.pop("failed", None)
 
     @staticmethod
     def _findings(recs: dict[str, dict], all_: bool = False) -> str:
@@ -718,7 +723,9 @@ class Work:
                 continue
             else:
                 is_open = True
-                if have.get("status") != "open":
+                if have.get("status") == "open" and have["commit"] != head:
+                    self.e.inbox.close(have["qid"], "asked again for a newer commit")
+                if have.get("status") != "open" or have["commit"] != head:
                     qid = self.e.inbox.add(
                         "person_task", self.item.id, st["step"],
                         f"Task {t['text']!r} of {self.item.id} is for you. Branch {st['branch']}, commit {head[:10]}, folder {self.wt}. "
@@ -816,11 +823,12 @@ class Work:
         ok, out = gw.commit(self.wt, after.commit, self._message("finish"), self.step_id, self.log("commit"))
         if not ok:
             self._undo_finalize(f"the commit was refused:\n{lc.tail(out)}")
-        return self._finalized(out or self.head())
+        return self._finalized(out)
 
     def _finalized(self, sha: str) -> str:
         """The plan may be archived now, so no builder can work on this item any more."""
-        names = gw.git(self.project, "diff", "--name-only", "--no-renames", "-z", f"{sha}^", sha).split("\0")
+        names = gw.git(self.project, "diff", "--name-only", "--no-renames", "-z", f"{sha}^", sha).split("\0") if sha else []
+        sha = sha or self.head()  # the commands changed nothing, so the last commit is a builder's
         self.st.update(finalized=sha, checked=sha, final_files=[n for n in names if n])
         return "ok"
 

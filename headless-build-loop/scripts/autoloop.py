@@ -43,9 +43,16 @@ def checked(project: Path) -> tuple[dict, list[str], list[str]]:
     return cfg, errors, warnings
 
 
+def _old_state(project: Path) -> list[str]:
+    try:
+        en.load_state(project)
+        return []
+    except SystemExit as exc:
+        return [str(exc)]
+
+
 def ordered(project: Path, cfg: dict) -> list[pl.WorkItem]:
-    path = lc.state_dir(project) / "state.json"
-    old = json.loads(path.read_text(encoding="utf-8"))["items"] if path.exists() else {}
+    old = {} if _old_state(project) else en.load_state(project)["items"]
     return pl.order(pl.discover(project, cfg), cfg["roadmap"], {k for k, v in old.items() if v.get("status") == "done"})
 
 
@@ -86,6 +93,7 @@ def cmd_init(project: Path, args) -> int:
 
 def cmd_check(project: Path, args) -> int:
     cfg, errors, warnings = checked(project)
+    errors += _old_state(project)
     for w in warnings:
         print(f"warning: {w}")
     for e in errors:
@@ -101,6 +109,7 @@ def cmd_check(project: Path, args) -> int:
 
 def cmd_run(project: Path, args) -> int:
     cfg, errors, warnings = checked(project)
+    errors += [] if args.fresh else _old_state(project)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
     for e in errors:
@@ -121,7 +130,7 @@ def cmd_run(project: Path, args) -> int:
             engine.only = {pl.resolve_ref(r, engine.items, "--item") for r in args.item}
         if args.retry:
             for i in engine.mine():
-                if state["items"][i.id]["status"] == "parked":
+                if state["items"][i.id]["status"] == "parked" and state["items"][i.id]["reason"] not in en.PARKED_BY_REQUEST:
                     print(en.apply_request(state, engine.inbox, {"command": "retry", "item": i.id}))
         code = engine.run()
         print(f"report: {lc.state_dir(project) / 'REPORT.md'}")
@@ -151,9 +160,11 @@ def _fresh(project: Path, refs: list[str] | None) -> dict:
 
 def ask_loop(project: Path, req: dict) -> int:
     """Carry out a request of the person, or hand it to the loop when that is running."""
-    lock, state, inbox = lc.RunLock(project), en.load_state(project), lc.Inbox(project)
+    lock, inbox = lc.RunLock(project), lc.Inbox(project)
     try:
-        said = en.apply_request(state, inbox if lock.acquire() else _Quiet(), {**req, "at": lc.now()})
+        ours = lock.acquire()  # first: a loop that ends now has saved its last step by then
+        state = en.load_state(project)
+        said = en.apply_request(state, inbox if ours else _Quiet(), {**req, "at": lc.now()})
         if lock.fh is None:
             lc.request(project, req.pop("command"), **req)
             print("handed to the running loop")

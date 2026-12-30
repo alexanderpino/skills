@@ -18,6 +18,7 @@ def detect(project: Path) -> dict:
     found = {"config": (project / cf.CONFIG_NAME).exists(), "git": _git(project), "sources": [], "suggested": {}}
     plans, roadmap = [], {"order": [], "depends_on": {}}
     changes = pl.from_openspec(project, {}, {})
+    known = {c.name for c in changes} | {re.sub(r"^\d{4}-\d\d-\d\d-", "", p.name) for p in (project / "openspec/changes/archive").glob("*")}
     changes = [c for c in changes if not c.tasks_file or not _all_done(project, c)] or changes
     if changes:
         plans.append({"type": "openspec"})
@@ -26,7 +27,7 @@ def detect(project: Path) -> dict:
         if needs is not None:
             roadmap["depends_on"] = {i: [n for n in _reach(i, needs, set(ids))] for i in ids if i in needs}
             roadmap["depends_on"] = {k: v for k, v in roadmap["depends_on"].items() if v}
-            ready = sorted(set(needs) - set(ids))
+            ready = sorted(set(needs) - known)
             found["roadmap"] = {"folder": folder, "without_a_change": ready,
                                 "note": "the loop builds OpenSpec changes that exist; propose the others with the roadmap first"}
         ordered = [i.name for i in pl.order(changes, roadmap)]

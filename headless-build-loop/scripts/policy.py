@@ -226,8 +226,8 @@ def _paths(tool: str, args: list[str]) -> list[str]:
         if a.startswith("-") and a != "-":
             if "=" in a:
                 out.append(a.split("=", 1)[1])
-            elif not a.startswith("--") and (("/" in a) or ("\\" in a) or ".." in a):
-                out.append(a[2:])  # -f/etc/passwd
+            elif not a.startswith("--"):
+                out += [a[i:] for i in range(2, len(a))]  # -f/etc/passwd, -rf.env
         elif skip_pattern:
             skip_pattern = False
         else:

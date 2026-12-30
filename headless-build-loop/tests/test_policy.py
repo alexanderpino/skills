@@ -86,7 +86,7 @@ class PolicyTests(Folder):
                     "rg --pre prog x", "rg --pre=prog x", "find . -delete", "find . -exec rm {} +", "find . -fprintf x y",
                     "find . -execdir x", "cat ~/.ssh/id_rsa", "ls --x=~/y", "cat $HOME/x", 'cat "$HOME/x"', "cat ../x", "cat .env",
                     "cat 'config/.env'", "cat src/a.py > b", "cat src/a.py | sh", "ls *", "cat .en?", "cat .e[n]v",
-                    "cat {.env,x}", "grep x /etc/passwd", "grep -f /etc/passwd src", "grep 3 /etc/passwd", "grep -A 3 x /etc/passwd", "grep -f/etc/passwd src",
+                    "cat {.env,x}", "grep x /etc/passwd", "grep -f /etc/passwd src", "grep 3 /etc/passwd", "grep -A 3 x /etc/passwd", "grep -f/etc/passwd src", "grep -f.env src", "rg -nf.env src",
                     "grep -nex /etc/passwd", "grep --file=/etc/passwd x", "cat `pwd`", "cat .e\\nv", "wc --files0-from=../x",
                     "cat 'src/a.py", "cat src/a.py\nrm x", "diff <(cat .env) x", "ls $(cat .env)"):
             self.assertIn(self.sh(cmd), ("deny", "unknown"), cmd)

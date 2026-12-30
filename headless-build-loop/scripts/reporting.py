@@ -107,13 +107,22 @@ def status(engine, running: bool) -> dict:
         "config": engine.config_hash, "clock": iso(now)}
 
 
-def write_all(engine, running: bool) -> None:
+def write_all(engine, data: dict) -> None:
+    _write_status(engine, data)
+    lc.write_text_atomic(lc.state_dir(engine.project) / "REPORT.md", report_text(engine, data))
+
+
+def beat(engine) -> None:
+    """A sign of life while a long step runs: the same facts with a new time."""
+    engine.told.update(written=iso(time.time()), written_unix=round(time.time()))
+    _write_status(engine, engine.told)
+
+
+def _write_status(engine, data: dict) -> None:
     folder = lc.state_dir(engine.project)
-    data = status(engine, running)
     lc.write_json_atomic(folder / "status.json", data)
     embedded = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", " ").replace("\u2029", " ")
     lc.write_text_atomic(folder / "dashboard.html", TEMPLATE.read_text(encoding="utf-8").replace("__STATUS__", embedded))
-    lc.write_text_atomic(folder / "REPORT.md", report_text(engine, data))
 
 
 # --------------------------------------------------------------------------- reports
