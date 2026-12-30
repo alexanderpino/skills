@@ -21,6 +21,7 @@ def main(argv=None) -> int:
     ap.add_argument("--state", required=True, help="the project that holds .autoloop/")
     ap.add_argument("--item", default="*")
     ap.add_argument("--step", default="")
+    ap.add_argument("--writes", help="file that gets a line per file the builder may write")
     a = ap.parse_args(argv)
     call = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     tool, inp = str(call.get("tool_name", "")), call.get("tool_input") or {}
@@ -28,6 +29,9 @@ def main(argv=None) -> int:
     verdict, reason = po.Policy.load(Path(a.policy)).decide(tool, inp, cwd)
     if verdict != po.ALLOW:
         reason = _refused(a, tool, inp, verdict, reason)
+    elif a.writes and tool in po.WRITE_TOOLS:
+        with open(a.writes, "a", encoding="utf-8") as fh:
+            fh.write(f"{inp.get(po.WRITE_TOOLS[tool])}\n")
     json.dump({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecisionReason": reason,
         "permissionDecision": "allow" if verdict == po.ALLOW else "deny"}}, sys.stdout)

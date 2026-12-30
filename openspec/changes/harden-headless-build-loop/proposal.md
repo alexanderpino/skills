@@ -24,6 +24,7 @@ The skill lives only in `~/.claude/skills` today, so it has no history, no revie
 - **Tasks can be marked** for the loop (a command from the config) or for the person, so that they no longer block a builder.
 - **A project hook that asks for a person is respected:** the call is refused and filed, never answered in the person's place.
 - **The loop cleans up after itself:** temporary files after each step, the worktree when an item is done, and what the project's own cleanup commands remove, such as labelled containers.
+- **Starting is one step:** `/headless-build-loop <what to build>`, or without an instruction the loop detects OpenSpec changes, a roadmap, Spec Kit features or a checklist and asks for confirmation.
 - **Windows support:** `.cmd` tools start, paths survive, and a timeout ends the whole process tree.
 - **Measurements** per step (tokens, time, suspended time, cost), a versioned `status.json`, and a local dashboard page, all written by the loop. The instructions that made an agent maintain the dashboard are removed.
 

@@ -263,6 +263,21 @@ The loop SHALL leave out the time the machine was suspended when it applies time
 - **WHEN** a round with a limit of 60 minutes has run for 20 minutes and the machine then sleeps for 4 hours
 - **THEN** the round still has about 40 minutes left when the machine wakes
 
+### Requirement: Starting with or without an instruction
+The skill SHALL build what the person names. Without an instruction it SHALL show the work that `autoloop detect` finds, in order, and ask for confirmation before it writes a config or starts a run. `detect` SHALL use no model and change nothing. In a project with an `openspec-roadmap` folder it SHALL derive order and dependencies from the roadmap's `needs` for changes that exist.
+
+#### Scenario: Instruction given
+- **WHEN** the person starts the skill with the names of two changes
+- **THEN** only those are built, without asking what to build
+
+#### Scenario: Changes on a roadmap
+- **WHEN** the skill starts without an instruction, two changes exist, and one needs the other through a roadmap item without a change
+- **THEN** `detect` lists the needed change first, records the dependency, and names the roadmap item that has no change
+
+#### Scenario: Nothing found
+- **WHEN** the project holds no plan with open work
+- **THEN** `detect` says so, and the skill asks what to build
+
 ### Requirement: Order of the work is visible
 `autoloop check` SHALL show the items in the order in which the loop takes them, and SHALL warn when several items of one plan source have neither an order nor dependencies.
 

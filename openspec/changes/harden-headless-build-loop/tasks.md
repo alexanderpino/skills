@@ -62,6 +62,7 @@ Every behaviour starts with a test that fails for the right reason. Tests use fa
 
 - [ ] 8.1 Make `check` report every removed or missing config key with its replacement, refuse state from before this change, and refuse a git or Claude Code that is too old, warn when several items have no order, and check the `integrate` settings; add `--plan-approval` and `--max-open-items` to `init`; verify with a config and a state file of today
 - [ ] 8.2 Write at least three behaviour evals, one of which checks that the agent asks the person how plans are approved and how many items may be open; then update `SKILL.md` (user-invoked), `agents/openai.yaml`, references and the three `README.md` entries, and regenerate `site/`; verify with the evals against a baseline, `tools/lint_skills.py` and `tools/wiki.py --check`
+- [ ] 8.5 Add `detect` and `init --detected`, and have `SKILL.md` take an instruction or ask for confirmation; verify with an `openspec-roadmap` folder, several sources, no source, and an eval
 - [ ] 8.3 Run the full test suite on Windows and in a Linux container
 - [ ] 8.4 With the owner's agreement on cost, replay two finished changes from another repository, one of about 850 and one of about 2,400 added lines; verify by comparing tokens, time, rounds and findings with the original runs
 

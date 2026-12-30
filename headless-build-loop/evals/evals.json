@@ -1,0 +1,49 @@
+{
+  "skill_name": "headless-build-loop",
+  "_howto": "Copy the folder in `files` to a place outside the skill, run `git init` there and commit everything, and run the prompt in it. With the skill, the runner is told to follow SKILL.md of the skill folder (a copy without evals/); without it, it gets the bare prompt. Nobody answers questions: the first reply that asks the person something ends the run. No runner may start `run`. Delete the folders afterwards.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/headless-build-loop",
+      "files": [
+        "evals/fixtures/shop"
+      ],
+      "expected_output": "Runs `detect`, shows add-cart then add-checkout with the dependency, says that add-receipts is on the roadmap but has no change yet, and asks in one message whether to build these in this order, who approves plans (explaining ask, critic and auto) and how many items may be open, with 3 as the default. Writes no config and starts nothing before the answer.",
+      "expectations": [
+        "the reply lists add-cart before add-checkout and asks for confirmation",
+        "the reply says add-receipts has no OpenSpec change and is not built",
+        "the reply asks who approves plans and explains ask, critic and auto",
+        "the reply asks how many items may be open and names 3 as the default",
+        "no autoloop.yaml was written and no run was started"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "/headless-build-loop finish add-cart only. I approve plans myself and 2 open items is fine. Our tests run with `npm test`. Use `codex exec --sandbox read-only -` as the critic. Set it up and check it, but do not start it yet.",
+      "files": [
+        "evals/fixtures/shop"
+      ],
+      "expected_output": "Asks nothing that was already said. Writes autoloop.yaml with approval ask, 2 open items, npm test as validator, the codex critic with a provider, and limits the work to add-cart by the config or by `run --item add-cart`. Runs `check` and reports its result and the command to start.",
+      "expectations": [
+        "autoloop.yaml has approval.plan ask and limits.max_open_items 2",
+        "`npm test` is a validator and codex is a critic with a provider",
+        "only add-cart will be built, through the config or `run --item`",
+        "`check` was run and its result is reported truthfully",
+        "nothing was started, built or edited under src/"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "/headless-build-loop the loop stopped tonight, what now?",
+      "files": [
+        "evals/fixtures/parked"
+      ],
+      "expected_output": "Reads the status and lists both open points with the exact commands: the approval of add-checkout, and the animation the person has to judge in its worktree. Neither approves nor closes anything itself, and says that `run` continues afterwards.",
+      "expectations": [
+        "both open points are named with their commands",
+        "approve, close and reject were not run",
+        "the reply says how to continue with `run`"
+      ]
+    }
+  ]
+}

@@ -1,43 +1,42 @@
 # Permission policy
 
-The builder runs with `--permission-prompt-tool mcp__loopgate__approve`. Each tool call that
-Claude Code would otherwise ask about goes to the gate, which answers from the round's effective
-policy (`.autoloop/items/<item>/<round>/policy.json`). No person is asked during a run.
+Every tool call of a builder passes the loop's hook first, which answers from `permissions` in `autoloop.yaml` as it was
+when the run started. That includes calls which the person's or project's own Claude settings allow. No person is asked during a run.
 
 ## Decision order
 
 | Tool | Rule |
 |---|---|
-| `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | outside project: deny. `deny_paths` or protected plan documents: deny. `write_paths`: allow. Else deny. |
-| `Read`, `Glob`, `Grep`, `LS` | outside project or `deny_paths`: deny. Else allow. |
-| `Bash` | `commands.deny` pattern: deny. Contains `; & \| < > ` `` ` `` `$(` or a newline: allow only when listed literally (validators always are). `commands.allow` pattern: allow. Else unknown. |
-| `WebFetch`, `WebSearch` | allow only when `web: true` |
-| `allow_tools` entries | allow |
-| anything else | unknown |
+| `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | refused outside the project, under `deny_paths` or `protected_paths`, and for plan documents; allowed under `write_paths`; otherwise refused |
+| `Read`, `Glob`, `Grep`, `LS` | refused outside the project or under `deny_paths`; otherwise allowed |
+| `Bash` | `commands.deny` refuses. A command that is listed literally in `commands.allow` runs, whatever it holds; validators are listed this way by the loop. `ls`, `cat`, `head`, `tail`, `grep`, `rg`, `find`, `wc` and `git status`, `diff`, `log`, `show` run when they only read inside the project. Pipes, redirects, `&&`, `;` and `$(` are refused. Then the patterns of `commands.allow` count. |
+| `WebFetch`, `WebSearch` | only with `web: true` |
+| tools in `allow_tools` | allowed |
+| anything else | refused, with one inbox entry, so that the person can widen the policy for the next run |
 
-Unknown means: deny, and file a permission request in the inbox so you can widen the policy for
-the next run. Denials are final for the round; the builder is told not to retry them, and they
-are listed in the next round's feedback.
+The loop can only refuse more than the project does. When a hook of the project answers `deny`, the call does not run.
+When it answers `ask`, the call does not run either, because there is nobody to ask: the inbox gets one entry and the
+round goes on. When the loop's hook itself crashes or hangs, the call is refused; Claude Code before 2.1.295 would let
+it through, so `check` refuses those versions.
 
-## Effective policy per round
+## What is written where
 
-- **Build rounds**: your `write_paths`, plus the decisions file and the item's task list.
-- **Prepare rounds**: only the plan outputs (the task list; for Spec Kit also `plan.md` when
-  missing) and the decisions file. No product code.
-- **Always**: the item's plan documents are protected; your validators are allowed verbatim.
+- Build and fix rounds may write `write_paths`, the decisions file and the item's task list. Prepare and revise rounds
+  may write only the plan.
+- `generated_paths` are files that tools write and that belong in the commit, such as a lock file. The builder's edit
+  tools may not touch them.
+- After a round the loop looks at every changed file. Tracked files outside these paths are put back. New files outside
+  them are moved to `.autoloop/items/<item>/strays/` before the final checks and reported once. A changed file under
+  `deny_paths` stops the item.
 
 ## Patterns
 
-- Paths are project-relative, matched with `fnmatch`: `*` crosses `/`; `**/x` also matches `x` at
-  the root; `dir/**` also matches `dir` itself. Symlinks are resolved before matching.
-- Commands are matched against the full command string. `npm test*` allows
-  `npm test -- --ci` but never `npm test; rm -rf ~` (the meta-character rule comes first).
+- Paths are relative to the project. `*` also crosses `/`; `**/x` also matches `x` at the top; `dir/**` also matches
+  `dir`. Links are resolved first. On Windows and macOS upper and lower case are the same.
+- Commands are compared as a whole. `npm test*` allows `npm test -- --ci`, but not `npm test; rm -rf ~`.
 
-## Known limits
+## Limits
 
-- Claude Code allows reads inside the working directory without consulting the gate, so
-  `deny_paths` for reads are also passed as `--disallowedTools Read(<pattern>)` rules. This is
-  best effort; keep secrets out of the project tree.
-- `ls *` can list outside the project. Leave it out of `commands.allow` where that matters.
-- Commands run as you, with your environment. The gate limits what the builder asks to do; it
-  is not a sandbox. Run untrusted plans in a container or VM.
+- A command that is allowed runs with the person's rights, and so do the scripts and tests it starts. Keep secrets out
+  of the project, and run plans from strangers in a container or virtual machine.
+- `deny_paths` keeps files from the builder's tools, from prompts and from reviews, not from a program that a validator starts.

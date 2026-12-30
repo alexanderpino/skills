@@ -172,7 +172,7 @@ def code_packet(wt: Path, base: str, head: str, record: dict, docs: dict[str, st
         name = f.path + (f" (was {f.old})" if f.old else "")
         row = f"- {name}: +{f.added} -{f.removed}"
         digests[f.path] = f.digest
-        if f.path in from_finalize and f.path not in seen:
+        if f.path in from_finalize:
             rows.append(row + " (written by the framework's final command)")
             continue
         why = "protected" if glob_match(f.path, denied) or (f.old and glob_match(f.old, denied)) else \

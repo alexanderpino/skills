@@ -1,85 +1,90 @@
 ---
 name: headless-build-loop
-description: Run a roadmap of work unattended to completion with headless Claude Code - any plan form (OpenSpec changes, Spec Kit features, user stories, checklists, freeform plans), with advisors, mechanical validators and other-model critics per round, a declarative YAML permission gate, a non-blocking question inbox and a live run dashboard. Use when the user wants agents to keep going without asking, to finish OpenSpec/Spec Kit changes or stories autonomously, to run "the loop" over a plan, or to follow such a run on a dashboard.
+description: User-invoked only (`/headless-build-loop <what to build>`). Builds planned work unattended with headless Claude Code until everything is done or only the person can go on - OpenSpec changes, Spec Kit features, user stories, checklists or a prose plan. Each item gets its own git worktree and branch, one task group per fresh session, checks by program, review by other models, and optionally integration through the project's own commands. Without an instruction it detects what the project holds and asks for confirmation. Not for planning a roadmap (use openspec-roadmap).
+disable-model-invocation: true
 ---
 
 # headless-build-loop
 
-A Python harness drives `claude -p` per round. The loop, not the model, decides when work is
-done; that is why it keeps going instead of asking.
+`scripts/autoloop.py` drives everything: which step comes next, whether a check passed, what is committed, what an agent
+may do. Agents only build and judge. You set the loop up with the person, start it, and bring them what it asks. Do not
+build, review or fix an item yourself while the loop has it: the loop does not know about changes it did not make.
 
-```
-for each work item, in roadmap order (dependencies first):
-  prepare  (only if the item has no task list yet: builder writes tasks.md, nothing else)
-  repeat:
-    advisors    advice, never decisions          (plan | stuck | every_round)
-    builder     headless claude -p, gated        (writes code, ticks tasks)
-    validators  mechanical hard gate             (tasks-complete, framework validate, yours)
-    critics     other model, sealed review       (only when every validator passes)
-  until validators pass and no critic has a blocking finding
-  finalize      e.g. `openspec archive`, optional git commit
-```
+Start every command below as `uv run --script <this skill>/scripts/autoloop.py --project <repo> <command>`. Without `uv`:
+make a virtual environment, install the PyYAML version named at the top of that file, and use its Python.
 
-Why it does not stop to ask: `AskUserQuestion` is disabled; questions go to the
-`ask_person` MCP tool, which files them in `.autoloop/inbox/` and tells the builder to continue
-with its default; permissions go to `--permission-prompt-tool`, answered from YAML, never by a
-person. Read `references/roles.md` before tuning advisors, validators or critics.
+## Start
 
-## Steps
+1. **What to build.** Run `detect`: it prints the sources, their open items in order and a suggested config as JSON,
+   and changes nothing.
+   - The person gave an instruction: build exactly what it names. Match the names with the items; ask only when one
+     fits nothing or several things.
+   - No instruction, and something was found: show the items in order with what each one waits for, and ask whether to
+     build these in this order. With several sources, ask which.
+   - No instruction, and nothing was found: ask what to build. An idea without a plan needs a plan first.
+   - `roadmap.without_a_change` lists roadmap items that nobody proposed yet. The loop does not build those; say so.
+2. **Two questions, once per project,** when there is no `autoloop.yaml` yet. Ask them together with step 1:
+   - *Who approves a plan before it is built?* `ask`: the person, per item (default). `critic`: the critics, when each
+     scores it at least `pass_score` and none has a blocking finding. `auto`: nobody.
+   - *How many items may be open at a time?* Default 3. An item is open from its first commit until its branch is
+     merged; at the limit the loop starts nothing new.
+3. **Config.** `init --plan-approval <mode> --max-open-items <n>`, with `--detected` to fill in what `detect` found. Then
+   edit `autoloop.yaml`: order and items as agreed, the project's real check commands as `validators`, the paths and commands a
+   builder needs (read `references/policy.md`), and at least one critic on another model than the builder's (read
+   `references/roles.md`). Read `references/plans.md` for other plan forms or tasks marked for the loop or the person,
+   and `references/integrate.md` only when the person wants finished items merged without them.
+   Show the person every command you put under `integrate`, `cleanup` or `task_commands` before the first run: they
+   run with the person's rights.
+4. **Check.** `check` until it exits 0. It prints the order; fix each error, and tell the person about warnings on
+   order or on a critic with the builder's model. Commit the config and the plans: items start from a commit.
+5. **Run** `run` in the background, or `run --item <name>` for part of it. It can take days and may be stopped at any
+   moment; `run` goes on at the step where it was. A usage limit or a lost connection is waited out by the loop.
+   Tell the person where `.autoloop/dashboard.html` is; the loop keeps it current, so do not write a status page.
 
-1. **Set up.** In the project root run `uv run --script <skill>/scripts/autoloop.py init`; every
-   `autoloop.py` command below starts the same way. It writes
-   `autoloop.yaml` and adds `.autoloop/` to `.gitignore`. Requires `uv`, which
-   fetches the pinned PyYAML, and a signed-in `claude` (`claude auth status`).
-2. **Describe the work** in `plans:`. Pick the source type per plan form; see
-   `references/plans.md` for what each parser reads and how it decides "complete".
-   Put cross-plan order and dependencies in `roadmap:`.
-3. **Fill the gate.** `permissions.write_paths` and `commands.allow` decide everything the
-   builder may do. Plan documents are read-only to it, except ticking boxes in the task list.
-   See `references/policy.md`.
-4. **Configure the three roles.** At least one validator (required). Critics on a different
-   model than the builder; `check` warns when they match. Advisors are optional.
-5. **Check:** `autoloop.py check` - shows errors, warnings and the ordered roadmap. Fix every
-   error. Treat a same-model warning as a design flaw, not noise.
-6. **Dry run:** `autoloop.py run --dry-run` - order, dependencies, which items need a prepare round.
-7. **Run:** `autoloop.py run` (optionally `--item <ref>`, `--max-rounds N`). It is resumable:
-   rerun continues where it stopped; `--retry` retries failed items, `--fresh` forgets state.
-   **Dashboard**, when the person wants to follow the run (who is doing what, what is done, what comes): read
-   `references/dashboard.md` and keep that page current for as long as the run lasts.
-8. **Afterwards:** read `.autoloop/REPORT.md`, then `autoloop.py inbox`. Answer with
-   `autoloop.py answer Q-0003 "..."`; answers reach the builder in that item's next round and
-   override its default. Read `DECISIONS.md` for every assumption the builder made.
+Done when the run is started and the person knows what it builds, in which order, and what it will ask them.
 
-## Item outcomes
+## When the run ends
 
-| Status | Meaning | What to do |
-|---|---|---|
-| done | validators pass, no blocking critic finding, finalize succeeded | nothing |
-| skipped_complete | all tasks were already ticked at discovery | nothing (set `skip_complete: false` to re-verify) |
-| stalled | same unresolved findings `stall_after` rounds in a row, after a stuck-advisor round | read the round's `feedback.md`; change the plan or the config, `run --retry` |
-| max_rounds | still failing after `rounds.max` | same |
-| blocked | a dependency did not finish | fix the dependency |
-| builder_error / prepare_failed / finalize_failed | process failure | read `.autoloop/items/<item>/` logs |
+| Exit code | Meaning |
+|---|---|
+| 0 | everything is done; finished branches are in `status` |
+| 2 | the config is wrong, or a run is already going on |
+| 3 | only the person can go on: `status` shows what is needed, most urgent first |
+| 130 | stopped; `run` continues |
 
-## Rules
+Give the person the items under "Needs you", each with its command. Approving, closing and rejecting are their
+decisions: run the command only after they said so.
 
-- Never weaken a validator to make an item pass; a failing gate means the work is not done.
-- Never let a critic run on the builder's model; correlated errors pass silently.
-- A critic that does not return its JSON verdict blocks completion (`on_error: block` default). Fix
-  the command instead of setting `on_error: ignore`.
-- Do not hand the builder secrets: tokens stay in environment variables, never in `autoloop.yaml`.
-- Rounds are bounded per item; keep `rounds.max` modest on subscription plans.
+| The loop says | Command |
+|---|---|
+| `approval` | `approve <item>`, or `reject <item> "<why>"`: the plan is revised and asked again |
+| `person_task` | `close <item> <task> "<note>"`, or `reject <item> <task> "<why>"`: a fix round, then asked again |
+| a question | `answer <id> "<text>"`: the builder went on with its own assumption and gets this next round |
+| `max_open_items` is reached | the person merges a branch; the loop sees merges, squash merges too |
+| a merge it cannot see | `integrated <item>` |
+| `max_rounds`, `max_fixes`, `stalled` | read the last output in `status`. Usually the plan or a check is wrong: correct and commit it, then `retry <item> "<advice>"` |
+| `plan_problem`, `plan_not_approved`, `prepare_failed` | correct and commit the plan, then `retry <item>`; `approve <item>` overrides the critics |
+| `two_plans`, `conflict` | bring both versions together on the item's branch, commit, `retry <item>` |
+| `finalize_failed`, `integrate_failed`, `workspace_failed`, `critic_errors` | the command's output is in the message; repair the cause, then `retry <item>` |
+| `protected_file` | a builder changed a file under `deny_paths`; look at it with the person before anything else |
+| any other | the message says what happened and what to do |
 
-## Files
+After a `retry` or `approve`, start `run` again; a loop that is running takes it up by itself.
 
-- `scripts/autoloop.py` - CLI and orchestration
-- `scripts/plans.py` - plan adapters and roadmap ordering
-- `scripts/gate_mcp.py` - stdio MCP server: `approve` (permission gate), `ask_person` (inbox)
-- `scripts/loopcore.py` - config, policy, inbox, journal, snapshots
-- `templates/autoloop.yaml` - annotated starting config
-- `templates/dashboard.html` - the run dashboard's page (`references/dashboard.md`)
-- `tests/test_loop.py` - offline self-test with fake builder and critics: `uv run --script tests/test_loop.py`
+More: `level <item> light|normal|heavy "<why>"` sets how many critics look; `why <item>` shows who approved and
+reviewed it by which rule; `metrics` shows tokens, time, rounds and disk space (fields of the files behind it:
+`references/status.md`); `clean` removes leftover worktrees and
+keeps those with unsaved work; `run --fresh --item <item>` starts an item over on a new branch.
 
-State lives in `.autoloop/`: `state.json`, `journal.jsonl` (every permission decision, question,
-round), `inbox/`, and `items/<item>/round-N/` with the builder prompt, stream log, advice,
-validator results, critic verdicts and the feedback that became the next prompt.
+## Limits worth knowing
+
+- When an item does not pass, correct the plan or the code and leave validators and critics as strict as they are. The
+  loop's value is that "done" means checked.
+- The policy decides what a builder may ask for. It is not a sandbox: an allowed test command can do anything the person
+  can. Run plans from strangers in a container or virtual machine.
+- Plans and diffs go to every provider listed as a critic. Files under `deny_paths` do not.
+- `.autoloop/` holds state, logs and prompts, and stays out of git. `autoloop.yaml` is read once per run; a change
+  applies from the next one.
+
+`tests/` holds the program's own tests (`uv run --script tests/<file>.py`); they need no model or
+network. `templates/` holds what `init` and the dashboard are made from.

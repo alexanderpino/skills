@@ -1,0 +1,5 @@
+interface:
+  display_name: "Headless build loop"
+  short_description: "Builds planned work unattended, item by item"
+policy:
+  allow_implicit_invocation: false

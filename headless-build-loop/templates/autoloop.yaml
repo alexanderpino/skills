@@ -1,102 +1,120 @@
-# headless-build-loop configuration. Declarative only: no logic lives here.
-# Every command receives its prompt on stdin. Check the flags against your installed
-# CLI versions - `autoloop.py check` warns about missing binaries, not about wrong flags.
+# headless-build-loop. `autoloop.py check` reports wrong and unknown settings.
+# Every setting that is left out has the default shown here, unless a comment says otherwise.
 
-# --- Work: any mix of plan forms. Order and dependencies come from `roadmap`. ----------
+# <work>
 plans:
-  - type: openspec          # active changes in openspec/changes/* (archive/ is skipped)
-    path: openspec
-    finalize: archive       # archive | none  -> runs frameworks.openspec.finalize when done
-  # - type: speckit         # specs/NNN-feature/ with spec.md (tasks.md generated if missing)
-  #   path: specs
-  # - type: stories         # markdown (## US-12 ...) or YAML (id, as_a, i_want, so_that,
-  #   file: docs/stories.md #   acceptance, must_not, out_of_scope, depends_on)
-  # - type: checklist       # one work item per `##` section with `- [ ]` lines
-  #   file: ROADMAP.md
-  #   sequential: true
-  # - type: freeform        # prose plan, decomposed into tasks in a prepare round
-  #   file: docs/plan.md
-# goal: "One-line goal instead of plans"
-
+  - type: openspec            # active changes in openspec/changes/
+  # - type: speckit           # specs/NNN-feature/
+  # - type: stories           # Markdown or YAML; also: checklist, freeform
+  #   file: docs/stories.md
 roadmap:
-  order: []                 # item refs first in this order, e.g. [add-auth, 003-user-auth, US-12]
-  depends_on: {}            # e.g. {US-12: [add-auth]}
+  order: []                   # these first, in this order, e.g. [add-auth, US-12]
+  depends_on: {}              # e.g. {US-12: [add-auth]}
+# </work>
 
-tracking_dir: autoloop-plans   # generated task lists for stories and freeform plans
-decisions_file: DECISIONS.md   # builder logs every assumption/default here
+# Who approves a plan before it is built: ask (you), critic (the critics, from pass_score up), auto (nobody).
+approval:
+  plan: ask
+  pass_score: 9
+  max_rounds: 3               # critic: how often a refused plan is revised
+
+rounds:
+  max: 6                      # build rounds per task group
+  max_fix: 3                  # fix rounds after the last group
+  stall_after: 2              # the same problem again this often: ask the `stuck` advisors once, then stop
+  timeout_s: 3600             # per agent call; time that the machine sleeps does not count
+
+builder:                      # headless Claude Code; every round is a new session
+  command: [claude]
+  model: null
+  effort: null
+  autocompact: 120000         # tokens; at least 100000
+  max_budget_usd: null        # per round
+
+# What the builder may do; everything else is refused. See references/policy.md.
+permissions:
+  write_paths: ["src/**", "tests/**"]
+  generated_paths: []         # written by tools and committed, but not by the builder's edit tools: ["package-lock.json"]
+  protected_paths: []         # never written by a builder, for example scripts that `integrate` runs
+  deny_paths: [".git/**", ".autoloop/**", "**/.env", "**/*.pem", "**/*.key", "autoloop.yaml"]  # not read or sent either
+  commands:                   # validators are always allowed
+    allow: ["ls", "ls *", "git status*", "git diff*", "git log*", "npm test*"]
+    deny: ["rm -rf*", "git push*", "git reset*", "curl*", "wget*", "sudo*"]
+  web: false
+
+# Checks by program. at: round (default), end (when every group is finished), finalize (after the final commands).
+# Give a command that waits for a shared lock a timeout that includes the wait.
+validators:
+  - name: tests
+    run: "npm test"
+    timeout: 900
+  # - {name: benchmark, run: "npm run bench", at: end}
+
+# Commands for tasks marked `[loop:<name>]`. A plan can only name them, never contain one.
+task_commands: {}             # {compare: "python tools/compare.py"}
+
+# Judgment by another model that does not see the builder's reasoning. See references/roles.md.
+critics:
+  - name: correctness
+    provider: openai          # calls to one provider wait together; heavy reviews can ask for different ones
+    focus: "bugs, unhandled errors, race conditions, edge cases, tests that do not test anything"
+    command: [codex, exec, --sandbox, read-only, "-"]
+    blocking: [high, medium]
+  # - name: acceptance
+  #   provider: google
+  #   focus: "every acceptance criterion is met, with evidence; nothing on the must-not list happens"
+  #   command: [gemini, -p, ""]
+review:
+  levels:                     # how many critics look at a plan or change
+    light: {critics: 1}
+    normal: {critics: 1}
+    heavy: {critics: 1}       # with a second provider: {critics: 2, distinct_providers: true}
+  rules: []                   # the heaviest match counts, normal when none does:
+  #  - {level: heavy, paths: ["src/auth/**"]}
+  #  - {level: heavy, min_lines: 800}
+  #  - {level: light, max_lines: 40}
+  exclude: []                 # reported as "not reviewed", e.g. ["package-lock.json"]
+
+advisors:                     # advise the builder, decide nothing. when: plan, stuck, every_round
+  - name: architecture
+    provider: anthropic
+    when: [stuck]
+    focus: "approach, module boundaries, order of work, risks"
+    command: [claude, -p, --model, opus, --permission-mode, plan, --output-format, text]
+
+workspace:
+  root: null                  # default: .autoloop-worktrees/<project>/ beside the project
+  branch: "autoloop/{name}"   # also {kind}
+  base: null                  # default: the branch that is checked out
+  setup: []                   # commands in a new worktree, such as "npm ci"
+  remove: done                # done; merged (keep build output until then); never
+  commit_message: "{title} - {group}"
+
+limits:
+  max_open_items: 3           # items with commits that are not merged yet; the loop starts no new one beyond this
+  max_wait_hours: 12          # for a usage limit or a lost connection without a reset time
+  min_free_gb: 10
+  keep_logs_days: 30
+  docker_disk_warn_gb: null   # warn when Docker's disk file on Windows is larger than this
 
 frameworks:
   openspec:
     validate: "openspec validate {name} --strict --no-interactive"
-    finalize: "openspec archive {name} --yes"
-  speckit:
-    validate: null
-    finalize: null
+    finalize: "openspec archive {name} --yes"   # or a list of commands: they end in one commit
+    finalize_paths: ["openspec/**"]             # all that those commands may change
 
-# --- Rounds -----------------------------------------------------------------------------
-rounds:
-  max: 6            # build rounds per item (prepare rounds are separate, max 2)
-  stall_after: 2    # same unresolved findings this many rounds in a row -> stuck advisors, then stop
-  timeout_s: 3600   # per builder round
+# Off by default: a finished item ends as a local branch. With it, the loop runs your own commands and then looks
+# for the merge in workspace.base. They have to be safe to run twice, and to wait for a merge queue themselves.
+# See references/integrate.md before you turn it on.
+# integrate:
+#   refresh: "git fetch origin main"           # and workspace.base: origin/main
+#   commands: ["python tools/ship.py {branch}"]
+#   wait_patterns: ["Could not resolve host"]
 
-# --- Builder: headless Claude Code ------------------------------------------------------
-builder:
-  command: [claude]
-  model: null           # e.g. sonnet / opus
-  max_budget_usd: null  # per round
-  resume: true          # keep one session per item
-  extra_args: []
+cleanup:                      # AUTOLOOP_PROJECT and AUTOLOOP_ITEM are set for every command of the loop
+  after_item: []              # in the worktree, before it is removed: ["docker compose down --volumes"]
+  after_run: []
+  #  - docker image prune -a -f --filter label=autoloop=my-project
+  #  - docker builder prune -f --filter until=168h     # the build cache of other projects as well
 
-# --- Permissions: the gate allows only this; everything else is refused and filed --------
-permissions:
-  write_paths: ["src/**", "tests/**"]
-  deny_paths: [".git/**", ".autoloop/**", "**/.env", "**/*.pem", "**/*.key", "autoloop.yaml"]
-  commands:               # validators are always allowed verbatim on top of this list
-    allow:
-      - "ls"              # read-only helpers: without them the builder cannot look around
-      - "ls *"
-      - "git status*"
-      - "git diff*"
-      - "git log*"
-      - "python -m pytest*"
-      - "npm install"
-      - "npm test*"
-      - "npm run build"
-      - "cargo build*"
-      - "cargo test*"
-      - "cmake --build*"
-      - "ctest*"
-    deny: ["rm -rf*", "git push*", "git reset*", "curl*", "wget*", "sudo*"]
-  allow_tools: [TodoWrite]
-  web: false
-
-# --- Advisors: consulted, never deciding. when: plan | stuck | every_round ---------------
-advisors:
-  - name: architecture
-    when: [plan, stuck]
-    focus: "approach, module boundaries, order of work, risks"
-    command: [claude, -p, --model, opus, --permission-mode, plan, --output-format, text]
-
-# --- Validators: mechanical hard gate. All must pass before critics run. -----------------
-# Built in per item: tasks-complete (every checkbox ticked) and the framework validate command.
-validators:
-  - name: tests
-    run: "python -m pytest -q"
-    timeout: 900
-  # - name: build
-  #   run: "cmake --build build -j"
-
-# --- Critics: judgment by a different model, sealed from the builder's reasoning ---------
-critics:
-  - name: acceptance
-    focus: "every acceptance criterion and scenario is met, with evidence; nothing on the must-not list happens"
-    command: [codex, exec, --sandbox, read-only, "-"]
-    blocking: [high, medium]
-  - name: correctness
-    focus: "bugs, unhandled errors, race conditions, edge cases, tests that do not test anything"
-    command: [gemini, -p, ""]
-    blocking: [high]
-    # on_error: block   # default: a critic that fails to answer blocks completion
-
-git:
-  commit_per_item: false   # true: one commit per finished item
+decisions_file: DECISIONS.md  # the builder notes its assumptions here

@@ -2,7 +2,7 @@
 
 Every plan form becomes work items with: an id, plan documents (read-only context), a task list
 (the completion record), and optionally acceptance criteria, a must-not list and dependencies.
-An item is complete when every task is ticked, every validator passes and no critic blocks.
+An item is done when every task is ticked, every validator passes, no critic blocks and the final commands succeeded.
 
 | `type` | Item per | Id | Task list | Prepare round when | Finalize |
 |---|---|---|---|---|---|
@@ -46,4 +46,33 @@ Must-not items reach both builder and critics; a critic treats a violation as a 
 - A ref is a full id (`openspec/add-auth`) or the bare name when unique (`add-auth`, `US-12`).
 - Dependencies win over `order`. A cycle is an error at `check`.
 - Items finished in earlier runs (an archived change) still satisfy dependencies.
-- An item whose dependency did not finish is `blocked`; independent items still run.
+- An item waits until what it depends on is done, and starts from that branch when it is not merged yet. With two
+  separate unmerged branches it waits until the person merges them. Independent items go on meanwhile.
+- `check` warns when several items have neither an order nor dependencies: they are then taken alphabetically.
+
+## Task groups
+
+The loop gives a builder one group per round, in a new session, and commits when its checks pass. A group is a `##`
+heading in the task list; without headings the list is one group. Size a group so that one session can finish it: about
+one thing that can be checked by itself. Builders may tick only the tasks they were given and may not reword any.
+
+## Tasks for the loop or the person
+
+A marker right after the checkbox and number takes a task away from the builder:
+
+```markdown
+- [ ] 3.1 [loop:compare] Compare the pictures with the reference
+- [ ] 3.2 [person] Judge whether the water looks right in motion
+```
+
+- `[loop:<name>]` runs the command of that name from `task_commands`, when all groups are finished and before the
+  review, so that critics see its output. It runs again after a fix. Text from a plan is never run as a command; an
+  unknown name stops the item before any work.
+- `[person]` becomes an inbox entry after the review, with the branch and the folder to look at. Other items go on. The item is not finalized
+  or integrated until `close <item> 3.2`; `reject <item> 3.2 "<why>"` starts a fix round.
+
+## Finalizing
+
+`frameworks.<name>.finalize` is one command or a list, run without a shell. Together they make one commit, may change only
+`finalize_paths`, and are followed by the validators marked `at: finalize`. When one fails, nothing is committed.
+A final command cannot write text that needs an agent, such as a summary in a changelog: make that a task in the last group.

@@ -1,10 +1,6 @@
-"""Shared core for headless-build-loop: config, permission policy, inbox, journal, snapshots.
-
-Stdlib only, except PyYAML for reading autoloop.yaml.
-"""
+"""Files in .autoloop/ that several processes use: the journal, the inbox, requests and the run lock."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import os
@@ -15,166 +11,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import procs  # noqa: E402
-from policy import GATE_SERVER, Policy, glob_match, read_rules_for_cli  # noqa: E402,F401
 
-try:
-    import yaml  # type: ignore
-except ImportError:  # pragma: no cover - reported by load_config
-    yaml = None
-
-CONFIG_NAME = "autoloop.yaml"
 STATE_DIR = ".autoloop"
-SEVERITIES = ("high", "medium", "low")
-ADVISOR_WHEN = {"plan", "stuck", "every_round"}
-PROMPT_FILE = "{prompt_file}"
-SHELL_WORD = re.compile(r"&&?|\|\|?|;|\d?>>?.*|<.*")  # an operator that stands by itself
-SKIP_DIRS = {".git", ".autoloop", "node_modules", "target", "build", "dist",
-             "__pycache__", ".venv", "venv", ".idea", ".vs", "bin", "obj"}
-
-DEFAULTS: dict = {
-    "rounds": {"max": 6, "stall_after": 2, "timeout_s": 3600},
-    "builder": {
-        "command": ["claude"],
-        "model": None,
-        "max_budget_usd": None,
-        "resume": True,
-        "extra_args": [],
-    },
-    "permissions": {
-        "write_paths": ["src/**"],
-        "deny_paths": [".git/**", ".autoloop/**", "**/.env", "**/*.pem", "**/*.key",
-                       "autoloop.yaml"],
-        "commands": {"allow": [], "deny": ["rm -rf*", "git push*", "git reset*",
-                                           "curl*", "wget*", "sudo*"]},
-        "allow_tools": ["TodoWrite"],
-        "web": False,
-    },
-    "plans": [],
-    "roadmap": {"order": [], "depends_on": {}},
-    "tracking_dir": "autoloop-plans",
-    "frameworks": {
-        "openspec": {
-            "validate": "openspec validate {name} --strict --no-interactive",
-            "finalize": "openspec archive {name} --yes",
-        },
-        "speckit": {"validate": None, "finalize": None},
-    },
-    "advisors": [],
-    "validators": [],
-    "critics": [],
-    "git": {"commit_per_item": False},
-}
-
-
-# --------------------------------------------------------------------------- config
-
-def deep_merge(base: dict, over: dict) -> dict:
-    out = copy.deepcopy(base)
-    for k, v in (over or {}).items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = deep_merge(out[k], v)
-        else:
-            out[k] = copy.deepcopy(v)
-    return out
-
-
-def load_config(project: Path) -> dict:
-    path = project / CONFIG_NAME
-    if not path.exists():
-        raise SystemExit(f"{path} not found - run `autoloop.py init` first")
-    if yaml is None:
-        raise SystemExit("PyYAML is required: start the loop with `uv run --script autoloop.py`")
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if not isinstance(raw, dict):
-        raise SystemExit(f"{path} must contain a mapping")
-    return deep_merge(DEFAULTS, raw)
-
-
-def as_argv(cmd) -> list[str]:
-    return procs.split_command(cmd)
-
-
-def _model_of(argv: list[str]) -> str | None:
-    for i, a in enumerate(argv):
-        if a == "--model" and i + 1 < len(argv):
-            return argv[i + 1]
-        if a.startswith("--model="):
-            return a.split("=", 1)[1]
-    return None
-
-
-def check_config(cfg: dict) -> tuple[list[str], list[str]]:
-    """Return (errors, warnings). Errors stop a run; warnings are printed."""
-    errors: list[str] = []
-    warnings: list[str] = []
-
-    if not cfg.get("plans") and not cfg.get("goal"):
-        errors.append("no work: set `plans:` (openspec, speckit, stories, checklist, freeform) or `goal:`")
-    for i, p in enumerate(cfg.get("plans") or []):
-        t = (p or {}).get("type")
-        if t not in {"openspec", "speckit", "stories", "checklist", "freeform"}:
-            errors.append(f"plans[{i}]: unknown type {t!r}")
-        if t in {"stories", "checklist", "freeform"} and not p.get("file"):
-            errors.append(f"plans[{i}] ({t}): `file` is required")
-
-    if not cfg.get("validators"):
-        errors.append("at least one validator is required - the mechanical gate is not optional")
-    for i, v in enumerate(cfg.get("validators") or []):
-        if not v.get("name") or not v.get("run"):
-            errors.append(f"validators[{i}]: needs `name` and `run`")
-
-    builder_argv = as_argv(cfg["builder"]["command"])
-    builder_bin = Path(builder_argv[0]).name if builder_argv else ""
-    builder_model = cfg["builder"].get("model")
-    if not cfg.get("critics"):
-        warnings.append("no critics configured: nothing judges the work beyond the validators")
-    for i, c in enumerate(cfg.get("critics") or []):
-        if not c.get("name") or not c.get("command") or not c.get("focus"):
-            errors.append(f"critics[{i}]: needs `name`, `command` and `focus`")
-            continue
-        argv = as_argv(c["command"])
-        bad = set(c.get("blocking", ["high", "medium"])) - set(SEVERITIES)
-        if bad:
-            errors.append(f"critics[{i}] {c['name']}: unknown blocking severities {sorted(bad)}")
-        if argv and Path(argv[0]).name == builder_bin and _model_of(argv) in (None, builder_model):
-            warnings.append(
-                f"critic {c['name']!r} runs the same CLI and model as the builder - "
-                "correlated errors; use another model (codex, gemini, or --model)")
-    for i, a in enumerate(cfg.get("advisors") or []):
-        if not a.get("name") or not a.get("command"):
-            errors.append(f"advisors[{i}]: needs `name` and `command`")
-        bad = set(a.get("when", ["plan"])) - ADVISOR_WHEN
-        if bad:
-            errors.append(f"advisors[{i}]: unknown `when` values {sorted(bad)} (use {sorted(ADVISOR_WHEN)})")
-
-    for role in ("critics", "advisors"):
-        for i, c in enumerate(cfg.get(role) or []):
-            way = c.get("prompt", "stdin")
-            if way not in ("stdin", "file"):
-                errors.append(f"{role}[{i}]: `prompt` is stdin or file, not {way!r}")
-            elif way == "file" and PROMPT_FILE not in " ".join(as_argv(c.get("command"))):
-                errors.append(f"{role}[{i}]: `prompt: file` needs {PROMPT_FILE} in the command")
-
-    r = cfg["rounds"]
-    if not isinstance(r.get("max"), int) or r["max"] < 1:
-        errors.append("rounds.max must be an integer >= 1")
-
-    for kind in {(p or {}).get("type") for p in cfg.get("plans") or []} & {"openspec", "speckit"}:
-        for hook in ("validate", "finalize"):
-            cmd = (cfg.get("frameworks", {}).get(kind) or {}).get(hook)
-            if any(SHELL_WORD.fullmatch(word) for word in as_argv(cmd)):
-                errors.append(f"frameworks.{kind}.{hook} runs without a shell, so it cannot hold "
-                              "`&&`, pipes or redirects; put them in a script")
-            if cmd and not procs.find_program(as_argv(cmd)[0]):
-                warnings.append(f"frameworks.{kind}.{hook} needs `{as_argv(cmd)[0]}`, not on PATH - "
-                                "items of this kind cannot pass or finalize")
-    for tool_cmd in [builder_argv] + [as_argv(c.get("command")) for c in cfg.get("critics") or []] \
-            + [as_argv(a.get("command")) for a in cfg.get("advisors") or []]:
-        if tool_cmd and not procs.find_program(tool_cmd[0]):
-            warnings.append(f"command not found on PATH: {tool_cmd[0]}")
-    return errors, warnings
-
 
 # --------------------------------------------------------------------------- journal / inbox
 
@@ -262,6 +100,15 @@ class Inbox:
                 continue
         return out
 
+    def close(self, qid: str | None, text: str) -> None:
+        """The loop or a command dealt with the entry, so nobody has to answer it any more."""
+        path = self.dir / f"{qid}.json"
+        if qid and path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data["status"] == "open":
+                data.update(status="closed", answer=text, answered=now())
+                write_json_atomic(path, data)
+
     def answer(self, qid: str, text: str) -> None:
         path = self.dir / f"{qid}.json"
         if not path.exists():
@@ -282,53 +129,73 @@ class Inbox:
             write_json_atomic(path, data)
 
 
-# --------------------------------------------------------------------------- snapshots
+# --------------------------------------------------------------------------- requests from the person
 
-def snapshot(project: Path) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for root, dirs, files in os.walk(project):
-        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
-        for f in files:
-            p = Path(root) / f
-            try:
-                if p.stat().st_size > 2_000_000:
-                    continue
-                out[p.relative_to(project).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
-            except OSError:
-                continue
+def request(project: Path, command: str, **fields) -> None:
+    """Leave a request for the running loop, which reads them between steps and while it waits."""
+    folder = state_dir(project) / "requests"
+    write_json_atomic(folder / f"{time.time_ns():020d}-{os.getpid()}.json", {"command": command, "at": now(), **fields})
+
+
+def take_requests(project: Path) -> list[tuple[Path, dict]]:
+    out = []
+    for p in sorted((state_dir(project) / "requests").glob("*.json")):
+        try:
+            out.append((p, json.loads(p.read_text(encoding="utf-8"))))
+        except (json.JSONDecodeError, OSError):
+            continue
     return out
 
 
-def diff_snapshots(before: dict, after: dict) -> dict[str, list[str]]:
-    return {
-        "added": sorted(set(after) - set(before)),
-        "removed": sorted(set(before) - set(after)),
-        "modified": sorted(k for k in set(before) & set(after) if before[k] != after[k]),
-    }
+# --------------------------------------------------------------------------- one run at a time
 
+class RunLock:
+    """Held by the system for as long as the process lives, so a crash cannot leave it behind."""
+    FAR = 1 << 30  # Windows forbids others to read locked bytes; the message sits before them
 
-def changed_files_excerpt(project: Path, diff: dict, per_file: int = 6000, total: int = 60000) -> str:
-    parts: list[str] = []
-    used = 0
-    for rel in diff["added"] + diff["modified"]:
-        p = project / rel
+    def __init__(self, project: Path):
+        self.path = state_dir(project) / "run.lock"
+        self.fh = None
+
+    def acquire(self) -> bool:
+        fh = open(self.path, "a+", encoding="utf-8")
         try:
-            text = p.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            parts.append(f"### {rel}\n(binary or unreadable)\n")
-            continue
-        cut = text[:per_file]
-        note = "" if len(text) <= per_file else f"\n... ({len(text) - per_file} more chars)"
-        block = f"### {rel}\n```\n{cut}{note}\n```\n"
-        if used + len(block) > total:
-            parts.append(f"### {rel}\n(omitted: excerpt budget reached)\n")
-            continue
-        parts.append(block)
-        used += len(block)
-    if diff["removed"]:
-        parts.append("### removed\n" + "\n".join(f"- {r}" for r in diff["removed"]) + "\n")
-    return "\n".join(parts) if parts else "(no file changes)"
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(self.FAR)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+        self.fh = fh
+        fh.seek(0)
+        fh.truncate()
+        fh.write(json.dumps({"pid": os.getpid(), "started": now()}))
+        fh.flush()
+        return True
 
+    def holder(self) -> str:
+        try:
+            with open(self.path, encoding="utf-8") as fh:
+                data = json.loads(fh.read(500))
+            return f"process {data['pid']}, started {data['started']}"
+        except (OSError, ValueError, KeyError):
+            return "another process"
+
+    def release(self) -> None:
+        if self.fh:
+            if os.name == "nt":
+                import msvcrt
+                self.fh.seek(self.FAR)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            self.fh.close()
+            self.fh = None
+
+
+# --------------------------------------------------------------------------- text
 
 def tail(text: str, n: int = 4000) -> str:
     text = text or ""

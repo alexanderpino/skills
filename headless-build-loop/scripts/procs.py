@@ -121,7 +121,7 @@ _stopping = threading.Event()
 
 
 def run(argv: list[str] | str, prompt: str | None, cwd: Path, timeout: float, log: Path,
-        shell: bool = False, on_start=None) -> dict:
+        shell: bool = False, on_start=None, env: dict | None = None) -> dict:
     """Run one step. `argv` is a shell line when `shell` is set. Output stays in `log`.out/.err.
 
     `on_start(pid, start_id)` is called right after the start, so that a restarted loop can
@@ -145,7 +145,7 @@ def run(argv: list[str] | str, prompt: str | None, cwd: Path, timeout: float, lo
             if _stopping.is_set():
                 return {**res, "stopped": True, "stderr": "the loop is stopping"}
             try:
-                tree = _Tree(line, cwd, shell, fin, fout, ferr)
+                tree = _Tree(line, cwd, shell, fin, fout, ferr, env)
             except OSError as exc:
                 return {**res, "stderr": f"could not start: {exc}"}
             _running.add(tree)
@@ -175,7 +175,7 @@ def run(argv: list[str] | str, prompt: str | None, cwd: Path, timeout: float, lo
                stderr=err_file.read_text(encoding="utf-8", errors="replace"),
                worked_s=round(watch.worked, 1), suspended_s=round(watch.suspended, 1))
     if res["timeout"]:
-        res["stderr"] += f"\ntimed out after {timeout:g}s"
+        res["stderr"] += f"\ntimed out after {timeout:g}s (time spent waiting for a lock counts too)"
     return res
 
 
@@ -207,10 +207,11 @@ def allow_starts() -> None:
 class _Tree:
     """One started process with everything it starts."""
 
-    def __init__(self, line, cwd, shell, fin, fout, ferr):
+    def __init__(self, line, cwd, shell, fin, fout, ferr, env):
         self.stopped = False
         self.job = None
-        kw = {"cwd": cwd, "shell": shell, "stdin": fin, "stdout": fout, "stderr": ferr}
+        kw = {"cwd": cwd, "shell": shell, "stdin": fin, "stdout": fout, "stderr": ferr,
+              "env": {**os.environ, **env} if env else None}
         if not WINDOWS:
             self.proc = subprocess.Popen(line, start_new_session=True, **kw)
             return

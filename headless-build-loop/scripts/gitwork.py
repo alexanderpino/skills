@@ -139,6 +139,15 @@ def ignored(wt: Path, paths: list[str]) -> list[str]:
     return [p[2:] for p in out.split("\0") if p]
 
 
+def relative(wt: Path, path: str) -> str | None:
+    """A path as git names it, or None outside the worktree."""
+    full = Path(path) if Path(path).is_absolute() else wt / path
+    try:
+        return Path(os.path.realpath(full)).relative_to(os.path.realpath(wt)).as_posix()
+    except ValueError:
+        return None
+
+
 def restore(wt: Path, paths: list[str]) -> None:
     """Put tracked files of the loop's own worktree back to HEAD."""
     if paths:
@@ -182,9 +191,9 @@ def commit(wt: Path, paths: list[str], message: str, step_id: str, log: Path) ->
     return True, resolve(wt, "HEAD") or ""
 
 
-def commit_of_step(wt: Path, base: str, step_id: str) -> str | None:
+def commit_of_step(cwd: Path, base: str, step_id: str, branch: str = "HEAD") -> str | None:
     """The commit that a step already made before the loop was stopped."""
-    out = git(wt, "log", f"--format=%H %(trailers:key={TRAILER},valueonly,separator=%x20)", f"{base}..HEAD")
+    out = git(cwd, "log", f"--format=%H %(trailers:key={TRAILER},valueonly,separator=%x20)", f"{base}..{branch}")
     for line in out.splitlines():
         sha, _, steps = line.partition(" ")
         if step_id in steps.split():
