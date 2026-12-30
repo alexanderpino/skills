@@ -265,6 +265,25 @@ class Deciding(Command):
             self.configure(workspace={"base": "origin/main"}, integrate={"refresh": "git fetch", "commands": [["python", word]]})
             self.assertIn("src/ship.py, which a builder may write", " ".join(cf._writable_scripts(self.p, self.cfg)), word)
 
+    def test_old_logs_go_and_decisions_stay(self):
+        self.loop()
+        now, day = time.time(), 86400
+        journal = lc.state_dir(self.p) / "journal.jsonl"
+        for days, event in ((40, "step"), (40, "decision"), (1, "step")):
+            at = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now - days * day))
+            with open(journal, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"ts": at, "event": event, "mark": f"{event}-{days}"}) + "\n")
+        e = self.engine()
+        logs = e.ws.logs("openspec/one")
+        e.state["items"]["openspec/one"]["touched"] = now  # the clock of these tests stands in 1970
+        e.ws.old_logs(e.state, now)
+        text = journal.read_text(encoding="utf-8")
+        self.assertEqual([m in text for m in ("step-40", "decision-40", "step-1")], [False, True, True])
+        self.assertTrue(logs.exists())
+        e.state["items"]["openspec/one"]["touched"] = now - 40 * day
+        e.ws.old_logs(e.state, now)
+        self.assertFalse(logs.exists())
+
     def test_needs_of_a_roadmap_item_as_text(self):
         import detect
         self.put("roadmap/config.yaml", "x: 1\n")

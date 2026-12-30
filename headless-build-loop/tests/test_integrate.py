@@ -9,7 +9,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import AUTOCRLF, TASKS, Killed, LoopCase, gw, result
+from helpers import AUTOCRLF, TASKS, Killed, LoopCase, en, gw, result
 
 
 class Integrating(LoopCase):
@@ -188,6 +188,12 @@ class Integrating(LoopCase):
         self.assertEqual(self.names().count("critic"), 1, "the other changes are not the item's")
         tests = [i for i, n in enumerate(self.names()) if n == "run-tests"]
         self.assertGreater(tests[-1], self.names().index("ship"))
+
+    def test_waits_of_an_integrated_item_are_forgotten(self):
+        usual = self.on_ship
+        self.on_ship = lambda call: result(1, "", "no route") if call["n"] < 3 else usual(call)
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(en.load_state(self.p)["waits"], {})
 
     def test_final_command_that_changes_nothing(self):
         self.configure(frameworks={"openspec": {"finalize": "nothing"}})

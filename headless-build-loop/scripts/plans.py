@@ -68,33 +68,6 @@ def rel(project: Path, p: Path) -> str:
 
 # --------------------------------------------------------------------------- tasks
 
-def section_lines(text: str, section: str | None) -> list[str]:
-    lines = text.splitlines()
-    if not section:
-        return lines
-    out, inside, level = [], False, 0
-    for line in lines:
-        m = HEADING.match(line)
-        if m:
-            if inside and len(m.group(1)) <= level:
-                break
-            if not inside and m.group(2).strip() == section:
-                inside, level = True, len(m.group(1))
-                continue
-        if inside:
-            out.append(line)
-    return out
-
-
-def parse_tasks(text: str, section: str | None = None) -> list[tuple[bool, str]]:
-    tasks = []
-    for line in section_lines(text, section):
-        m = CHECK.match(line)
-        if m:
-            tasks.append((m.group(1) in "xX", m.group(2)))
-    return tasks
-
-
 @dataclass(frozen=True)
 class Task:
     line: int            # in the whole file, from 0
@@ -317,7 +290,7 @@ def from_speckit(project: Path, spec: dict, fw: dict) -> list[WorkItem]:
         notes = []
         if (d / "checklists").is_dir():
             for cl in sorted((d / "checklists").glob("*.md")):
-                open_ = [t for done, t in parse_tasks(cl.read_text(encoding="utf-8")) if not done]
+                open_ = [t for t in read_tasks(cl.read_text(encoding="utf-8")).tasks if not t.done]
                 if open_:
                     notes.append(f"{rel(project, cl)} has {len(open_)} unchecked requirement-quality items")
         title = d.name
@@ -422,7 +395,7 @@ def from_checklist(project: Path, spec: dict) -> list[WorkItem]:
         m = HEADING.match(line)
         if m and len(m.group(1)) == 2:
             sections.append(m.group(2).strip())
-    sections = [s for s in sections if parse_tasks(text, s)]
+    sections = [s for s in sections if read_tasks(text, s).tasks]
     items, prev = [], None
     if not sections:
         sections = [None]

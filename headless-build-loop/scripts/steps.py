@@ -15,7 +15,6 @@ PARK = "park"
 STEPS = ("workspace", "prepare", "approve_plan", "revise", "build", "fix", "check", "commit",
          "final_checks", "loop_tasks", "review", "person_tasks", "sync", "finalize", "integrate")
 # A finished step of these leaves a commit with a trailer; a restart looks for that first.
-COMMITTING = {"prepare", "revise", "commit", "sync", "finalize"}
 
 
 @dataclass(frozen=True)

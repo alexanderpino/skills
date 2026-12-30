@@ -18,6 +18,7 @@ import reporting
 import review as rv
 import steps
 from work import Park, StopRun, Waiting, Work, text_hash
+from takeover import take_over
 from workspace import Workspace
 
 SCHEMA = 2
@@ -355,19 +356,24 @@ class Engine:
     def step(self, item: pl.WorkItem) -> None:
         st = self.state["items"][item.id]
         work = Work(self, item, st)
-        resumed, step_id = bool(st["in_flight"]), work.step_id
-        if resumed:
-            for pid, started in st["in_flight"]["procs"]:
-                procs.end_survivor(pid, started)
+        before, step_id = st["in_flight"] or {}, work.step_id
+        for pid, started in before.get("procs", []):
+            procs.end_survivor(pid, started)
+        resumed = bool(before) and not before.get("taking_over")
         st["status"] = "active"
         try:
             if st["retry"]:
-                work.import_plan()
+                st["in_flight"] = {"id": step_id, "started": self.clock(), "procs": [], "taking_over": True}
+                self.save()  # it may run workspace.setup, which a crash must be able to find
+                take_over(work)
                 if st["step"] == "fix" and work.head() != st["parked_at"]:
                     st["step"] = "final_checks"  # the person repaired it on the branch
                 st["retry"] = False
             if st["step"] == "build" and not resumed and not work.approved():
                 st["step"] = "approve_plan"
+            if work.step_id != step_id:
+                self.ws.drop_temp(self.ws.temp_of(step_id))
+                step_id = work.step_id
             st["started"] = st["started"] or st["step"] in STARTS
             st["in_flight"] = {"id": work.step_id, "started": self.clock(), "procs": [], "resumed": resumed}
             st["touched"] = self.clock()
@@ -491,7 +497,8 @@ class Engine:
                 (st["status"] == "parked" and st["reason"] == "person_task"):
             return
         perms = self.cfg["permissions"]
-        allowed = [*perms["write_paths"], *perms["generated_paths"], *perms["deny_paths"], cf.decisions_file(self.cfg, st["item"]["name"])]
+        allowed = [*perms["write_paths"], *perms["generated_paths"], *perms["deny_paths"], cf.decisions_file(self.cfg, st["item"]["name"]),
+                   *([st["item"]["tasks_file"]] if st["item"].get("tasks_file") else [])]
         setup = set(st["setup_files"])
         c = gw.changes(wt, allowed, [], setup)
         if c.commit or c.outside:

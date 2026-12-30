@@ -350,53 +350,6 @@ class Work:
     def approved(self) -> bool:
         return bool(self.st["approval"]) and self.st["approval"]["hash"] == self.plan_hash()
 
-    def import_plan(self) -> None:
-        """On a retry: take over a plan that the person corrected in the checkout since."""
-        st = self.st
-        if not st["branch"] or not st["plan_from"] or st["finalized"]:
-            return
-        found = pl.find(self.project, self.cfg, self.item)
-        if not found:
-            return
-        old = self.item
-        self.item = found
-        theirs = self.docs(gw.resolve(self.project, "HEAD"))
-        self.item = old
-        known = [p for p in self.docs(st["start"]) if p != old.tasks_file or p in theirs]
-        if plan_hash(theirs) == st["plan_from"]:
-            return
-        ours = {p: t for p, t in self.docs().items() if p in known}
-        both = {"theirs": plan_hash(theirs), "ours": plan_hash(ours)}
-        seen, st["two_plans"] = st["two_plans"], None
-        if both["ours"] == both["theirs"] or (seen and seen["theirs"] == both["theirs"] and seen["ours"] != both["ours"]):
-            # The same on both sides, or the person brought the two together on the branch since they were told.
-            self.ensure()
-            self.reread()
-            st.update(plan_from=both["theirs"], step=self._first_step(), checked=None, mode="build")
-            return
-        if both["ours"] != st["plan_from"]:
-            st["two_plans"] = both
-            raise Park("two_plans", f"the plan was changed on {st['branch']} and in your checkout "
-                       f"({gw.resolve(self.project, 'HEAD')[:10]}). Bring them together on the branch and commit that, or undo yours in the checkout; then retry")
-        self.ensure()
-        gone = [p for p in known if p not in theirs]
-        for path, text in theirs.items():
-            now = gw.file_at(self.project, self.head(), path)
-            target = self.wt / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((pl.keep_ticks(text, now) if path == found.tasks_file and now else text).encode("utf-8", "surrogateescape"))
-        for path in gone:
-            (self.wt / path).unlink(missing_ok=True)
-        ok, out = gw.commit(self.wt, [*theirs, *gone], self._message("corrected plan"), self.step_id + "-plan", self.log("commit"))
-        if not ok:
-            raise Park("plan_problem", f"the corrected plan could not be committed: {lc.tail(out)}")
-        self.reread()
-        st.update(plan_from=plan_hash(theirs), step=self._first_step(), approval=None, feedback="", cause="", checked=None, mode="build")
-
-    def _first_step(self) -> str:
-        """Where an item with a corrected plan goes on: a list of tasks may still have to be written."""
-        return "prepare" if self.item.tasks_file and self.item.tasks_file not in self.docs() else "approve_plan"
-
     # ----------------------------------------------------------------------- steps: build
 
     def build(self) -> str:
@@ -799,7 +752,7 @@ class Work:
         rejected, is_open = [], False
         texts = {t["id"]: t["text"] for t in self.marked() if t["person"]}
         for i, have in list(st["person"].items()):  # a number may name another task since the plan was corrected
-            if have["status"] != "rejected" and have["text"] != texts.get(i):
+            if have["text"] != texts.get(i):
                 self.e.inbox.close(have["qid"], "the plan does not hold this task any more")
                 del st["person"][i]
         for t in self.marked():
@@ -940,6 +893,12 @@ class Work:
         raise Park("finalize_failed", f"{message}\nNothing was committed; what the commands made is in {patch}")
 
     def integrate(self) -> str:
+        outcome = self._integrate()
+        if outcome == "merged":
+            self.e.waits.succeeded(f"integrate/{self.item.id}", None)
+        return outcome
+
+    def _integrate(self) -> str:
         st, it = self.st, self.cfg["integrate"]
         self.ensure()
         base = self.refresh()

@@ -148,6 +148,55 @@ class Decided(Hands):
         self.ask("retry")
         self.assertEqual(self.loop(), 0)
 
+    def test_temporary_files_when_a_retry_changes_the_step(self):
+        self.configure(rounds={"max_fix": 0})
+        self.on_critic = lambda call: verdict(("high", "x")) if call["n"] == 1 else verdict(earlier=[("crit-1", "resolved")])
+        self.loop()
+        self.assertEqual(self.st()["step"], "fix")
+        self.by_hand({"src/fix.py": "x\n"})
+        folders = []
+        self.on_run_tests = lambda call: folders.append(Path(call["env"]["TMPDIR"]))
+        self.on_critic = lambda call: self.assertFalse(folders[0].exists()) or verdict(earlier=[("crit-1", "resolved")])
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(len(folders), 1)
+
+    def test_loop_killed_while_setup_runs_for_a_corrected_plan(self):
+        """The surviving setup is known, and the correction and its approval are not lost."""
+        self.configure(approval={"plan": "ask"}, workspace={"setup": ["install"]}, rounds={"max": 1})
+        self.on_install = lambda call: None
+        self.on_run_tests = lambda call: result(1, "red")
+        self.loop()
+        self.ask("approve")
+        self.loop()
+        self.assertEqual(self.st()["reason"], "max_rounds")
+        state = en.load_state(self.p)
+        self.g("worktree", "remove", "--force", self.st()["worktree"])
+        state["items"]["openspec/one"]["ready"] = False
+        en.save_state(self.p, state)
+        self.corrected()
+        self.ask("retry")
+        self.killed("on_install")
+        self.assertEqual(self.st()["in_flight"]["procs"], [[999_999_999, "gone"]])
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "approval")
+
+    def test_new_list_of_tasks_on_both_sides(self):
+        self.g("rm", "-q", PLAN)
+        self.g("commit", "-qm", "no tasks yet")
+        self.configure(rounds={"max": 1})
+        self.on_claude = lambda call: self.put(PLAN, TASKS, call["cwd"]) or claude()
+        self.assertEqual(self.loop(), 3)
+        self.put(PLAN, "- [ ] 1.1 write mine\n")
+        self.save("mine")
+        self.ask("retry")
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "two_plans")
+        self.g("revert", "--no-edit", "HEAD")
+        self.ask("retry")
+        self.loop()
+        self.assertIsNone(self.st()["two_plans"])
+
     def test_corrected_setup(self):
         self.put("lock.json", "1\n")
         self.save("lock")
@@ -379,6 +428,15 @@ class Plans(Hands):
         self.assertEqual(self.st()["reason"], "person_task")
         self.assertIn("approve the costs", self.inbox("person_task")[0]["text"])
 
+    def test_rejection_of_a_task_that_became_another_one(self):
+        self.loop()
+        self.put(PLAN, JUDGE.replace("judge the water", "approve the costs"))
+        self.save("another question")
+        self.ask("reject", task="1.2", why="wrong colour")
+        self.assertEqual(self.loop(), 3)
+        self.assertNotIn("wrong colour", "".join(self.prompts()))
+        self.assertIn("approve the costs", self.inbox("person_task")[0]["text"])
+
     def test_open_task_that_left_the_plan(self):
         self.loop()
         self.put(PLAN, TASKS)
@@ -437,6 +495,13 @@ class Prepared(Hands):
         self.assertEqual(self.loop(), 0)
         self.assertIn("hidden/x.md", self.prompts()[1])
         self.assertNotIn("hidden/x.md", self.prompts()[2])
+
+
+    def test_unsaved_list_keeps_the_worktree(self):
+        self.on_claude = lambda call: self.put(PLAN, "- [ ] 1.1 [loop:nope] x\n", call["cwd"]) or claude()
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "prepare_failed")
+        self.assertTrue((Path(self.st()["worktree"]) / PLAN).exists())
 
 
 class Answers(Hands):
