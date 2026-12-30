@@ -197,6 +197,34 @@ class FrameworkTests(Base):
         self.assertEqual(rules(v), ["help"])
         self.assertEqual(v[0].measure, 1)
 
+    def test_modules_of_a_program_need_no_help(self):
+        make_skill(self.root, "program", files={
+            "scripts/run.py": "import argparse\nimport core as c\nfrom plans import load\n",
+            "scripts/core.py": "x = 1\n", "scripts/plans.py": "import json, core\n",
+            "scripts/cli.mjs": "// --help\nimport { a } from './lib.mjs';\n",
+            "scripts/lib.mjs": "export const a = 1;\n", "tests/test_run.py": "x\n"})
+        self.assertEqual(self.lint("program"), [])
+
+    def test_script_that_only_a_test_or_itself_names_still_needs_help(self):
+        make_skill(self.root, "loose", files={
+            "scripts/run.py": "import argparse\n# import other\n",
+            "scripts/other.py": "import other\n", "scripts/test_other.py": "import other\n"})
+        v = self.lint("loose")
+        self.assertEqual(rules(v), ["help"])
+        self.assertIn("other.py", v[0].message)
+
+    def test_module_that_is_also_run_directly_needs_help(self):
+        make_skill(self.root, "both", files={
+            "scripts/run.py": "import argparse\nimport core\n",
+            "scripts/core.py": "if __name__ == '__main__':\n    print(1)\n",
+            "tests/test_run.py": "x\n"})
+        self.assertEqual(rules(self.lint("both")), ["help"])
+
+    def test_scripts_that_only_import_each_other_have_no_entry_point(self):
+        make_skill(self.root, "cycle", files={
+            "scripts/a.py": "import b\n", "scripts/b.py": "import a\n", "tests/test_a.py": "x\n"})
+        self.assertEqual(rules(self.lint("cycle")), ["help"])
+
 
 class RouteWordTests(Base):
     def test_retired_name_in_bold_or_path_is_a_route(self):

@@ -28,19 +28,23 @@ and OpenAI's Codex skills docs; where those disagree, the rule says which way th
    run needs, gotchas included. Move what only some runs need into `references/`, one
    level deep, each pointer saying when to load it. A skill without references is fine.
    Each fact has one owner; link to it instead of restating it.
-5. **Bundle helpers, never a framework.** Add a script only for deterministic work, or for
-   logic the agent would otherwise keep rewriting; otherwise prefer instructions. Each
-   script is one self-contained file of at most 1,000 lines: standard library only or
-   inline-pinned dependencies, no install step, no package or module tree, no vendored
-   `node_modules` or virtualenv. Code lives in `scripts/` (examples the agent copies may sit
-   in `assets/`); code anywhere else is a framework growing inside the skill. It runs
-   non-interactively, has `--help` and clear exit codes, keeps its output short, and is
-   tested by running it. `assets/` holds only short examples and templates the agent
-   copies, at most 300 lines each. Point to every file from `SKILL.md` by its path
-   relative to the skill folder and say whether to run it or read it; do not `@`-import it
-   (a CLAUDE.md feature that would load the whole file on every run). Nothing the user's
-   project imports at runtime ships in a skill: when a tool outgrows this rule, make it
-   its own installable tool and have the skill call it.
+5. **Bundle tools, never a framework.** A skill may ship a program that its steps run. It
+   does not ship code that the user's project imports, links or deploys; that belongs in a
+   library or tool of its own.
+   - Add a program only for deterministic work, or for logic the agent would otherwise keep
+     rewriting; otherwise prefer instructions.
+   - A program has one entry point with `--help`, clear exit codes and short output, and
+     runs non-interactively. It may be split into modules beside it in `scripts/`, each at
+     most 1,000 lines.
+   - It uses the standard library or inline-pinned dependencies, with no install step,
+     package metadata, vendored `node_modules` or virtualenv.
+   - A program of more than one file has automated tests, and every behaviour `SKILL.md`
+     promises has one. `mission-control` was retired for promising steps its code lacked.
+   - Code lives in `scripts/`. `assets/` holds only short examples and templates the agent
+     copies, at most 300 lines each.
+   - Point to every file from `SKILL.md` by its path relative to the skill folder and say
+     whether to run it or read it; do not `@`-import it (a CLAUDE.md feature that would load
+     the whole file on every run).
 6. **Scripts check form; the model judges meaning.** Pattern matching is fine for form:
    frontmatter, headings, schemas, file layout. Whether a description is clear or a spec
    is complete stays with the model.
