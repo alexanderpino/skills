@@ -324,6 +324,16 @@ class Reviews(LoopCase):
         self.assertEqual(self.loop(), 3)
         self.assertEqual((self.st()["reason"], self.st()["fixes"]), ("max_fixes", 2))
 
+    def test_same_finding_after_every_fix_asks_the_stuck_advisor(self):
+        self.configure(advisors=[{"name": "arch", "provider": "acme", "command": ["adviser"], "when": ["stuck"]}],
+                       rounds={"max_fix": 9, "stall_after": 2}, validators=[{"name": "e", "run": "run-end", "at": "end"}])
+        self.on_adviser = lambda call: "look at the cause"
+        self.on_run_end = lambda call: result(1, "never good")
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "stalled")
+        self.assertEqual(self.names().count("adviser"), 1)
+        self.assertLess(self.st()["fixes"], 9)
+
     def test_failing_check_in_a_fix_round_keeps_the_reason(self):
         self.on_critic = lambda call: verdict(("high", "leaks memory")) if call["n"] == 1 else verdict(earlier=[("crit-1", "resolved")])
         self.on_run_tests = lambda call: result(1, "broke a test") if call["n"] == 2 else None

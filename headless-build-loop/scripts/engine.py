@@ -55,7 +55,7 @@ def new_item(item: pl.WorkItem) -> dict:
             "branch": None, "worktree": None, "start": None, "base": None, "ready": False, "setup_files": [],
             "mode": "build", "group": "", "rounds": 0, "total_rounds": 0, "prepares": 0, "plan_reviews": 0, "fixes": 0, "syncs": 0,
             "stall": 0, "last_fp": None, "stuck": False, "stuck_for": None, "feedback": "", "advice": {}, "note": "", "said": "", "last_session": None,
-            "told": "", "cause": "", "answers": [], "passed": None, "started": False, "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None, "staged": None,
+            "told": "", "cause": "", "answers": [], "passed": None, "cut_off": False, "tasks": [], "started": False, "writes": [], "strays": [], "notes": [], "commits": [], "tree_ok": None, "staged": None,
             "approval": None, "asked": None, "rejected": None, "plan_from": None, "two_plans": None, "retry": False,
             "levels": {}, "raised": {}, "level_person": None, "reviews": {"plan": {}, "code": {}}, "not_reviewed": [],
             "marked": [], "loop": {}, "person": {}, "parked_at": None, "checked": None, "finalized": None, "final_files": [], "merged": None,
@@ -120,12 +120,13 @@ def apply_request(state: dict, inbox: lc.Inbox, req: dict) -> str:
 
 
 def unpark(st: dict) -> None:
-    st.update(status="active", reason=None, message="", ask_id=None)
+    """`retry` has the item look for a plan that the person corrected in the checkout before they decided."""
+    st.update(status="active", reason=None, message="", ask_id=None, retry=True)
 
 
 def retry(st: dict) -> None:
     unpark(st)
-    st.update({k: 0 for k in COUNTERS}, last_fp=None, stuck=False, stuck_for=None, retry=True)
+    st.update({k: 0 for k in COUNTERS}, last_fp=None, stuck=False, stuck_for=None)
     for recs in st["reviews"].values():
         for rec in recs.values():
             rec["errors"] = {}
@@ -192,14 +193,31 @@ class Engine:
                     items.append(i)
         finished = {k for k, v in self.state["items"].items() if v["status"] == "done"}
         self.items = pl.order(items, self.cfg["roadmap"], finished)
+        self.later: dict[str, str] = {}
         for i in self.items:
             st = self.state["items"].setdefault(i.id, new_item(i))
+            merged = st["status"] == "done" and self.is_merged(st)
+            if st["status"] == "done" and self._has_new_tasks(i, st):
+                if merged:
+                    lc.journal(self.project, "started_over", item=i.id, why="new tasks")
+                    st = self.state["items"][i.id] = new_item(i)
+                else:
+                    self.later[i.id] = st["branch"]
             if st["branch"]:  # its own version may be further than the checkout's
                 known = {k: v for k, v in st["item"].items() if k in fields}
                 for k, v in known.items():
                     if k not in ("depends_on", "validate_cmd", "finalize_cmd", "skip_if_complete"):  # today's config decides those
                         setattr(i, k, v)
             st["item"] = vars(i)
+
+    def _has_new_tasks(self, item: pl.WorkItem, st: dict) -> bool:
+        """Did the person add tasks to a list that was finished before?"""
+        text = gw.file_at(self.project, "HEAD", item.tasks_file) if item.tasks_file else None
+        open_ = [t.text for t in pl.read_tasks(text or "", item.section).tasks if not t.done]
+        at = gw.resolve(self.project, st["merged"]) if st["merged"] and st["merged"] != "person" else None
+        if st["reason"] == "skipped" or (at and gw.is_ancestor(self.project, at, "HEAD")):
+            return bool(open_)  # the checkout has the ticks, so whatever is open was opened later
+        return any(t not in st["tasks"] for t in open_)
 
     def mine(self) -> list[pl.WorkItem]:
         return [i for i in self.items if self.only is None or i.id in self.only]
@@ -326,8 +344,8 @@ class Engine:
         return found
 
     def _skip(self, item: pl.WorkItem, st: dict) -> bool:
-        done, total, _ = pl.task_status(self.project, item)
-        if item.skip_if_complete and total and done == total:
+        tasks = pl.read_tasks(gw.file_at(self.project, "HEAD", item.tasks_file) or "", item.section).tasks if item.tasks_file else []
+        if item.skip_if_complete and tasks and all(t.done for t in tasks):
             st.update(status="done", reason="skipped", message="all tasks were done before the loop started")
             return True
         return False
@@ -362,11 +380,11 @@ class Engine:
             self.park(work, exc.reason, exc.message)
         except Waiting as exc:
             self._wait(work, exc)
-        except (gw.GitError, OSError) as exc:
-            self.park(work, "error", f"{type(exc).__name__}: {exc}")
         except StopRun:
             self.ws.drop_temp(self.ws.temp_of(step_id))
             raise
+        except (gw.GitError, OSError, ValueError, SystemExit, cf.yaml.YAMLError) as exc:  # a file nobody can read stops one item
+            self.park(work, "error", f"{type(exc).__name__}: {exc}")
         finally:
             self.now_doing = None
         self.ws.drop_temp(self.ws.temp_of(step_id))
@@ -473,7 +491,7 @@ class Engine:
                 (st["status"] == "parked" and st["reason"] == "person_task"):
             return
         perms = self.cfg["permissions"]
-        allowed = [*perms["write_paths"], *perms["generated_paths"], *perms["deny_paths"], self.cfg["decisions_file"]]
+        allowed = [*perms["write_paths"], *perms["generated_paths"], *perms["deny_paths"], cf.decisions_file(self.cfg, st["item"]["name"])]
         setup = set(st["setup_files"])
         c = gw.changes(wt, allowed, [], setup)
         if c.commit or c.outside:
@@ -579,11 +597,15 @@ class Engine:
     def _end(self) -> int:
         left = [i for i in self.mine() if self.state["items"][i.id]["status"] != "done"]
         lc.journal(self.project, "run_end", left=[i.id for i in left])
-        if not left:
+        later = {i.id: self.later[i.id] for i in self.mine() if i.id in self.later}
+        if not left and not later:
             self.message = "everything is done"
             return EXIT_OK
         self.message = "only you can go on: " + "; ".join(
             f"{i.id}: {s['reason'] or s['blocked']}" for i in left for s in [self.state["items"][i.id]])
+        if later:
+            self.message = "; ".join(([self.message] if left else []) + [f"{i} has new tasks, which are built in the next run after {b} is merged"
+                                                                        for i, b in later.items()])
         merge = [self.state["items"][i]["branch"] for i in self.open_items() if self.state["items"][i]["status"] == "done"]
         if merge:
             self.message += f". Branches to merge into {self.base_ref()}: {', '.join(merge)}"

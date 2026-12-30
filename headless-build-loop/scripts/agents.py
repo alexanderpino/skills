@@ -57,7 +57,7 @@ def builder_policy(cfg: dict, item: pl.WorkItem, wt: Path, phase: str, temp: Pat
         protected += [p for p in item.context_files if p != item.tasks_file]
     # The builder may always run the validators exactly as the person wrote them.
     perms["commands"]["allow"] = list(perms["commands"].get("allow") or []) + validator_commands(cfg)
-    perms.update(write_paths=write + [cfg["decisions_file"]], protected_paths=protected, read_roots=[str(temp)])
+    perms.update(write_paths=write + [cf.decisions_file(cfg, item.name)], protected_paths=protected, read_roots=[str(temp)])
     return po.Policy(wt, perms)
 
 
@@ -81,7 +81,7 @@ def builder_rules(cfg: dict, item: pl.WorkItem, policy: po.Policy, phase: str) -
         "- Never stop to ask. AskUserQuestion is unavailable. For a decision that is genuinely the "
         "person's, call mcp__loopgate__ask_person with a concrete default, then carry on with that default.",
         "- Decide everything else yourself from the spec, the code and sensible convention.",
-        f"- Record every assumption, default or deviation as one line in {cfg['decisions_file']}.",
+        f"- Record every assumption, default or deviation as one line in {cf.decisions_file(cfg, item.name)}.",
         f"- You may write only to: {', '.join(policy.write)}." + ("" if phase == "revise" else " The plan documents are "
                                                                  "read-only, except for ticks in the task list."),
         f"- Commands run from the project root. Reading and searching inside the project is allowed; besides that only "

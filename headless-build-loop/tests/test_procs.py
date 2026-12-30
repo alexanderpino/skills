@@ -40,6 +40,16 @@ def alive(pid: int) -> bool:
         return False
 
 
+def gone(pid: int, within: float = 10) -> bool:
+    """The requirement: the whole tree has ended within 10 seconds."""
+    deadline = time.monotonic() + within
+    while alive(pid):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def kill(pid: int) -> None:
     if alive(pid):
         cmd = ["taskkill", "/F", "/PID", str(pid)] if WINDOWS else ["kill", "-9", str(pid)]
@@ -142,6 +152,7 @@ class LifetimeTests(Base):
         self.assertLess(time.monotonic() - t, 6 + 8)
         self.assertTrue(r["timeout"])
         self.assertIn("timed out after 6s", r["stderr"])
+        self.assertIn("lock", r["stderr"])
         time.sleep(0.5)
         self.assertFalse(alive(self.grandchild()))
 
@@ -179,16 +190,16 @@ class LifetimeTests(Base):
             time.sleep(0.05)
         loop.kill()
         loop.wait()
-        time.sleep(1)
+        if not WINDOWS:
+            time.sleep(1)  # nobody ends them until the restart
         gc = self.grandchild()
         pid, sid = (self.dir / "child").read_text().split(" ", 1)
         if not WINDOWS:
             self.assertFalse(procs.end_survivor(int(pid), "another start"), "a reused pid is left alone")
             self.assertTrue(alive(gc))
             self.assertTrue(procs.end_survivor(int(pid), sid))
-            time.sleep(0.5)
-        self.assertFalse(alive(int(pid)))
-        self.assertFalse(alive(gc))
+        self.assertTrue(gone(int(pid)))
+        self.assertTrue(gone(gc))
 
     def test_start_id_tells_processes_apart(self):
         self.assertIsNotNone(procs.start_id(os.getpid()))

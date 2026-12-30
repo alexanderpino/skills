@@ -129,6 +129,8 @@ class LoopCase(unittest.TestCase):
             call["n"] = 1 + sum(c["name"] == name for c in self.calls)
             self.calls.append(call)
         Path(log).parent.mkdir(parents=True, exist_ok=True)
+        if not Path(cwd).is_dir():  # as the real runner does
+            return result(126, "", f"could not start: no folder {cwd}")
         if on_start:
             on_start(999_999_999, "gone")
         hook = getattr(self, "on_" + "".join(c if c.isalnum() else "_" for c in name), None)

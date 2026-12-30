@@ -100,7 +100,7 @@ class Work:
 
     def reread(self) -> None:
         """The plan's files after a round that may have added some."""
-        found = next((i for i in pl.discover(self.wt, self.cfg) if i.id == self.item.id), None)
+        found = pl.find(self.wt, self.cfg, self.item)
         if found:
             found.depends_on = self.item.depends_on
             self.item = found
@@ -168,20 +168,26 @@ class Work:
         state["removals"] = [r for r in state["removals"] if r not in ours]
         if not (self.wt / ".git").exists():
             gw.add_worktree(self.project, self.wt, self.st["branch"], self.st["start"])
+        before = {p for p, _ in gw.status(self.wt)}
         for n, line in enumerate(cf.command_list(self.cfg["workspace"]["setup"]), 1):
             problem = self.shell(line, f"setup-{n}", "setup", SETUP_TIMEOUT_S)
             if problem:
+                gw.restore(self.wt, self._changed_since(before))
                 raise Park("workspace_failed", problem)
+        tracked = self._changed_since(before)
+        if tracked:
+            gw.restore(self.wt, tracked)  # so that a corrected setup starts clean
+            raise Park("workspace_failed", "workspace.setup changes tracked files: " + ", ".join(tracked))
         changed = gw.status(self.wt)
-        if any(tracked for _, tracked in changed):
-            raise Park("workspace_failed", "workspace.setup changes tracked files: "
-                       + ", ".join(p for p, tracked in changed if tracked))
-        self.st.update(setup_files=[p for p, _ in changed], ready=True)
+        self.st.update(setup_files=[p for p, is_tracked in changed if not is_tracked], ready=True)
         self.e.save()
+
+    def _changed_since(self, before: set[str]) -> list[str]:
+        return [p for p, tracked in gw.status(self.wt) if tracked and p not in before]
 
     def allowed(self) -> list[str]:
         perms = self.cfg["permissions"]
-        return [*perms["write_paths"], *perms["generated_paths"], self.cfg["decisions_file"],
+        return [*perms["write_paths"], *perms["generated_paths"], cf.decisions_file(self.cfg, self.item.name),
                 *([self.item.tasks_file] if self.item.tasks_file else [])]
 
     def look(self, allowed: list[str] | None = None, builder: bool = True) -> gw.Changes:
@@ -213,6 +219,10 @@ class Work:
     def clean_start(self) -> None:
         """Before a step that expects only committed work: somebody's uncommitted work is never thrown away."""
         c = self.look()
+        if (c.commit or c.outside) and (self.st["in_flight"] or {}).get("resumed"):  # left by a check that was cut off
+            patch = self._set_aside("cut-off")
+            self.note(f"the loop was stopped during this step; the changes it found are in {patch}")
+            c = self.look()
         if c.commit or c.outside:
             raise Park("uncommitted_changes", f"{self.wt} holds uncommitted changes: {', '.join((c.commit + c.outside)[:10])}. "
                        "Commit them on the item's branch or undo them, then retry")
@@ -309,6 +319,7 @@ class Work:
             return "ask"
         by = {"by": "auto"}
         if mode == "critic":
+            self.ensure()  # the critics run in it
             outcome = self._review("plan", lambda rec: rv.plan_packet(docs, rec, self._part()), "", self.head())
             recs = self._records("plan")
             need = self.cfg["approval"]["pass_score"]
@@ -344,7 +355,7 @@ class Work:
         st = self.st
         if not st["branch"] or not st["plan_from"] or st["finalized"]:
             return
-        found = next((i for i in pl.discover(self.project, self.cfg) if i.id == self.item.id), None)
+        found = pl.find(self.project, self.cfg, self.item)
         if not found:
             return
         old = self.item
@@ -361,7 +372,7 @@ class Work:
             # The same on both sides, or the person brought the two together on the branch since they were told.
             self.ensure()
             self.reread()
-            st.update(plan_from=both["theirs"], step="approve_plan", checked=None, mode="build")
+            st.update(plan_from=both["theirs"], step=self._first_step(), checked=None, mode="build")
             return
         if both["ours"] != st["plan_from"]:
             st["two_plans"] = both
@@ -380,7 +391,11 @@ class Work:
         if not ok:
             raise Park("plan_problem", f"the corrected plan could not be committed: {lc.tail(out)}")
         self.reread()
-        st.update(plan_from=plan_hash(theirs), step="approve_plan", approval=None, feedback="", cause="", checked=None, mode="build")
+        st.update(plan_from=plan_hash(theirs), step=self._first_step(), approval=None, feedback="", cause="", checked=None, mode="build")
+
+    def _first_step(self) -> str:
+        """Where an item with a corrected plan goes on: a list of tasks may still have to be written."""
+        return "prepare" if self.item.tasks_file and self.item.tasks_file not in self.docs() else "approve_plan"
 
     # ----------------------------------------------------------------------- steps: build
 
@@ -415,9 +430,11 @@ class Work:
         log.parent.mkdir(parents=True, exist_ok=True)
         argv = ag.builder_argv(self.cfg, self.item, policy, phase, self.project, log, self.step_id)
         answers = [a for a in self.e.inbox.pending_answers(self.item.id) if a["kind"] == "question"]
+        interrupted, st["cut_off"] = st["cut_off"] or bool((st["in_flight"] or {}).get("resumed")), True
         prompt = ag.builder_prompt(self.cfg, self.item, phase, handover=self._handover(), feedback=self.unresolved(),
-                                   answers=answers, interrupted=bool((st["in_flight"] or {}).get("resumed")), **kw)
+                                   answers=answers, interrupted=interrupted, **kw)
         res, failure = self.ask(b, argv, prompt, "builder", phase, self.cfg["rounds"]["timeout_s"])
+        st["cut_off"] = False  # a usage limit does not get here
         st["answers"] = [a["id"] for a in answers]  # taken off the list with the commit; a round that fails gets them again
         if failure and failure.reason.startswith(fl.DEFERRED):
             self.e.inbox.once(f"{self.item.id} {failure.reason}", "permission", self.item.id, phase,
@@ -548,6 +565,7 @@ class Work:
         title = "fix" if st["mode"] == "fix" else st["group"]
         sha = self.already()
         if not sha:
+            self.ensure()
             c = self.look()
             st["staged"] = gw.staged_tree(self.wt, c.commit)
             self.e.save()
@@ -561,7 +579,9 @@ class Work:
         self._round_done()
         tree = gw.tree(self.project, head)
         st["tree_ok"] = tree if st.pop("clean_check", False) and tree == st["staged"] else None  # a commit hook may change files
-        st.update(rounds=0, stall=0, last_fp=None, cause="", told="", advice={}, stuck=False)
+        if st["mode"] == "build":  # a fix that did not help is the same problem again, whatever it committed
+            st.update(stall=0, last_fp=None)
+        st.update(rounds=0, cause="", told="", advice={}, stuck=False)
         return "ok"
 
     def _message(self, group: str) -> str:
@@ -638,7 +658,7 @@ class Work:
             if outcome != "ok":
                 return outcome
             self.e.decide(self, "code_reviewed", level=st["levels"]["code"], commit=head, critics=list(self._records("code")))
-        st["checked"] = head
+        st.update(checked=head, stall=0, last_fp=None)
         return "ok"
 
     def _new_base(self, head: str) -> None:
@@ -765,10 +785,17 @@ class Work:
                     f"\n  {k}: {f[k]}" for k in ("where", "evidence", "fix") if f[k]))
         return "\n".join(rows)
 
+    def _unread_answers(self) -> list[str]:
+        return [a["id"] for a in self.e.inbox.pending_answers(self.item.id) if a["kind"] == "question"]
+
     def person_tasks(self) -> str:
         st, head = self.st, self.head()
         if head != st["checked"]:
             return "changed"
+        answers = self._unread_answers()
+        if answers and not st["finalized"]:
+            st["feedback"] = f"The person answered {', '.join(answers)}. Change the work where it assumed something else; where it fits, change nothing."
+            return "rejected"
         rejected, is_open = [], False
         texts = {t["id"]: t["text"] for t in self.marked() if t["person"]}
         for i, have in list(st["person"].items()):  # a number may name another task since the plan was corrected
@@ -852,10 +879,11 @@ class Work:
         commands = cf.command_list(self.item.finalize_cmd)
         if st["finalized"]:
             return "ok" if self.head() == st["checked"] else "changed"
+        st["tasks"] = [t.text for t in self.tasks().tasks]  # to notice later what the person added
         sha = self.already()
         if sha:
             return self._finalized(sha)
-        if self.head() != st["checked"]:
+        if self.head() != st["checked"] or self._unread_answers():
             return "changed"
         marked = self.marked()
         if not commands and not marked and not any(v.get("at") == "finalize" for v in self.cfg["validators"]):
@@ -898,12 +926,17 @@ class Work:
         self.st.update(finalized=sha, checked=sha if same else None, final_files=[n for n in names if n and n in self.st["final_files"]])
         return "ok" if same else "changed"  # by a commit hook, after the checks
 
-    def _undo_finalize(self, message: str) -> None:
-        patch = self.log("result.patch")
+    def _set_aside(self, name: str) -> Path:
+        """Back to the last commit, with everything that differs from it kept as a patch and as files."""
+        patch = self.log(f"{name}.patch")
         patch.parent.mkdir(parents=True, exist_ok=True)
         gw.git(self.wt, "add", "-A", "--intent-to-add")
         patch.write_bytes(gw.git(self.wt, "diff", "--binary", "HEAD").encode("utf-8", "surrogateescape"))
-        gw.back_to_head(self.wt, self.log("result"), self.setup)
+        gw.back_to_head(self.wt, self.log(name), self.setup)
+        return patch
+
+    def _undo_finalize(self, message: str) -> None:
+        patch = self._set_aside("result")
         raise Park("finalize_failed", f"{message}\nNothing was committed; what the commands made is in {patch}")
 
     def integrate(self) -> str:

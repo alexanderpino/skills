@@ -6,6 +6,7 @@ markdown checklists (one item per `##` section) and freeform plan text.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -209,9 +210,25 @@ def tick(text: str, tasks: list[Task]) -> str:
 
 
 def keep_ticks(corrected: str, worked_on: str) -> str:
-    """The corrected plan, with tasks ticked that were done and whose text did not change."""
-    done = {t.text for t in read_tasks(worked_on).tasks if t.done}
-    return tick(corrected, [t for t in read_tasks(corrected).tasks if t.text in done and not t.done])
+    """The corrected plan, with the tasks ticked that were done and whose text did not change.
+
+    A text that occurs once in both is the same task wherever it stands. One that occurs more often, such as "add
+    tests" in every group, is only the same under the same heading, and each tick counts once.
+    """
+    old, new = read_tasks(worked_on), read_tasks(corrected)
+    count = [Counter(t.text for t in x.tasks) for x in (old, new)]
+
+    def key(x: TaskList, t: Task):
+        return t.text if all(c[t.text] == 1 for c in count) else (x.groups[t.group], t.text)
+
+    done = Counter(key(old, t) for t in old.tasks if t.done)
+    done.subtract(key(new, t) for t in new.tasks if t.done)
+    out = []
+    for t in new.tasks:
+        if not t.done and done[key(new, t)] > 0:
+            done[key(new, t)] -= 1
+            out.append(t)
+    return tick(corrected, out)
 
 
 def task_status(project: Path, item: WorkItem) -> tuple[int, int, list[str]]:
@@ -232,11 +249,15 @@ def _include(name: str, spec: dict) -> bool:
     return any(fnmatchcase(name, p) for p in inc) and not any(fnmatchcase(name, p) for p in exc)
 
 
+SOURCES = {"openspec": "openspec", "speckit": "speckit", "story": "stories", "checklist": "checklist", "freeform": "freeform"}
+
+
 def wanted(item: WorkItem, cfg: dict) -> bool:
     """Does the config still ask for this item, whose plan may be gone from the checkout?"""
+    specs = [s for s in cfg.get("plans") or [] if s["type"] == SOURCES[item.kind]]
     if item.kind not in ("openspec", "speckit"):
-        return True
-    spec = next((s for s in cfg.get("plans") or [] if s["type"] == item.kind and _include(item.name, s)), None)
+        return bool(specs) or (item.kind == "freeform" and bool(cfg.get("goal")))
+    spec = next((s for s in specs if _include(item.name, s)), None)
     if spec is None:
         return False
     fw = cfg["frameworks"].get(item.kind) or {}
@@ -451,6 +472,21 @@ def discover(project: Path, cfg: dict) -> list[WorkItem]:
     if cfg.get("goal"):
         items += from_freeform(project, None, tracking, goal=str(cfg["goal"]))
     return items
+
+
+def find(project: Path, cfg: dict, item: WorkItem) -> WorkItem | None:
+    """This item as the plans in a folder describe it. That may be an older worktree, without the other sources."""
+    own = [{**cfg, "plans": [s], "goal": None} for s in cfg.get("plans") or [] if s["type"] == SOURCES[item.kind]]
+    if item.kind == "freeform":
+        own.append({**cfg, "plans": []})
+    for c in own:
+        try:
+            hit = next((i for i in discover(project, c) if i.id == item.id), None)
+        except SystemExit:  # the file of this source is not there
+            continue
+        if hit:
+            return hit
+    return None
 
 
 def resolve_ref(ref: str, items: list[WorkItem], context: str, finished: set[str] = frozenset()) -> str:

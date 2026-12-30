@@ -21,7 +21,7 @@ map (openspec, speckit), `sequential` (checklist, default true: each section dep
 
 - **OpenSpec**: `proposal.md`, `design.md`, `specs/**/*.md` as context; title from the proposal's
   first heading. Delta specs are protected: the builder never edits them; deviations go to
-  DECISIONS.md or `ask_person`. Archiving is done by the loop, not the builder.
+  the decisions file or `ask_person`. Archiving is done by the loop, not the builder.
 - **Spec Kit**: `spec.md`, `plan.md`, `data-model.md`, `research.md`, `quickstart.md`,
   `contracts/**`. Unticked items in `checklists/*.md` are filed as inbox notes, not a stop -
   Spec Kit's own implement step would ask here; this loop does not wait.

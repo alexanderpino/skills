@@ -62,7 +62,9 @@ decisions: run the command only after they said so.
 |---|---|
 | `approval` | `approve <item>`, or `reject <item> "<why>"`: the plan is revised and asked again |
 | `person_task` | `close <item> <task> "<note>"`, or `reject <item> <task> "<why>"`: a fix round, then asked again |
-| a question | `answer <id> "<text>"`: the builder went on with its own assumption and gets this next round |
+| a question | `answer <id> "<text>"`: the builder went on with its own assumption and gets this next round; when the work was finished meanwhile, a fix round first |
+| `permission`: something was refused | allow it in `autoloop.yaml` for the next run, or `answer <id> "no"` to take it off the list |
+| an item has new tasks | they are built in the first run after its earlier branch is merged |
 | `max_open_items` is reached | the person merges a branch; the loop sees merges, squash merges too |
 | a merge it cannot see, or an item merged by hand | `integrated <item>` |
 | `max_rounds`, `max_fixes`, `stalled` | read the last output in `status`. Usually the plan or a check is wrong: correct and commit it, then `retry <item> "<advice>"` |
@@ -73,6 +75,7 @@ decisions: run the command only after they said so.
 | any other | the message says what happened and what to do |
 
 Work that the person commits on an item's branch is welcome: after `retry` it goes through the checks and the review first.
+A plan that they corrected and committed in the checkout is taken over with `approve`, `reject`, `close` and `retry` alike.
 After a `retry` or `approve`, start `run` again; a loop that is running takes it up by itself.
 
 More: `level <item> light|normal|heavy "<why>"` sets how many critics look; `why <item>` shows who approved and

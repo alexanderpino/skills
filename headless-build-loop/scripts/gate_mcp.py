@@ -96,7 +96,7 @@ class Gate:
         qid = self.inbox.add("question", self.item, self.step, q, default, list(args.get("options") or []))
         journal(self.project, "question", item=self.item, step=self.step, id=qid, question=q, default=default)
         return (f"Filed as {qid}. Nobody will answer during this run. Continue now with your "
-                f"default ({default}) and add a line to DECISIONS.md: '{qid}: assumed {default}'. "
+                f"default ({default}) and add a line to the decisions file: '{qid}: assumed {default}'. "
                 "If the person answers, the answer arrives in a later round.")
 
 

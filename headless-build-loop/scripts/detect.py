@@ -19,7 +19,6 @@ def detect(project: Path) -> dict:
     plans, roadmap = [], {"order": [], "depends_on": {}}
     changes = pl.from_openspec(project, {}, {})
     known = {c.name for c in changes} | {re.sub(r"^\d{4}-\d\d-\d\d-", "", p.name) for p in (project / "openspec/changes/archive").glob("*")}
-    changes = [c for c in changes if not c.tasks_file or not _all_done(project, c)] or changes
     if changes:
         plans.append({"type": "openspec"})
         ids = [c.name for c in changes]

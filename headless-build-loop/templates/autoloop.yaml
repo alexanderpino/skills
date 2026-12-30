@@ -117,4 +117,4 @@ cleanup:                      # AUTOLOOP_PROJECT and AUTOLOOP_ITEM are set for e
   #  - docker image prune -a -f --filter label=autoloop=my-project
   #  - docker builder prune -f --filter until=168h     # the build cache of other projects as well
 
-decisions_file: DECISIONS.md  # the builder notes its assumptions here
+decisions_file: "decisions/{name}.md"  # the builder notes its assumptions here; one file per item cannot conflict

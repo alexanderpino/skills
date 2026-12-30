@@ -248,6 +248,18 @@ The loop SHALL save its position before and after every step. After a crash, a r
 - **WHEN** the person adds an open task to the list on the branch of a parked item whose tasks were all done, and retries it
 - **THEN** the changed plan needs approval again, and the task is built before the item is finalized
 
+#### Scenario: Approval after the plan was corrected in the checkout
+- **WHEN** an item waits for the person, who commits a corrected plan in the checkout and then approves, or closes a task
+- **THEN** the corrected plan is taken over and approval is asked for that plan; the earlier one is not built
+
+#### Scenario: Answer after the last round
+- **WHEN** the person answers a question after the last build round and before the item is finalized
+- **THEN** a fix round gets the answer before the item is finalized
+
+#### Scenario: New tasks in a finished list
+- **WHEN** the person adds a task to a list that was finished and merged, or that was complete before the loop started
+- **THEN** the next run starts the item again; when the earlier branch is not merged yet, the run says so and exits with code 3
+
 #### Scenario: Config corrected after an item was parked
 - **WHEN** an item was parked because of a wrong framework command, and the person corrects the config and retries it
 - **THEN** the next run uses the corrected command

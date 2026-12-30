@@ -31,7 +31,7 @@ DEFAULTS: dict = {
     "plans": [],
     "roadmap": {"order": [], "depends_on": {}},
     "tracking_dir": "autoloop-plans",
-    "decisions_file": "DECISIONS.md",
+    "decisions_file": "decisions/{name}.md",
     "frameworks": {
         "openspec": {"validate": "openspec validate {name} --strict --no-interactive",
                      "finalize": "openspec archive {name} --yes", "finalize_paths": ["openspec/**"]},
@@ -369,6 +369,11 @@ def _order_by_accident(cfg: dict, items: list) -> list[str]:
             out.append(f"{len(free)} {kind} items have neither an order nor dependencies, so they are taken "
                        "alphabetically; set roadmap.order when the order matters")
     return out
+
+
+def decisions_file(cfg: dict, name: str) -> str:
+    """One file per item by default: items that add to the same one conflict when they are merged."""
+    return cfg["decisions_file"].replace("{name}", name)
 
 
 def branch_name(cfg: dict, item) -> str:

@@ -5,13 +5,14 @@
 """What happens after a person stepped in: a commit, a config, a plan or an answer.    uv run --script tests/test_person.py"""
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import time
 import unittest
 from pathlib import Path
 
-from helpers import AUTOCRLF, TASKS, LoopCase, claude, lc, limit, result, verdict
+from helpers import AUTOCRLF, TASKS, LoopCase, claude, en, lc, limit, result, verdict
 
 PLAN = "openspec/changes/one/tasks.md"
 JUDGE = "## 1. First\n- [ ] 1.1 write a\n- [ ] 1.2 [person] judge the water\n"
@@ -78,6 +79,233 @@ class Commits(Hands):
         self.ask("approve")
         self.assertEqual(self.loop(), 0)
         self.assertIn("z = ", self.g("show", "autoloop/one:src/z.py"))
+
+
+class Decided(Hands):
+    """The loop never reports success while something that the person decided was not used."""
+
+    def corrected(self):
+        self.put(PLAN, TASKS.replace("write a", "write better"))
+        self.save("corrected")
+
+    def test_approve_after_correcting_the_plan_in_the_checkout(self):
+        self.configure(approval={"plan": "ask"})
+        self.loop()
+        self.corrected()
+        self.ask("approve")
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "approval", "the corrected plan is asked about")
+        self.ask("approve")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("better = ", self.g("show", "autoloop/one:src/better.py"))
+
+    def test_close_after_correcting_the_plan_in_the_checkout(self):
+        self.put(PLAN, JUDGE)
+        self.save("judge")
+        self.loop()
+        self.put(PLAN, JUDGE.replace("write a", "write better"))
+        self.save("corrected")
+        self.ask("close", task="1.2", why="fine")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("better = ", self.g("show", "autoloop/one:src/better.py"))
+
+    def test_answer_after_the_last_round(self):
+        self.put(PLAN, JUDGE)
+        self.save("judge")
+        usual = self.on_claude
+
+        def hook(call):
+            if call["n"] == 1:
+                lc.Inbox(self.p).add("question", "openspec/one", "build", "Which API?", "v1")
+            return usual(call)
+
+        self.on_claude = hook
+        self.loop()
+        lc.Inbox(self.p).answer(self.inbox("question")[0]["id"], "use v2")
+        self.ask("close", task="1.2", why="fine")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("Phase: fix", self.prompts()[-1])
+        self.assertIn("use v2", self.prompts()[-1])
+        self.assertEqual(len(self.prompts()), 2)
+
+    def test_plan_corrected_before_there_were_tasks(self):
+        self.g("rm", "-q", PLAN)
+        self.g("commit", "-qm", "no tasks yet")
+        self.on_claude = lambda call: claude()
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "prepare_failed")
+        self.put("openspec/changes/one/proposal.md", "# Clearer\n")
+        self.save("clearer")
+
+        def hook(call):
+            if "Phase: prepare" in call["prompt"]:
+                self.put(PLAN, TASKS, call["cwd"])
+            else:
+                self.work(call)
+            return claude()
+
+        self.on_claude = hook
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+
+    def test_corrected_setup(self):
+        self.put("lock.json", "1\n")
+        self.save("lock")
+        self.configure(workspace={"setup": ["install"]})
+        self.on_install = lambda call: self.put("lock.json", "2\n", call["cwd"])
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual(self.st()["reason"], "workspace_failed")
+        self.on_install = lambda call: None
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+
+    def test_stopped_while_a_check_left_files(self):
+        def leave(call):
+            if call["n"] == 2:
+                self.put("src/tmp_test/x.txt", "x\n", call["cwd"])
+                self.put("src/old.py", "changed by a test\n", call["cwd"])
+
+        self.configure(validators=[{"name": "tests", "run": "run-tests"}, {"name": "end", "run": "run-tests", "at": "end"}])
+        self.on_run_tests = leave
+        self.killed("on_run_tests", when=lambda call: call["n"] == 2, after=True)
+        self.assertEqual(self.loop(), 0)
+        self.assertNotIn("tmp_test", self.g("ls-tree", "-r", "--name-only", "autoloop/one"))
+        self.assertEqual(self.g("show", "autoloop/one:src/old.py"), "old")
+        self.assertTrue(any("x.txt" == p.name for p in (self.p / ".autoloop").rglob("*")), "kept aside")
+
+    def test_builder_cut_off_by_a_limit_is_told(self):
+        usual, until = self.on_claude, self.time + 600
+        self.on_claude = lambda call: limit(until) if call["n"] == 1 else usual(call)
+        self.assertEqual(self.loop(), 0)
+        self.assertNotIn("cut off", self.prompts()[0])
+        self.assertIn("cut off", self.prompts()[1])
+
+    def test_stopped_before_a_commit_without_changes_and_cleaned(self):
+        self.on_critic = lambda call: verdict(("high", "x")) if call["n"] == 1 else verdict(earlier=[("crit-1", "withdrawn")])
+        usual = self.on_claude
+        self.on_claude = lambda call: usual(call) if call["n"] == 1 else claude()
+        self.on_run_tests = lambda call: None
+        self.killed("on_run_tests", when=lambda call: call["n"] == 2, after=True)
+        state = en.load_state(self.p)
+        st = state["items"]["openspec/one"]
+        self.g("worktree", "remove", "--force", st["worktree"])
+        st.update(ready=False, step="commit", in_flight=None)
+        en.save_state(self.p, state)
+        self.assertEqual(self.loop(), 0)
+
+
+class Checklist(Hands):
+    CHANGES = {}
+    TODO = "## A\n- [ ] write a\n- [ ] add tests\n## B\n- [ ] write b\n- [ ] add tests\n"
+
+    def setUp(self):
+        super().setUp()
+        self.put("TODO.md", self.TODO)
+        self.save("todo")
+        self.configure(plans=[{"type": "checklist", "file": "TODO.md"}])
+        self.on_claude = self.build
+
+    def build(self, call):
+        f = call["cwd"] / "TODO.md"
+        name = re.search(r"of '(\w)'", call["prompt"]).group(1)
+        head, _, rest = f.read_text(encoding="utf-8").partition(f"## {name}\n")
+        own, sep, after = rest.partition("## ")
+        for line in call["prompt"].splitlines():
+            if line.startswith("- [ ] "):
+                own = own.replace(line, line.replace("[ ]", "[x]"))
+                self.put(f"src/{name}-{line.split()[-1]}.py", f"{call['n']}\n", call["cwd"])
+        f.write_text(f"{head}## {name}\n{own}{sep}{after}", encoding="utf-8", newline="\n")
+        return claude()
+
+    def todo(self, name) -> dict:
+        return en.load_state(self.p)["items"][f"checklist/{name}"]
+
+    def test_tick_belongs_to_its_own_heading(self):
+        self.configure(rounds={"max": 1})
+        self.on_run_tests = lambda call: result(1, "red") if call["n"] == 2 else None
+        self.assertEqual(self.loop(), 3)
+        self.assertEqual((self.todo("a")["status"], self.todo("b")["status"]), ("done", "parked"))
+        self.put("TODO.md", self.TODO.replace("write b", "write better"))
+        self.save("corrected")
+        self.ask("retry", item="b")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("- [ ] add tests", self.prompts()[-1])
+
+    def test_new_task_under_a_finished_heading(self):
+        self.assertEqual(self.loop(), 0)
+        self.g("merge", "-q", "autoloop/b")
+        self.put("TODO.md", (self.p / "TODO.md").read_text(encoding="utf-8").replace("## B", "- [ ] write more\n## B"))
+        self.save("more")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("write more", self.prompts()[-1])
+        self.assertEqual(self.todo("a")["branch"], "autoloop/a-2")
+        self.assertEqual(len(self.prompts()), 3, "b had nothing new")
+        self.g("merge", "-q", "autoloop/a-2")
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(len(self.prompts()), 3)
+
+    def test_new_task_before_the_merge_is_mentioned(self):
+        self.assertEqual(self.loop(), 0)
+        self.put("TODO.md", self.TODO.replace("## B", "- [ ] write more\n## B"))
+        self.save("more")
+        self.assertEqual(self.loop(), 3)
+        self.assertIn("checklist/a", self.e.message)
+        self.assertIn("autoloop/a", self.e.message)
+        self.assertEqual(len(self.prompts()), 2)
+
+    def test_new_task_under_a_heading_that_was_skipped(self):
+        self.put("TODO.md", "## A\n- [x] write a\n")
+        self.save("done")
+        self.assertEqual(self.loop(), 0)
+        self.assertEqual(self.calls, [])
+        self.put("TODO.md", "## A\n- [x] write a\n- [ ] write more\n")
+        self.save("more")
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("write more", self.prompts()[0])
+
+    def test_source_taken_off_the_list(self):
+        self.configure(rounds={"max": 1})
+        self.on_run_tests = lambda call: result(1, "red")
+        self.loop()
+        self.change("one", TASKS)
+        self.save("one")
+        self.configure(plans=[{"type": "openspec"}])
+        self.on_claude = lambda call: LoopCase.on_claude(self, call)
+        self.ask("retry", item="a")
+        before = len(self.calls)
+        self.loop()
+        self.assertEqual({c["cwd"].name for c in self.calls[before:]}, {"one"})
+
+
+class Sources(Hands):
+    def test_source_added_while_an_item_is_open(self):
+        self.configure(rounds={"max": 1})
+        self.on_run_tests = lambda call: result(1, "red") if call["n"] == 1 else None
+        self.loop()
+        self.put("TODO.md", "- [x] done before\n")
+        self.save("todo")
+        self.configure(plans=[{"type": "openspec"}, {"type": "checklist", "file": "TODO.md"}])
+        self.ask("retry")
+        self.assertEqual(self.loop(), 0)
+
+    def test_unreadable_file_parks_only_its_item(self):
+        self.change("two", TASKS)
+        self.save("two")
+        for n, exc in enumerate((SystemExit("no such file"), UnicodeDecodeError("utf-8", b"x", 0, 1, "bad"))):
+            with self.subTest(exc=exc):
+                if n:
+                    self.setUp()
+                    self.change("two", TASKS)
+                    self.save("two")
+
+                def hook(call, exc=exc):
+                    if call["cwd"].name == "one":
+                        raise exc
+
+                self.on_run_tests = hook
+                self.assertEqual(self.loop(), 3)
+                self.assertEqual(self.st()["reason"], "error")
+                self.done("two")
 
 
 class Config(Hands):
@@ -270,6 +498,42 @@ class Merging(Hands):
         if undo:
             self.g("revert", "--no-edit", "-m", "1", "HEAD", cwd=self.other)
         self.g("push", "-q", cwd=self.other)
+
+    def test_two_items_that_note_their_assumptions(self):
+        self.put(PLAN, JUDGE)
+        self.change("two", TASKS.replace("write a", "write b"))
+        self.save("two")
+        self.g("push", "-q", "origin", "main")
+        self.g("fetch", "-q")
+        usual = self.on_claude
+
+        def hook(call):
+            path = re.search(r"as one line in (\S+?)\.\n", self.rules(call)).group(1)
+            old = (call["cwd"] / path).read_text(encoding="utf-8") if (call["cwd"] / path).exists() else ""
+            self.put(path, old + f"assumed {call['cwd'].name}\n", call["cwd"])
+            return usual(call)
+
+        self.on_claude = hook
+        self.loop()
+        self.done("two")
+        self.ask("close", task="1.2", why="fine")
+        self.assertEqual(self.loop(), 0)
+
+    def rules(self, call) -> str:
+        return Path(call["argv"][call["argv"].index("--settings") + 1].replace("settings.json", "rules.md")).read_text(encoding="utf-8")
+
+    def test_answer_while_waiting_for_the_remote(self):
+        usual = self.on_fetch
+        box = lc.Inbox(self.p)
+
+        def fetch(call):
+            if call["n"] == 1:
+                box.answer(box.add("question", "openspec/one", "build", "Which API?", "v1"), "use v2")
+            return usual(call)
+
+        self.on_fetch = fetch
+        self.assertEqual(self.loop(), 0)
+        self.assertIn("use v2", self.prompts()[1])
 
     def test_merge_commit_that_was_reverted(self):
         self.on_ship = lambda call: self.ship(call, undo=True)

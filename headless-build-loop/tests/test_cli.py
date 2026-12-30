@@ -62,14 +62,14 @@ class Setup(Command):
         self.put("roadmap/shipped.md", "---\nneeds: []\n---\n")
         self.put("openspec/changes/archive/2026-01-01-shipped/tasks.md", "- [x] a\n")
         d = json.loads(self.cli("detect"))
-        self.assertEqual(d["sources"], [{"type": "openspec", "items": ["b-first", "a-last"]}])
+        self.assertEqual(d["sources"], [{"type": "openspec", "items": ["b-first", "a-last", "z-done"]}], "z-done still has to be archived")
         self.assertEqual(d["suggested"]["roadmap"]["depends_on"], {"a-last": ["b-first"]})
         self.assertEqual(d["roadmap"]["without_a_change"], ["middle"])
         self.assertIn("confirm", d["ask"])
         self.assertFalse(d["config"])
         self.cli("init", "--detected", "--plan-approval", "critic", "--max-open-items", "4")
         cfg = cf.load(self.p)
-        self.assertEqual((cfg["plans"], cfg["roadmap"]["order"]), ([{"type": "openspec"}], ["b-first", "a-last"]))
+        self.assertEqual((cfg["plans"], cfg["roadmap"]["order"]), ([{"type": "openspec"}], ["b-first", "a-last", "z-done"]))
         self.assertEqual((cfg["approval"]["plan"], cfg["limits"]["max_open_items"]), ("critic", 4))
 
     def test_detect_nothing_and_several(self):
@@ -250,11 +250,13 @@ class Deciding(Command):
 
     def test_answer_for_an_item_that_is_done(self):
         self.yaml()
+        note = lc.Inbox(self.p).add("permission", "openspec/one", "build", "may I?")
+        self.assertIn("only in autoloop.yaml", self.cli("answer", note, "yes"))
         qid = lc.Inbox(self.p).add("question", "openspec/one", "build", "Which?", "v1")
         self.assertIn("next round", self.cli("answer", qid, "v2"))
         self.loop()
         qid = lc.Inbox(self.p).add("question", "openspec/one", "build", "Which?", "v1")
-        self.assertIn("done already", self.cli("answer", qid, "v2"))
+        self.assertIn("finished already", self.cli("answer", qid, "v2"))
 
     def test_script_of_integrate_that_a_builder_may_write(self):
         self.put("src/ship.py", "x\n")
