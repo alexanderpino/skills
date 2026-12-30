@@ -178,9 +178,17 @@ def check_config(cfg: dict) -> tuple[list[str], list[str]]:
 
 # --------------------------------------------------------------------------- paths
 
+# Config/.ENV and config/.env are one file there, so they have to be one name to the policy.
+CASELESS = sys.platform in ("win32", "darwin")
+
+
 def glob_match(rel: str, patterns) -> bool:
     """fnmatch with `**/` also matching zero directories. `*` crosses `/`."""
+    if CASELESS:
+        rel = rel.lower()
     for pat in patterns or []:
+        if CASELESS:
+            pat = pat.lower()
         if fnmatch.fnmatchcase(rel, pat):
             return True
         if pat.startswith("**/") and fnmatch.fnmatchcase(rel, pat[3:]):
