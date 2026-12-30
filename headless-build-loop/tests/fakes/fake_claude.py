@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Stand-in for `claude -p` in tests. Mode via FAKE_MODE: converge | stall | error."""
+"""Stand-in for `claude -p` in tests. Mode via FAKE_MODE: converge | stall | error | sleep."""
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 prompt = sys.stdin.read()
@@ -14,6 +15,9 @@ k = len(list(fake.glob("prompt-*.txt"))) + 1
 (fake / f"prompt-{k}.txt").write_text(prompt, encoding="utf-8")
 (fake / f"argv-{k}.json").write_text(json.dumps(argv), encoding="utf-8")
 mode = os.environ.get("FAKE_MODE", "converge")
+if mode == "sleep":
+    (fake / "sleeper").write_text(str(os.getpid()))
+    time.sleep(60)
 if mode == "error":
     print("boom", file=sys.stderr)
     sys.exit(1)

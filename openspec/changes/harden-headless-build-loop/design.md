@@ -178,8 +178,9 @@ Staging is `git add --` with the names. `finalize` has its own list, `frameworks
 ### D8. Running processes
 
 One function starts every process:
-- The program is resolved with `shutil.which`. A `.cmd` or `.bat` file is started through `cmd.exe /d /s /c`, and the loop refuses arguments that hold `& | < > ^ % ! ( ) "` or a line break for those, because `cmd.exe` interprets them again. Prompts therefore never travel as arguments, and the builder's rules go in with `--append-system-prompt-file`: `prompt: stdin` (default) or `prompt: file`, with `{prompt_file}` in the command.
+- The program is looked up on `PATH`, on Windows without the current folder: an agent could plant an `openspec.cmd` in the project. A `.cmd` or `.bat` file is started through `cmd.exe /d /s /c`, and the loop refuses arguments that hold `& | < > ^ % ! "` or a line break for those, because `cmd.exe` interprets them again. Every argument is quoted, so parentheses are safe. Prompts therefore never travel as arguments, and the builder's rules go in with `--append-system-prompt-file`: `prompt: stdin` (default) or `prompt: file`, with `{prompt_file}` in the command.
 - Commands in the config are a list, or a string that is split by the platform's own rules. `validators[].run` stays a shell line, because the person wrote it, and gets no `{name}` or `{id}`. Framework commands do get them, and run without a shell. Item names must match `[A-Za-z0-9][A-Za-z0-9._-]*` and not contain `..`, because they also become branch and folder names.
+- A stop signal (Ctrl+C, `SIGTERM`, Ctrl+Break) ends the running steps and then the loop, with exit code 130.
 - Output goes to files, not pipes, so a helper that outlives its parent cannot hold the step open.
 - Windows: a job object per step, the process created suspended, assigned, then resumed. The job ends its processes if the loop dies; on a normal end that flag is cleared first, so shared helpers such as `mspdbsrv` survive. macOS and Linux: a new session per step, and a signal to its process group.
 - Limit: on macOS and Linux a process that starts its own session escapes the group. This is documented.

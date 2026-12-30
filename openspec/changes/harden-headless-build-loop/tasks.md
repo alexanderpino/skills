@@ -10,10 +10,10 @@ Every behaviour starts with a test that fails for the right reason. Tests use fa
 
 ## 2. Processes on every system
 
-- [ ] 2.1 Test and fix command splitting and starting: Windows paths, a `.cmd` launcher, refused shell characters, the builder's rules by file, unsafe item names, framework commands without a shell; verify that the OpenSpec self-test which fails today passes on Windows
-- [ ] 2.2 Send output to files; verify with a validator that leaves a sleeping helper and still passes at once
-- [ ] 2.3 End the whole process tree on a timeout and when the loop stops: first a trial of the job object, then the test with a sleeping grandchild; verify that it is gone within 10 seconds on Windows and in a Linux container
-- [ ] 2.4 Detect machine sleep from heartbeat gaps; verify with an injected clock that a 4-hour gap does not use up a 60-minute limit
+- [x] 2.1 Test and fix command splitting and starting: Windows paths, a `.cmd` launcher, refused shell characters, the builder's rules by file, unsafe item names, framework commands without a shell; verify that the OpenSpec self-test which fails today passes on Windows
+- [x] 2.2 Send output to files; verify with a validator that leaves a sleeping helper and still passes at once
+- [x] 2.3 End the whole process tree on a timeout and when the loop stops: first a trial of the job object, then the test with a sleeping grandchild; verify that it is gone within 10 seconds on Windows and in a Linux container
+- [x] 2.4 Detect machine sleep from heartbeat gaps; verify with an injected clock that a 4-hour gap does not use up a 60-minute limit
 
 ## 3. State and failures
 

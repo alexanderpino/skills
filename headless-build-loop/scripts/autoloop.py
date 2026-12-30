@@ -29,12 +29,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import loopcore as lc  # noqa: E402
 import plans as pl  # noqa: E402
+import procs  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SKILL = HERE.parent
 SUCCESS = {"done", "skipped_complete"}
 FAILED = {"stalled", "max_rounds", "builder_error", "finalize_failed", "prepare_failed", "blocked"}
 DOC_BUDGET = 40000
+FRAMEWORK_TIMEOUT_S = 600
+EXIT_STOPPED = 130
 
 
 # =========================================================================== state
@@ -59,17 +62,22 @@ def item_state(state: dict, item_id: str) -> dict:
 
 # =========================================================================== processes
 
-def run_proc(argv: list[str], prompt: str | None, cwd: Path, timeout: int, shell: bool = False) -> dict:
-    try:
-        cp = subprocess.run(argv if not shell else argv[0], input=prompt, cwd=cwd, shell=shell,
-                            capture_output=True, text=True, timeout=timeout,
-                            encoding="utf-8", errors="replace")
-        return {"code": cp.returncode, "stdout": cp.stdout, "stderr": cp.stderr, "timeout": False}
-    except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return {"code": -1, "stdout": out, "stderr": f"timed out after {timeout}s", "timeout": True}
-    except FileNotFoundError as exc:
-        return {"code": 127, "stdout": "", "stderr": f"not found: {exc}", "timeout": False}
+def call_tool(project: Path, role: dict, prompt: str, timeout: int, log: Path) -> dict:
+    """Run a critic or advisor. Its prompt goes in on stdin, or as a file named in the command."""
+    argv = lc.as_argv(role["command"])
+    if role.get("prompt", "stdin") == "file":
+        prompt_file = log.with_name(log.name + ".prompt.md")
+        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        prompt_file.write_text(prompt, encoding="utf-8")
+        argv = [a.replace(lc.PROMPT_FILE, str(prompt_file)) for a in argv]
+        prompt = None
+    return procs.run(argv, prompt, project, timeout, log)
+
+
+def run_framework(project: Path, cmd, item: pl.WorkItem, log: Path) -> dict:
+    """Run a framework command. Without a shell, because the item's name comes from a plan."""
+    argv = [a.replace("{name}", item.name).replace("{id}", item.id) for a in lc.as_argv(cmd)]
+    return procs.run(argv, None, project, FRAMEWORK_TIMEOUT_S, log)
 
 
 # =========================================================================== documents
@@ -266,8 +274,8 @@ def _normalize(data: dict) -> dict:
     return {"verdict": verdict if verdict in ("pass", "fail") else "fail", "findings": findings}
 
 
-def run_critic(project: Path, critic: dict, prompt: str, timeout: int) -> dict:
-    res = run_proc(lc.as_argv(critic["command"]), prompt, project, timeout)
+def run_critic(project: Path, critic: dict, prompt: str, timeout: int, rdir: Path) -> dict:
+    res = call_tool(project, critic, prompt, timeout, rdir / f"critic-{lc.safe_id(critic['name'])}")
     blocking = set(critic.get("blocking", ["high", "medium"]))
     out = {"name": critic["name"], "raw": res["stdout"], "stderr": lc.tail(res["stderr"], 2000)}
     if res["code"] != 0:
@@ -327,6 +335,8 @@ def run_builder(project: Path, cfg: dict, item: pl.WorkItem, st: dict, rdir: Pat
                  "--item", item.id, "--round", str(n)]}}}
     mcp_file = rdir / "mcp.json"
     lc.write_json_atomic(mcp_file, mcp)
+    rules_file = rdir / "rules.md"  # as an argument, a Windows launcher would mangle it
+    rules_file.write_text(builder_rules(cfg, item, policy, phase), encoding="utf-8")
     b = cfg["builder"]
     argv = lc.as_argv(b["command"]) + [
         "-p", "--output-format", "stream-json", "--verbose",
@@ -334,7 +344,7 @@ def run_builder(project: Path, cfg: dict, item: pl.WorkItem, st: dict, rdir: Pat
         "--permission-prompt-tool", f"mcp__{lc.GATE_SERVER}__approve",
         "--allowedTools", f"mcp__{lc.GATE_SERVER}__ask_person",
         "--disallowedTools", "AskUserQuestion", *lc.read_rules_for_cli(cfg["permissions"]),
-        "--append-system-prompt", builder_rules(cfg, item, policy, phase)]
+        "--append-system-prompt-file", str(rules_file)]
     if b.get("model"):
         argv += ["--model", str(b["model"])]
     if b.get("max_budget_usd"):
@@ -342,9 +352,7 @@ def run_builder(project: Path, cfg: dict, item: pl.WorkItem, st: dict, rdir: Pat
     if b.get("resume", True) and st.get("session_id"):
         argv += ["--resume", st["session_id"]]
     argv += [str(a) for a in b.get("extra_args") or []]
-    (rdir / "builder_prompt.md").write_text(prompt, encoding="utf-8")
-    res = run_proc(argv, prompt, project, int(cfg["rounds"]["timeout_s"]))
-    (rdir / "builder.jsonl").write_text(res["stdout"], encoding="utf-8")
+    res = procs.run(argv, prompt, project, int(cfg["rounds"]["timeout_s"]), rdir / "builder")
     info = {"code": res["code"], "error": None, "cost_usd": 0.0}
     result_seen = False
     for line in res["stdout"].splitlines():
@@ -366,7 +374,7 @@ def run_builder(project: Path, cfg: dict, item: pl.WorkItem, st: dict, rdir: Pat
     return info
 
 
-def run_validators(project: Path, cfg: dict, item: pl.WorkItem, phase: str) -> list[dict]:
+def run_validators(project: Path, cfg: dict, item: pl.WorkItem, phase: str, rdir: Path) -> list[dict]:
     out = []
     if phase == "prepare":
         tasks = pl.parse_tasks((project / item.tasks_file).read_text(encoding="utf-8")) \
@@ -383,19 +391,19 @@ def run_validators(project: Path, cfg: dict, item: pl.WorkItem, phase: str) -> l
         out.append({"name": "tasks-complete", "builtin": True, "ok": ok, "output": msg,
                     "open": open_})
     if item.validate_cmd:
-        cmd = item.validate_cmd.format(name=item.name, id=item.id)
-        exe = lc.as_argv(cmd)[0]
-        if not shutil.which(exe):
+        exe = lc.as_argv(item.validate_cmd)[0]
+        if not procs.find_program(exe, project):
             out.append({"name": f"{item.kind}-validate", "builtin": True, "ok": False,
                         "output": f"`{exe}` not found on PATH - install it or set frameworks.{item.kind}.validate to null"})
         else:
-            r = run_proc([cmd], None, project, 600, shell=True)
+            r = run_framework(project, item.validate_cmd, item, rdir / "framework-validate")
             out.append({"name": f"{item.kind}-validate", "builtin": True, "ok": r["code"] == 0,
                         "output": lc.tail(r["stdout"] + r["stderr"])})
     if phase == "build":
         for v in cfg["validators"]:
             cwd = project / v.get("cwd", ".")
-            r = run_proc([v["run"]], None, cwd, int(v.get("timeout", 900)), shell=True)
+            r = procs.run(v["run"], None, cwd, int(v.get("timeout", 900)),
+                          rdir / f"validator-{lc.safe_id(v['name'])}", shell=True)
             out.append({"name": v["name"], "builtin": False, "ok": r["code"] == 0,
                         "output": lc.tail(r["stdout"] + "\n" + r["stderr"])})
     return out
@@ -411,7 +419,8 @@ def run_advisors(project: Path, cfg: dict, item: pl.WorkItem, reasons: set[str],
 
     def one(a):
         prompt = advisor_prompt(a, item, docs, reason_txt, feedback, changes)
-        r = run_proc(lc.as_argv(a["command"]), prompt, project, int(a.get("timeout", 900)))
+        r = call_tool(project, a, prompt, int(a.get("timeout", 900)),
+                      rdir / f"advisor-{lc.safe_id(a['name'])}")
         body = r["stdout"].strip() if r["code"] == 0 else f"(advisor failed: {lc.tail(r['stderr'], 300)})"
         return a["name"], body[:6000]
 
@@ -559,7 +568,7 @@ def run_item(project: Path, cfg: dict, item: pl.WorkItem, state: dict, max_round
         else:
             st["builder_errors"] = 0
 
-        validators = run_validators(project, cfg, item, phase)
+        validators = run_validators(project, cfg, item, phase, rdir)
         critics: list[dict] = []
         diff = lc.diff_snapshots(baseline, lc.snapshot(project))
         if phase == "build" and all(v["ok"] for v in validators) and cfg.get("critics"):
@@ -570,12 +579,11 @@ def run_item(project: Path, cfg: dict, item: pl.WorkItem, state: dict, max_round
             with cf.ThreadPoolExecutor(max_workers=len(cfg["critics"])) as ex:
                 futs = [ex.submit(run_critic, project, c,
                                   critic_prompt(c, item, docs, changes, validators, task_line),
-                                  int(c.get("timeout", timeout))) for c in cfg["critics"]]
+                                  int(c.get("timeout", timeout)), rdir) for c in cfg["critics"]]
                 critics = [f.result() for f in futs]
             for c in critics:
                 (rdir / f"critic-{lc.safe_id(c['name'])}.json").write_text(
                     json.dumps({k: v for k, v in c.items() if k != "raw"}, indent=2), encoding="utf-8")
-                (rdir / f"critic-{lc.safe_id(c['name'])}.raw.txt").write_text(c.get("raw", ""), encoding="utf-8")
         lc.write_json_atomic(rdir / "validators.json", validators)
 
         refused = refused_this_round(project, item.id, n)
@@ -610,8 +618,7 @@ def run_item(project: Path, cfg: dict, item: pl.WorkItem, state: dict, max_round
         save_state(project, state)
 
     if st["status"] == "done" and item.finalize_cmd:
-        cmd = item.finalize_cmd.format(name=item.name, id=item.id)
-        r = run_proc([cmd], None, project, 600, shell=True)
+        r = run_framework(project, item.finalize_cmd, item, idir / "finalize")
         st["finalize"] = lc.tail(r["stdout"] + r["stderr"], 2000)
         if r["code"] != 0:
             st["status"] = "finalize_failed"
@@ -629,11 +636,16 @@ def ordered_items(project: Path, cfg: dict, state: dict) -> list[pl.WorkItem]:
     return pl.order(pl.discover(project, cfg), cfg.get("roadmap") or {}, finished)
 
 
+def name_errors(project: Path, cfg: dict) -> list[str]:
+    return pl.unsafe_names(pl.discover(project, cfg))
+
+
 def cmd_run(project: Path, args) -> int:
     cfg = lc.load_config(project)
     errors, warnings = lc.check_config(cfg)
     for w in warnings:
         print(f"warning: {w}", file=sys.stderr)
+    errors = errors or name_errors(project, cfg)
     if errors:
         for e in errors:
             print(f"error: {e}", file=sys.stderr)
@@ -725,6 +737,7 @@ def cmd_check(project: Path, args) -> int:
     errors, warnings = lc.check_config(cfg)
     for w in warnings:
         print(f"warning: {w}")
+    errors = errors or name_errors(project, cfg)
     for e in errors:
         print(f"error: {e}")
     if not errors:
@@ -795,4 +808,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    procs.stop_on_signals()
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        print("stopped; run again to continue", file=sys.stderr)
+        sys.exit(EXIT_STOPPED)

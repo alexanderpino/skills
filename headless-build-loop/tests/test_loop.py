@@ -8,13 +8,17 @@
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -26,6 +30,7 @@ sys.path.insert(0, str(SCRIPTS))
 import autoloop  # noqa: E402
 import loopcore as lc  # noqa: E402
 import plans as pl  # noqa: E402
+import procs  # noqa: E402
 
 PY = sys.executable
 VALIDATOR = f"{PY} -B -c \"import sys; sys.path.insert(0, 'src'); import calc; assert calc.add(2, 3) == 5\""
@@ -184,6 +189,80 @@ class TestLoop(Base):
         self.assertEqual(items["story/US-1"]["blocked_by"], ["openspec/broken"])
         self.assertFalse(any("add-calc" in p for p in self.prompts()),
                          "fully ticked change is verified without a builder round")
+
+
+class TestCommands(Base):
+    def test_builder_behind_a_windows_launcher_gets_its_rules_unchanged(self):
+        if os.name == "nt":
+            tool = self.fake / "claude.cmd"
+            tool.write_text(f'@echo off\r\n"{PY}" "{FAKES / "fake_claude.py"}" %*\r\n')
+        else:
+            tool = self.fake / "claude"
+            tool.write_text(f'#!/bin/sh\nexec "{PY}" "{FAKES / "fake_claude.py"}" "$@"\n')
+            tool.chmod(0o755)
+        line = 'echo "a b" && echo c'
+        self.setup_project(self.config(builder={"command": [str(tool)]}, validators=[
+            {"name": "tests", "run": VALIDATOR}, {"name": "odd", "run": line}]))
+        self.assertEqual(self.run_loop(), 0)
+        argv = json.loads((self.fake / "argv-2.json").read_text())
+        self.assertNotIn("--append-system-prompt", argv)
+        rules = Path(argv[argv.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
+        self.assertIn(line, rules)
+        self.assertGreater(len(rules.splitlines()), 5)
+
+    def test_critic_can_take_its_prompt_from_a_file(self):
+        code = ("import sys, pathlib; t = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'); "
+                "print('{\"verdict\": \"%s\", \"findings\": []}' % ('pass' if 'acceptance critic' in t else 'fail'))")
+        self.setup_project(self.config(critics=[{"name": "acceptance", "focus": "x", "prompt": "file",
+                                                 "command": [PY, "-c", code, "{prompt_file}"]}]))
+        self.assertEqual(self.run_loop(), 0)
+
+    def test_check_refuses_a_prompt_file_that_no_argument_names(self):
+        errors, _ = lc.check_config(lc.deep_merge(lc.DEFAULTS, self.config(
+            critics=[{"name": "c", "focus": "x", "prompt": "file", "command": ["tool"]}])))
+        self.assertTrue(any("{prompt_file}" in e for e in errors), errors)
+
+    def test_unsafe_item_names_are_refused_before_anything_runs(self):
+        stories = [{"id": i, "title": "t", "acceptance": ["a"]} for i in
+                   ("x & calc", "a/../b", "a..b", "-rf", "x.lock", "fine-1.2_b")]
+        import yaml
+        self.setup_project(self.config(plans=[{"type": "stories", "file": "stories.yaml"}]))
+        self.write("stories.yaml", yaml.safe_dump({"stories": stories}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(autoloop.main(["--project", str(self.project), "check"]), 2)
+            self.assertEqual(self.run_loop(), 2)
+        for bad in ("x & calc", "a/../b", "a..b", "-rf", "x.lock"):
+            self.assertIn(repr(bad), out.getvalue())
+        self.assertNotIn("fine-1.2_b", out.getvalue())
+        self.assertEqual(self.prompts(), [])
+
+    def test_framework_command_runs_without_a_shell(self):
+        cfg = lc.deep_merge(lc.DEFAULTS, self.config(frameworks={"openspec": {
+            "validate": "openspec validate {name} && echo x"}}, plans=[{"type": "openspec"}]))
+        errors, _ = lc.check_config(cfg)
+        self.assertTrue(any("without a shell" in e for e in errors), errors)
+
+
+class TestStop(Base):
+    def test_stop_signal_ends_the_builder(self):
+        self.setup_project(self.config(advisors=[]))
+        env = {**os.environ, "FAKE_MODE": "sleep"}
+        windows = os.name == "nt"
+        loop = subprocess.Popen([PY, str(SCRIPTS / "autoloop.py"), "--project", str(self.project), "run"],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)
+        self.addCleanup(loop.kill)
+        sleeper = self.fake / "sleeper"
+        deadline = time.monotonic() + 30
+        while not sleeper.exists() or not sleeper.read_text():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        pid = int(sleeper.read_text())
+        self.assertIsNotNone(procs.start_id(pid))
+        loop.send_signal(signal.CTRL_BREAK_EVENT if windows else signal.SIGTERM)
+        self.assertEqual(loop.wait(15), 130)
+        self.assertIsNone(procs.start_id(pid))
 
 
 class TestPolicy(unittest.TestCase):

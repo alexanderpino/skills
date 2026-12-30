@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover
 
 CHECK = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$")
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 STORY_ID = re.compile(r"\b([A-Z][A-Z0-9]*-\d+|US\d+)\b")
 BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+?)\s*$")
 GWT = re.compile(r"^\s*(?:[-*]\s+)?\**(given|when|then|and|gegeven|als|wanneer|dan|en)\b", re.I)
@@ -45,6 +46,14 @@ class WorkItem:
 
     def needs_prepare(self, project: Path) -> bool:
         return bool(self.tasks_file) and not (project / self.tasks_file).exists()
+
+
+def unsafe_names(items: list[WorkItem]) -> list[str]:
+    """One error per item whose name cannot be a branch name, a folder and a command argument."""
+    return [f"{i.kind} item {i.name!r}: a name may hold only letters, digits, `.`, `_` and `-`, starts "
+            "with a letter or digit, holds no `..` and does not end in `.` or `.lock`"
+            for i in items if not SAFE_NAME.fullmatch(i.name) or ".." in i.name
+            or i.name.endswith((".", ".lock"))]
 
 
 def slug(text: str) -> str:

@@ -10,10 +10,12 @@ import hashlib
 import json
 import os
 import re
-import shlex
-import shutil
+import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import procs  # noqa: E402
 
 try:
     import yaml  # type: ignore
@@ -24,7 +26,9 @@ CONFIG_NAME = "autoloop.yaml"
 STATE_DIR = ".autoloop"
 SEVERITIES = ("high", "medium", "low")
 ADVISOR_WHEN = {"plan", "stuck", "every_round"}
+PROMPT_FILE = "{prompt_file}"
 SHELL_META = re.compile(r"[;&|<>`\n]|\$\(")
+SHELL_WORD = re.compile(r"&&?|\|\|?|;|\d?>>?.*|<.*")  # an operator that stands by itself
 SKIP_DIRS = {".git", ".autoloop", "node_modules", "target", "build", "dist",
              "__pycache__", ".venv", "venv", ".idea", ".vs", "bin", "obj"}
 
@@ -88,9 +92,7 @@ def load_config(project: Path) -> dict:
 
 
 def as_argv(cmd) -> list[str]:
-    if isinstance(cmd, str):
-        return shlex.split(cmd)
-    return [str(c) for c in (cmd or [])]
+    return procs.split_command(cmd)
 
 
 def _model_of(argv: list[str]) -> str | None:
@@ -146,6 +148,14 @@ def check_config(cfg: dict) -> tuple[list[str], list[str]]:
         if bad:
             errors.append(f"advisors[{i}]: unknown `when` values {sorted(bad)} (use {sorted(ADVISOR_WHEN)})")
 
+    for role in ("critics", "advisors"):
+        for i, c in enumerate(cfg.get(role) or []):
+            way = c.get("prompt", "stdin")
+            if way not in ("stdin", "file"):
+                errors.append(f"{role}[{i}]: `prompt` is stdin or file, not {way!r}")
+            elif way == "file" and PROMPT_FILE not in " ".join(as_argv(c.get("command"))):
+                errors.append(f"{role}[{i}]: `prompt: file` needs {PROMPT_FILE} in the command")
+
     r = cfg["rounds"]
     if not isinstance(r.get("max"), int) or r["max"] < 1:
         errors.append("rounds.max must be an integer >= 1")
@@ -153,12 +163,15 @@ def check_config(cfg: dict) -> tuple[list[str], list[str]]:
     for kind in {(p or {}).get("type") for p in cfg.get("plans") or []} & {"openspec", "speckit"}:
         for hook in ("validate", "finalize"):
             cmd = (cfg.get("frameworks", {}).get(kind) or {}).get(hook)
-            if cmd and not shutil.which(as_argv(cmd)[0]):
+            if any(SHELL_WORD.fullmatch(word) for word in as_argv(cmd)):
+                errors.append(f"frameworks.{kind}.{hook} runs without a shell, so it cannot hold "
+                              "`&&`, pipes or redirects; put them in a script")
+            if cmd and not procs.find_program(as_argv(cmd)[0]):
                 warnings.append(f"frameworks.{kind}.{hook} needs `{as_argv(cmd)[0]}`, not on PATH - "
                                 "items of this kind cannot pass or finalize")
     for tool_cmd in [builder_argv] + [as_argv(c.get("command")) for c in cfg.get("critics") or []] \
             + [as_argv(a.get("command")) for a in cfg.get("advisors") or []]:
-        if tool_cmd and not (shutil.which(tool_cmd[0]) or Path(tool_cmd[0]).exists()):
+        if tool_cmd and not procs.find_program(tool_cmd[0]):
             warnings.append(f"command not found on PATH: {tool_cmd[0]}")
     return errors, warnings
 
