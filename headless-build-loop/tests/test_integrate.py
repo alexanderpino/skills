@@ -328,6 +328,26 @@ class Cleaning(LoopCase):
         self.loop()
         self.assertTrue(self.wt().exists(), "the build output is kept as well")
 
+    def test_killed_during_a_removal(self):
+        usual = gw.remove_worktree
+        self.addCleanup(setattr, gw, "remove_worktree", usual)
+
+        def cut_off(project, wt, *a, **k):
+            gw.remove_worktree = usual
+            (Path(wt) / ".git").unlink()
+            (Path(wt) / "src/a.py").unlink()
+            self.e.dead = True
+            raise Killed
+
+        gw.remove_worktree = cut_off
+        with self.assertRaises(Killed):
+            self.loop()
+        self.assertTrue(self.wt().exists())
+        self.assertEqual(self.loop(), 0)
+        self.assertFalse(self.wt().exists())
+        self.assertEqual(self.e.state["removals"], [])
+        self.assertIn("a = ", self.g("show", "autoloop/one:src/a.py"))
+
     def test_removal_that_fails_is_tried_again(self):
         usual, tries = gw.remove_worktree, []
         self.addCleanup(setattr, gw, "remove_worktree", usual)

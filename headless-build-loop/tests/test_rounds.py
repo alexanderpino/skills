@@ -191,6 +191,19 @@ class Files(LoopCase):
             if f.is_file():
                 self.assertNotIn("TOKEN-VALUE", f.read_text(encoding="utf-8", errors="replace"), f)
 
+    def test_content_of_a_protected_file_is_stored_nowhere(self):
+        self.put("conf/.env", "OLD-VALUE\n")
+        self.save("settings")
+        self.configure(builder={"files": {"deny_paths": ["**/.env"], "write_paths": ["**"]}})
+        usual = self.on_claude
+        self.on_claude = lambda call: self.put("conf/.env", "NEW-VALUE\n", call["cwd"]) or usual(call)
+        self.assertEqual(self.loop(), 3)
+        stored = b"".join(f.read_bytes() for f in (self.p / ".autoloop").rglob("*") if f.is_file())
+        self.assertIn(b"conf/.env", stored)
+        for value in ("OLD-VALUE", "NEW-VALUE"):
+            self.assertNotIn(value.encode(), stored)
+            self.assertNotIn(value, "".join(c["prompt"] or "" for c in self.calls))
+
     def test_file_that_git_ignores(self):
         def write(wt):
             self.put("src/cache/store.py", "x\n", wt)
