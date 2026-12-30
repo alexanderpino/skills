@@ -1,0 +1,7 @@
+items_dir: roadmap
+tracks: []
+wip_limit: 2
+wip_count: proposed+applying
+milestones: [scene-lit, field-alive]
+pins: []
+on_done: keep

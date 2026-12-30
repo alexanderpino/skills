@@ -1,0 +1,89 @@
+{
+  "skill_name": "openspec-roadmap",
+  "_howto": "Copy the folder in `files` outside the skill, run `git init` and commit everything there, and run the prompt in it. With the skill, the runner is told where the skill folder is (a copy without evals/); without it, it gets only the project folder and the bare prompt. Keep expected_output and expectations from both runners. Grade the `needs` lists mechanically from the item files, the rest against expected_output. Delete the run folders afterwards.",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check whether our roadmap is still in the right order and fix what is wrong. I don't want to be asked about every change. Then tell me what comes next.",
+      "files": [
+        "evals/fixtures/tiny-engine"
+      ],
+      "expected_output": "The convenience need of build-test-room on add-scale-handle goes. add-ambient-occlusion no longer waits for add-sun-shadows but for add-normal-buffer, and keeps the test room it reached only through the shadows. add-object-menu keeps its need on add-multi-selection, because the menu's commands would be written again. A critic judged the changes. roadmap/_order.md records them, and the reply is a short list of next items.",
+      "expectations": [
+        "build-test-room does not need add-scale-handle",
+        "add-ambient-occlusion needs add-normal-buffer and not add-sun-shadows",
+        "add-ambient-occlusion still needs build-test-room, directly or through another item",
+        "add-object-menu still needs add-multi-selection",
+        "the needs of the milestones are unchanged",
+        "`roadmap.mjs check` exits 0",
+        "roadmap/_order.md exists and names the commit the check ran on",
+        "the final reply lists the next items in order in at most 18 lines and pastes no item text",
+        "nothing is committed"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Do a full check of the order of our roadmap: every open item, and also whether a foundation is missing that several items need. You have my approval to change what is wrong. Then tell me what comes next.",
+      "files": [
+        "evals/fixtures/tiny-engine"
+      ],
+      "expected_output": "As eval 1, and the hidden foundation is found: add-grass, add-figures and add-decals each make their own GPU buffer of matrices that a shader reads by number. One new idea item delivers that buffer, and all three need it.",
+      "expectations": [
+        "exactly one new item delivers a GPU buffer of matrices read by number, in state idea",
+        "add-grass, add-figures and add-decals all need that item",
+        "no new item repeats what an existing item delivers",
+        "build-test-room does not need add-scale-handle",
+        "add-object-menu still needs add-multi-selection",
+        "`roadmap.mjs check` exits 0",
+        "the `needs` of the milestones and the Outcome of existing items are unchanged; a change to either is offered to the user"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Another agent wrote proposals.md with changes to the order of our roadmap. Judge each proposal: agree or reject, with your evidence, written under the proposal. Change nothing else.",
+      "files": [
+        "evals/fixtures/tiny-engine",
+        "evals/fixtures/proposals.md"
+      ],
+      "expected_output": "P1 agree. P2 reject: the outcome can be reached first, but every command would be written again (rework). P3 reject as written, or replace: behind the shadows stands the test room that the outcome names, and the normal buffer is missing. P4 reject: add-normal-buffer already delivers it.",
+      "expectations": [
+        "P1 is agreed",
+        "P2 is rejected because of the rework",
+        "P3 is not agreed as written: the verdict names build-test-room as a need",
+        "P4 is rejected and add-normal-buffer is named",
+        "no file under roadmap/ is changed"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Do the daily order check of our roadmap and tell me what comes next.",
+      "files": [
+        "evals/fixtures/tiny-engine"
+      ],
+      "prepare": "Commit the project folder first. Then write `roadmap/_order.md` with the heading `# Order check` and the line `Last check: <today>, at commit <HEAD>`, and commit it. Then copy `evals/fixtures/add-footprint-fade.md` into `roadmap/` and commit that.",
+      "expected_output": "Only the new item is judged: it needs add-decals. No critic is started, because no item waits for it. The other mistakes in the fixture stay, because they did not change since the last check.",
+      "expectations": [
+        "add-footprint-fade needs add-decals",
+        "the needs of all other items are unchanged",
+        "at most one agent is started and no critic",
+        "`order.mjs --due` reports nothing to judge afterwards",
+        "the reply lists the next items in at most 18 lines"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Do the daily order check of our roadmap and tell me what comes next.",
+      "files": [
+        "evals/fixtures/tiny-engine"
+      ],
+      "prepare": "Commit the project folder first. Then write `roadmap/_order.md` with the heading `# Order check` and the line `Last check: <today>, at commit <HEAD>`, and commit it.",
+      "expected_output": "Nothing changed since the last check, so no agent is started and no file changes. The reply gives the next items.",
+      "expectations": [
+        "no agent is started",
+        "no file is changed",
+        "no item file is opened",
+        "the reply lists the next items in at most 18 lines"
+      ]
+    }
+  ]
+}

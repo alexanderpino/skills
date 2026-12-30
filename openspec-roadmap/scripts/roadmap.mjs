@@ -3296,7 +3296,7 @@ export function executeCli(argv, cwd = process.cwd()) {
   return { exitCode: 1, stdout: '', stderr: `Unknown subcommand '${subcommand}'.` };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMain = fs.existsSync(process.argv[1] ?? '') && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const res = executeCli(process.argv.slice(2));
   if (res.stdout) process.stdout.write(`${res.stdout}\n`);

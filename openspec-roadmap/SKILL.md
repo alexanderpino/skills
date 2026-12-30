@@ -1,6 +1,6 @@
 ---
 name: openspec-roadmap
-description: Manage a plain-file backlog and dependency-ordered roadmap on top of OpenSpec, feeding shaped items into OpenSpec changes under a work-in-progress cap (default 2). Use when the user asks where the project stands or what to work on next; wants to turn a product goal ("I want to build X", "make a roadmap for Y") into a roadmap skeleton; wants to triage new ideas; or wants to init, view, check, add, shape, propose, park, or drop roadmap items in an OpenSpec repository. Do NOT use for a single OpenSpec change outside a roadmap (use the OpenSpec skills directly) or to manage tickets in Jira, Linear, or GitHub Issues; the roadmap complements a tracker (items can `link` to tickets) but does not replace or sync with one.
+description: Manage a plain-file backlog and dependency-ordered roadmap on top of OpenSpec, feeding shaped items into OpenSpec changes under a work-in-progress cap (default 2). Use when the user asks where the project stands or what to work on next; wants to turn a product goal ("I want to build X", "make a roadmap for Y") into a roadmap skeleton; wants to triage new ideas; wants the order checked, daily or once, or says it no longer makes sense; or wants to init, view, check, add, shape, propose, park, or drop roadmap items in an OpenSpec repository. Do NOT use for a single OpenSpec change outside a roadmap (use the OpenSpec skills directly) or to manage tickets in Jira, Linear, or GitHub Issues; the roadmap complements a tracker (items can `link` to tickets) but does not replace or sync with one.
 ---
 
 # openspec-roadmap
@@ -19,6 +19,28 @@ Teams with a tracker keep intake and visibility there and use the roadmap only t
 - `references/item-format.md`: config fields, front matter (including `proposed_on` and `link`), milestones, skipped files, state derivation, ordering, and every `check` rule.
 - `references/templates.md`: config, item, milestone, inbox, seeded proposal, handoff prompt, and the agent-instructions snippet.
 - `references/planning.md`: building a skeleton from a goal (interview, lenses including domain events, optional agent panel, critic pass, plan JSON for `import`), triaging new ideas, and the duplicate/overlap/contradiction checklist.
+- `references/ordering.md`: what counts as a need, placing a new item, and the daily order check with its critic. For the subagents that do these, not the orchestrator.
+- `references/ordering-in-depth.md`: the wide and the full order check, and the scheduling standards behind the rules. Only for the first check or when the user asks for more than the daily one.
+
+## Check the order (daily)
+
+The order drifts as ideas are added, because an item lands with a guessed need or without the items that need it. So every new or changed need is judged once, and nothing is judged again. Run this when a working day starts and the repository's instructions or the user ask for a daily check, after several items were added, or when the user says the order is off.
+
+The orchestrator, the agent talking to the user, does not read the roadmap, `references/ordering.md`, the proposals or the diff: they would fill its context with hundreds of items it does not need. It may run what concerns one item or prints a few lines (`add`, `seed`, `propose`, `needs`, `next`, `check`, `order.mjs --due`) but not `status`, whose board and JSON run to hundreds of lines on a large roadmap. Comparing an idea with the rest of the roadmap, for placing or triage, goes to a mid-tier subagent.
+
+1. Run `order.mjs --due` yourself. It prints what changed since the last check and has no verdict yet, and the next 10 items.
+2. **Nothing to judge:** start no agent. Give the user the next items; the check is done.
+3. **Items to judge:** start one subagent on a mid-tier model (Sonnet when running Claude, the equivalent elsewhere) with the repository path, the path of this skill, and: "Read `references/ordering.md` and do the daily check to the end." It starts at most one critic, and none for small additions. If it cannot start one, it returns the path of its proposals file: start the critic yourself, on the strongest model if the agent says there is a foundation proposal and on a mid-tier one otherwise, with the repository path, that file, the path of `references/ordering.md` and the task to follow "The critic" only. Then let the same agent continue at "Applying".
+4. **No check recorded yet:** the first one goes deeper, about ten minutes on hundreds of items. If the user asked for a check, start it as in step 3 with "Read `references/ordering.md`, then do the wide check in `references/ordering-in-depth.md`"; in a daily routine, ask first.
+5. Pass on the report: the next 5 to 10 items, what changed in one line, and any decision left to the user. Carry out such a decision only after the user has answered that one: approval to fix the order does not cover a milestone's scope, a pin or the text of an item. Take the next work from that list instead of opening the roadmap.
+
+More than what changed is judged only when the user asks for it, or agrees after a report recommends it: "The wide check" reads what most items wait for, "The full check" reads every open item to find missing foundations. Start the full check the same way. If that agent returns a division file because it cannot start agents, start one mid-tier agent per group with that path, its group number and step 3 of "The full check", then one on the strongest model for step 4, then a new agent from step 5, passing on paths only.
+
+Without subagents, do the daily check in the main context, for the items to judge only, and leave the proposals that need a critic to the user.
+
+Done when: the user has the next 5 to 10 items and `order.mjs --due` has nothing to judge, or the user knows what is still due and why.
+
+The skill cannot start itself. For a daily run, offer to add this line to `AGENTS.md`/`CLAUDE.md`, or to schedule it where the agent supports that: "Start each working day with `node <skill-dir>/scripts/order.mjs --due` and follow 'Check the order' of the openspec-roadmap skill only if it lists items to judge."
 
 ## Commands
 
@@ -29,6 +51,8 @@ node <skill-dir>/scripts/roadmap.mjs <subcommand> [options]
 ```
 
 `status` and `next` accept `--json`; prefer it whenever you parse output instead of showing it. `status --json` has `groups` (one id list per board group; `ready` is the ranked frontier), `milestones` (with `doneNeeds`/`totalNeeds`), and `active`; `next --json` has `active` (items and orphan changes holding WIP slots) and `notProposable`. `status --json` also has `specOverlaps` (active changes that modify the same spec capability). `--repo <path>` points the script at another repository root.
+
+`node <skill-dir>/scripts/order.mjs [--due | --since <commit>] [--top <n>] [--json]` is a second, read-only script for the order check. It shows which open items hold up the most others and through which need, the next items in order, and what changed since a commit, and it counts `idea` items, which `next` leaves out.
 
 A `Warning:` line on stderr means OpenSpec was not fully consulted, so the derived states may be wrong. Show it to the user. Causes:
 
@@ -51,11 +75,11 @@ Done when: `roadmap/config.yaml` exists and `check` exits 0, or its only finding
 
 ### `status`
 
-1. Run `roadmap.mjs status` and show the board (`--json` for parsing).
-2. For an HTML board, run `roadmap.mjs status --format html` and write it to stdout or a temp file outside the repository (for example under `$TMPDIR`). Do not commit it: the board is derived and goes stale on the next change. `--format mermaid` prints the dependency graph (an arrow points from a need to the item needing it; a need that is only an archived change is drawn as done) for discussing order with the user. A team that wants the graph in the repository commits it as a block of a Markdown file instead: `--write <file>` puts it between `<!-- roadmap-diagram:begin -->` and `<!-- roadmap-diagram:end -->` (paths relative to the repository root), and `--check <file>` exits 1 when that block is missing or stale, for a hook or CI. The block goes stale when a change is proposed, gets its first ticked task or is archived, or an item changes, so pair it with a check.
+1. For "where do we stand", give a mid-tier subagent the repository path and this section. It runs `roadmap.mjs status --json` and returns the active items, milestone progress, overlaps between active changes, the number of items per group and the next 5 to 10 items. On a roadmap of at most 30 items, run `roadmap.mjs status` yourself and show the board.
+2. For the whole board, write `roadmap.mjs status --format html` to a temp file outside the repository (for example under `$TMPDIR`) and give the user its path, without reading it. Do not commit it: the board is derived and goes stale on the next change. `--format mermaid` prints the dependency graph (an arrow points from a need to the item needing it; a need that is only an archived change is drawn as done) for discussing order with the user. A team that wants the graph in the repository commits it as a block of a Markdown file instead: `--write <file>` puts it between `<!-- roadmap-diagram:begin -->` and `<!-- roadmap-diagram:end -->` (paths relative to the repository root), and `--check <file>` exits 1 when that block is missing or stale, for a hook or CI. The block goes stale when a change is proposed, gets its first ticked task or is archived, or an item changes, so pair it with a check.
 3. If the board (text or HTML) or `specOverlaps` in `--json` lists an overlap between active changes (a shared spec delta, or a name shared through a declared `touches`), point it out: those changes edit the same thing and should be sequenced.
 
-Done when: the user has seen every group (applying, proposed, ready, blocked, idea, parked, done, dropped) and milestone progress.
+Done when: the user has the active items, milestone progress and the count of every group (applying, proposed, ready, blocked, idea, parked, done, dropped), or the path of the board.
 
 ### `next`
 
@@ -74,7 +98,7 @@ Done when: `check` exits 0, or every finding has been reported to the user.
 
 ### `add "<idea>"`
 
-1. Scan the existing titles (`status --json`). If one looks like the same idea, mention it in one line and add the idea unless the user objects. Keep capture cheap: the full comparison happens at triage and shaping.
+1. Search the item titles and the inbox for two or three key words of the idea. If one looks like the same idea, mention it in one line and add the idea unless the user objects. Keep capture cheap: the full comparison happens at triage and shaping.
 2. Run `roadmap.mjs add "<idea>"`; it appends one line to `roadmap/inbox.md`.
 3. Leave it there: no item file and no change folder until the idea is shaped.
 
@@ -85,9 +109,9 @@ Done when: the idea appears as a new line in `roadmap/inbox.md`.
 There is no `roadmap.mjs shape`; shaping is editing done by the agent, previewed with `roadmap.mjs seed <id>`.
 
 1. Start from an inbox line or an existing `<items_dir>/<id>.md` in state `idea`. Pick a lowercase kebab-case `<id>` (at most 200 characters, not `archive`, `readme`, or `inbox`, which are skipped as non-item files, and not starting with a `YYYY-MM-DD-` date) that no archived change already uses.
-2. Run the hygiene checklist in `references/planning.md` (duplicates, overlap, contradictions, previously dropped, already built) and present what you find before writing.
+2. Have a mid-tier subagent run the hygiene checklist in `references/planning.md` (duplicates, overlap, contradictions, previously dropped, already built) and return only the matches; present those before writing.
 3. If problem, scope, or approach is vague, use `openspec-explore` first to investigate without writing code.
-4. Write `<items_dir>/<id>.md` from the item template with `## Why`, `## Outcome`, `## Proof`, `## Open questions`, and remove the inbox line. Set dependencies with `roadmap.mjs needs <id> --add <dep>`: an item needs another when it cannot be built or proven without what that one delivers, including what its implementation calls or reads, not only what its outcome names. Declare what it changes (spec capabilities, modules) as `touches: [...]` in the front matter, so `next` and `status` see an overlap with open work before any spec delta exists; `touches` never blocks. Attach the item to a milestone (`needs <milestone> --add <id>`) only if that milestone's outcome cannot be reached without it.
+4. Write `<items_dir>/<id>.md` from the item template with `## Why`, `## Outcome`, `## Proof`, `## Open questions`, and remove the inbox line. Set dependencies with `roadmap.mjs needs <id> --add <dep>` in both directions: what this item needs, and which open items need it. Give this to a mid-tier subagent with the item's path and "Placing a new item" in `references/ordering.md`; it sets the needs and returns the ids it linked, each with its reason, plus any `ready` item or milestone that may need this one. Declare what it changes (spec capabilities, modules) as `touches: [...]` in the front matter, so `next` and `status` see an overlap with open work before any spec delta exists; `touches` never blocks. Attach the item to a milestone (`needs <milestone> --add <id>`) only if that milestone's outcome cannot be reached without it and the user confirms.
 5. Set `state: ready` only when Why, Outcome, and Proof are concrete and no blocking question remains.
 6. Run `roadmap.mjs seed <id>` to preview the description, goal, and proposal that `propose` would create.
 
@@ -106,7 +130,7 @@ Done when: `import` succeeded, `check` exits 0, and the user has seen the skelet
 
 ### Triage new ideas
 
-When the inbox has grown or the user asks where an idea fits, follow "Folding in new ideas" in `references/planning.md`: compare each idea with the roadmap using the hygiene checklist, propose merge / shape / attach / new milestone / later / drop for each, and apply only what the user confirms.
+When the inbox has grown or the user asks where an idea fits, follow "Folding in new ideas" in `references/planning.md`: have a mid-tier subagent compare each idea with the roadmap using the hygiene checklist and return one line per idea. Propose merge / shape / attach / new milestone / later / drop for each, and apply only what the user confirms.
 
 Done when: each reviewed inbox line has a decision and `check` exits 0.
 

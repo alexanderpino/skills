@@ -1,0 +1,14 @@
+[
+  {"query": "the order of our roadmap makes no sense any more, new ideas keep getting dropped in wherever", "should_trigger": true},
+  {"query": "is everything on the roadmap still in the right order? fix it if not", "should_trigger": true},
+  {"query": "what should we build next? we use openspec and have a roadmap/ folder", "should_trigger": true},
+  {"query": "I have an idea for later: a dark mode for the editor. put it with the other planned items", "should_trigger": true},
+  {"query": "too many items are waiting for one thing on our plan, can you see whether those dependencies are real", "should_trigger": true},
+  {"query": "where does the project stand, which openspec changes are in progress and what is still planned", "should_trigger": true},
+  {"query": "sort these Jira tickets by priority and put the bugs on top", "should_trigger": false},
+  {"query": "reorder the tasks in tasks.md of the openspec change add-login so the migration comes first", "should_trigger": false},
+  {"query": "write the proposal, design and tasks for the openspec change add-dark-mode", "should_trigger": false},
+  {"query": "npm says there is a circular dependency between two of our packages, how do I break it", "should_trigger": false},
+  {"query": "draw a C4 container diagram of our system", "should_trigger": false},
+  {"query": "implement the next unchecked task of the change add-login", "should_trigger": false}
+]

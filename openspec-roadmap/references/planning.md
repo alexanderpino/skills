@@ -62,7 +62,7 @@ Before showing the skeleton, check it once:
 - Do the riskiest unknowns sit early enough?
 - Is any item too big (would clearly be `l`/`xl`, or touches several capabilities)? Split it.
 - Is any item not a change (research, meetings, "improve quality")? Rephrase or move it to open questions.
-- Are the `needs` real, or just a guessed order? Drop guessed edges: they distort `next`'s ranking.
+- Are the `needs` real, or just a guessed order? Have a subagent keep only those that pass "What counts as a need" in `ordering.md`, and drop guessed edges: they distort `next`'s ranking.
 - Anything that contradicts the stated non-goals or constraints?
 
 ### 6. Write it
@@ -102,20 +102,23 @@ Done when: `import` succeeded, `check` exits 0, and the user has seen the skelet
 
 ## Folding in new ideas (triage)
 
+Steps 1, 2 and 5 are for a mid-tier subagent, which returns one line per idea with the proposed outcome and the ids involved; the agent talking to the user does steps 3 and 4 from those lines.
+
 The skeleton is a living outline: new ideas keep arriving through `add`. Triage when the inbox has grown or the user asks "where does this fit?".
 
 1. Read `roadmap.mjs status --json`, `roadmap/inbox.md`, the dropped items with their reasons, and the capability names under `openspec/specs/`.
 2. For each inbox line, run the hygiene checklist below, then propose one outcome: merge into an existing item, shape into a new item, attach to a milestone, open a new milestone, keep in the inbox for later, or drop.
 3. Attach an item to a milestone only if the milestone's `outcome` cannot be true without it. Otherwise leave it unattached: unattached items rank after milestone work in `next`, so new ideas do not silently grow the current milestone.
 4. Present all proposals together; apply only what the user confirms: shape the item (SKILL.md "Shape an item"), `roadmap.mjs import` for several new items at once, `roadmap.mjs needs <id> --add/--remove`, or `roadmap.mjs drop <id> --reason`.
+5. Place each new item in both directions ("Placing a new item" in `ordering.md`): also add it to the `needs` of the open `idea` items that need it by the test there. This follows from the confirmed idea and needs no second confirmation. For a `ready` item, leave it to the order check. After three or more new items, run the order check (`SKILL.md`, "Check the order").
 
-Never edit or remove items that are `ready`, `proposed`, or `applying` as part of triage without the user asking for that item specifically.
+Never edit or remove items that are `ready`, `proposed`, or `applying` as part of triage without the user asking for that item specifically. The order check may change the needs of a `ready` item, because its critic judges them.
 
 Done when: every inbox line the user went through is shaped, merged, attached, dropped, or deliberately left, and `check` exits 0.
 
 ## Hygiene checklist (add, triage, shape)
 
-When you **add** an idea, do a quick scan of existing titles (`status --json`). If one looks like the same thing, mention it in one line and add the idea unless the user objects. Capture should stay cheap; the full comparison happens at triage and shaping.
+When you **add** an idea, search the item titles and the inbox for two or three key words of the idea. If one looks like the same thing, mention it in one line and add the idea unless the user objects. Capture should stay cheap; the full comparison happens at triage and shaping.
 
 When you **triage** or **shape**, compare the idea against everything below and report what you find as advice:
 
@@ -125,7 +128,7 @@ When you **triage** or **shape**, compare the idea against everything below and 
 | | **Containment**: one idea is part of another | Fold it in, or split the larger item if it is too big anyway |
 | | **Shared piece**: both need the same foundation (for example user roles) | Extract the shared part as its own item and make both `needs` it |
 | | **Implementation dependency**: building or proving one calls, reads or extends what the other delivers, though the outcomes do not mention it | Add it to `needs`; a `needs` list copied from a sibling item is a guess until checked this way |
-| | **Same area, different goal**: both change the same flow or capability | Keep both and declare the shared name in both items' `touches`; use `needs` only if one cannot be built without the other |
+| | **Same area, different goal**: both change the same flow or capability | Keep both and declare the shared name in both items' `touches`; use `needs` only if one passes "What counts as a need" in `ordering.md` |
 | Active changes (`proposed`/`applying`) | The idea belongs to work in progress | A follow-up item that `needs` the active one; do not widen the active change |
 | Dropped items | The same idea was rejected before | Show the old `reason`; ask whether something changed before reviving it |
 | Archived changes and `openspec/specs/` | **Already built** | Point to the spec or archive; usually drop or rephrase as an improvement |
