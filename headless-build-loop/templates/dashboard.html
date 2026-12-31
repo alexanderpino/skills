@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Build loop</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fbfaf8; --fg: #1f1e1c; --dim: #6a6761; --line: #dedad2; --card: #fff; --ask: #a84a12; --ok: #2f6f45; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1a18; --fg: #eeebe5; --dim: #a5a198; --line: #3a3834; --card: #242320; --ask: #f0a070; --ok: #86c79b; } }
+  body { margin: 0 auto; max-width: 68rem; padding: 1.5rem 1rem 4rem; background: var(--bg); color: var(--fg); font: 1rem/1.5 system-ui, sans-serif; }
+  h1 { font-size: 1.4rem; margin: 0; } h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+  p { margin: .25rem 0; } .dim { color: var(--dim); } .state { font-weight: 600; } .stale { color: var(--ask); font-weight: 600; }
+  ul { list-style: none; margin: 0; padding: 0; } li { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; padding: .7rem .9rem; margin: .5rem 0; }
+  .needs li { border-left: .3rem solid var(--ask); } .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wide { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .8rem .4rem 0; border-bottom: 1px solid var(--line); } th { color: var(--dim); font-weight: 500; font-size: .85rem; }
+  .ok { color: var(--ok); }
+</style>
+<header><h1 id="title"></h1><p id="state"></p><p id="stale" class="stale" hidden></p></header>
+<main id="main"></main>
+<script id="data" type="application/json">__STATUS__</script>
+<script>
+  // Everything comes in as text (textContent), because titles and messages come from plans and tools.
+  const s = JSON.parse(document.getElementById("data").textContent), STALE_S = 180, RELOAD_S = 30;
+  const main = document.getElementById("main");
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+  const time = t => t ? t.slice(5, 16).replace("T", " ") : "";
+  const hours = n => n >= 3600 ? (n / 3600).toFixed(1) + " h" : Math.round(n / 60) + " min";
+  document.title = (s.needs_person.length ? `(${s.needs_person.length}) ` : "") + s.project + " build loop";
+  document.getElementById("title").textContent = s.project;
+  document.getElementById("state").textContent = `${s.state[0].toUpperCase() + s.state.slice(1)}, as of ${time(s.written)}. ${s.message ? s.message[0].toUpperCase() + s.message.slice(1) : ""}`;
+  function section(title, cls) { const box = el("section", null, cls); box.append(el("h2", title)); main.append(box); return box; }
+  function list(title, rows, cls) {
+    if (!rows.length) return;
+    const ul = el("ul");
+    for (const [head, text] of rows) { const li = el("li"); li.append(el("p", head, "dim")); if (text) li.append(el("p", text, "text")); ul.append(li); }
+    section(title, cls).append(ul);
+  }
+  function table(title, head, rows) {
+    if (!rows.length) return;
+    const t = el("table"), h = el("tr"), wide = el("div", null, "wide");
+    head.forEach(x => h.append(el("th", x))); t.append(h);
+    for (const r of rows) { const tr = el("tr"); r.forEach(x => tr.append(el("td", x))); t.append(tr); }
+    wide.append(t); section(title).append(wide);
+  }
+  list("Needs you", s.needs_person.map(q => [`${q.id} · ${q.kind.replace("_", " ")} · ${q.item} · since ${time(q.since)}`, q.text + (q.assumed ? `\nAssumed meanwhile: ${q.assumed}` : "")]), "needs");
+  if (s.now) s.next = s.next.filter(i => i.item !== s.now.item);
+  if (s.now) list("Now", [[`${s.now.item} · since ${time(s.now.since)}`, `${s.now.title}: ${s.now.step.replace("_", " ")}${s.now.group ? " · " + s.now.group : ""}`]]);
+  list("Waiting", s.waiting.map(w => [`${w.item} · ${w.for} until ${time(w.until)}`, w.reason]));
+  table("Next", ["Item", "Title", "Step", "Rounds", "Time", "Held up by"], s.next.map(i => [i.item, i.title, i.step.replace("_", " "), i.rounds, hours(i.worked_s), i.parked ? "parked: " + i.parked.replace("_", " ") : i.blocked || ""]));
+  table("Done", ["Item", "Title", "Branch", "Merged", "Rounds", "Time"], s.done.map(i => [i.item, i.title, i.branch || "", i.merged ? "yes" : "not yet", i.rounds, hours(i.worked_s)]));
+  list("Notes", s.notes.map(n => [n, ""]));
+  function age() {
+    const old = Date.now() / 1000 - s.written_unix, box = document.getElementById("stale");
+    box.hidden = s.state === "stopped" || old < STALE_S;
+    box.textContent = `The loop may have stopped: its last sign of life was at ${time(s.written)}.`;
+  }
+  age(); setInterval(age, 5000);
+  if (s.state !== "stopped") setTimeout(() => location.reload(), RELOAD_S * 1000);
+</script>
+</html>
