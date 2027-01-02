@@ -1,0 +1,584 @@
+{
+ "title": "EXAMPLE, replace everything",
+ "lang": "en",
+ "brief": {
+  "request": "The user's own words",
+  "purpose": "website",
+  "stage": "develop",
+  "audience": "Who reads and uses this",
+  "assumptions": [
+   "What you filled in yourself"
+  ],
+  "open_questions": [
+   "What you would still ask"
+  ],
+  "action": "Phone call, number always in view"
+ },
+ "prior_written": "before",
+ "prior": [
+  {
+   "guess": "First thing I expected",
+   "verdict": "changed",
+   "now": "What it became, through which finding",
+   "basis": [
+    "r1"
+   ],
+   "decisive": true
+  },
+  {
+   "guess": "Second",
+   "verdict": "confirmed",
+   "now": "Why it stays",
+   "basis": [
+    "r2"
+   ]
+  },
+  {
+   "guess": "Third",
+   "verdict": "not found",
+   "now": "No source says anything about it"
+  }
+ ],
+ "directions": [
+  {
+   "name": "Direction name",
+   "idea": "The thought behind it in one or two sentences.",
+   "mood": [
+    "three",
+    "to",
+    "six words"
+   ],
+   "anti_mood": [
+    "what it must never become"
+   ],
+   "do": [
+    "..."
+   ],
+   "dont": [
+    "..."
+   ],
+   "pillars": [
+    {
+     "name": "The ice is the sky",
+     "means": "Every view has frozen water overhead",
+     "not": "An ordinary night level"
+    },
+    {
+     "name": "Calm after noise",
+     "means": "No threat in the first two minutes",
+     "not": "An empty corridor"
+    },
+    {
+     "name": "Water did this",
+     "means": "All damage has a waterline",
+     "not": "Random dirt"
+    }
+   ],
+   "signature": [
+    {
+     "sign": "Strongest sign",
+     "shown": "Where it is visible",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "sign": "Second sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "r2"
+     ]
+    },
+    {
+     "sign": "Third sign",
+     "shown": "Where",
+     "basis": [
+      "r2"
+     ]
+    }
+   ],
+   "palette": [
+    {
+     "name": "Paper",
+     "hex": "#F7F3EA",
+     "role": "Light background",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Card",
+     "hex": "#FFFDF7",
+     "role": "Light surface",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Ink",
+     "hex": "#22201B",
+     "role": "Text",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Soft ink",
+     "hex": "#5E584C",
+     "role": "Secondary text",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Line",
+     "hex": "#8A8372",
+     "role": "Borders",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Moss",
+     "hex": "#2F5D46",
+     "role": "Action",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Brick",
+     "hex": "#9B2C1F",
+     "role": "Errors",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Night",
+     "hex": "#171613",
+     "role": "Dark background",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Night card",
+     "hex": "#24221D",
+     "role": "Dark surface",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Linen",
+     "hex": "#E9E2D2",
+     "role": "Dark text",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Dust",
+     "hex": "#B4AB98",
+     "role": "Dark secondary",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Sage",
+     "hex": "#9CC5A9",
+     "role": "Dark action",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Coral",
+     "hex": "#F0A090",
+     "role": "Dark errors",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "roles": [
+    {
+     "role": "background",
+     "light": "Paper",
+     "dark": "Night"
+    },
+    {
+     "role": "surface",
+     "light": "Card",
+     "dark": "Night card"
+    },
+    {
+     "role": "text",
+     "light": "Ink",
+     "dark": "Linen"
+    },
+    {
+     "role": "text-muted",
+     "light": "Soft ink",
+     "dark": "Dust"
+    },
+    {
+     "role": "border",
+     "light": "Line",
+     "dark": "Dust"
+    },
+    {
+     "role": "action",
+     "light": "Moss",
+     "dark": "Sage"
+    },
+    {
+     "role": "on-action",
+     "light": "Card",
+     "dark": "Night"
+    },
+    {
+     "role": "focus",
+     "light": "Moss",
+     "dark": "Sage"
+    },
+    {
+     "role": "danger",
+     "light": "Brick",
+     "dark": "Coral"
+    }
+   ],
+   "type": [
+    {
+     "role": "Headings",
+     "family": "Example Serif",
+     "fallback": "Georgia, serif",
+     "weight": 600,
+     "sample": "A real headline of this project",
+     "why": "Why this face",
+     "rejected": "Tried X: too wide for long words",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "role": "Text",
+     "family": "Example Sans",
+     "fallback": "system-ui, sans-serif",
+     "weight": 400,
+     "sample": "A real sentence, with é, ij and 1234",
+     "why": "Why this face",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "scale": [
+    {
+     "name": "s",
+     "kind": "space",
+     "value": "8px",
+     "use": "Inside controls"
+    },
+    {
+     "name": "m",
+     "kind": "space",
+     "value": "16px",
+     "use": "Inside cards"
+    },
+    {
+     "name": "l",
+     "kind": "space",
+     "value": "32px",
+     "use": "Between groups"
+    },
+    {
+     "name": "m",
+     "kind": "radius",
+     "value": "6px",
+     "use": "Cards, buttons"
+    },
+    {
+     "name": "fast",
+     "kind": "duration",
+     "value": "120ms",
+     "use": "Press"
+    },
+    {
+     "name": "wide",
+     "kind": "breakpoint",
+     "value": "720px",
+     "use": "Two columns from here"
+    }
+   ],
+   "text_styles": [
+    {
+     "name": "Title",
+     "font": "Headings",
+     "size": "clamp(2rem, 6vw, 4.5rem)",
+     "line": 1.2,
+     "weight": 600,
+     "tracking": "-0.01em",
+     "use": "Screen title",
+     "ios": "title"
+    },
+    {
+     "name": "Body",
+     "font": "Text",
+     "size": "1.0625rem",
+     "line": 1.5,
+     "measure": "65ch",
+     "use": "Reading text",
+     "ios": "body"
+    },
+    {
+     "name": "Small",
+     "font": "Text",
+     "size": "0.875rem",
+     "line": 1.4,
+     "use": "Times, notes",
+     "ios": "footnote"
+    }
+   ],
+   "components": [
+    {
+     "name": "Button",
+     "look": "Look",
+     "states": "Default, pressed, focus, disabled, loading, error, empty",
+     "avoid": "Avoid"
+    },
+    {
+     "name": "Field",
+     "look": "Look",
+     "states": "Default, pressed, focus, disabled, loading, error, empty",
+     "avoid": "Avoid"
+    },
+    {
+     "name": "Row",
+     "look": "Look",
+     "states": "Default, pressed, focus, disabled, loading, error, empty",
+     "avoid": "Avoid"
+    },
+    {
+     "name": "Card",
+     "look": "Look",
+     "states": "Default, pressed, focus, disabled, loading, error, empty",
+     "avoid": "Avoid"
+    },
+    {
+     "name": "Message",
+     "look": "Look",
+     "states": "Default, pressed, focus, disabled, loading, error, empty",
+     "avoid": "Avoid"
+    }
+   ],
+   "voice": [
+    {
+     "kind": "headline",
+     "situation": "Opening",
+     "write": "Your next shift",
+     "not": "Welcome back!"
+    },
+    {
+     "kind": "sentence",
+     "situation": "Under it",
+     "write": "Thursday 22:45 to Friday 07:15, ward 4.",
+     "not": "Manage your schedule with ease."
+    },
+    {
+     "kind": "button",
+     "situation": "Main task",
+     "write": "Swap shift",
+     "not": "Submit"
+    },
+    {
+     "kind": "error",
+     "situation": "Offline",
+     "write": "No connection. Your swap is saved and will be sent later.",
+     "not": "Error 503"
+    }
+   ],
+   "principles": [
+    {
+     "aspect": "Image style",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Layout",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "aspect": "Motion",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "aspect": "Performance",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    }
+   ],
+   "pages": [
+    {
+     "section": "Opening",
+     "job": "Say who this is for",
+     "look": "The one memorable element",
+     "volume": "Loud"
+    },
+    {
+     "section": "Work",
+     "job": "Prove it",
+     "look": "Plain grid of photos",
+     "volume": "Quiet"
+    },
+    {
+     "section": "Contact",
+     "job": "Get the call",
+     "look": "Large phone number",
+     "volume": "Quiet"
+    }
+   ],
+   "content": [
+    {
+     "item": "Photos of the work",
+     "exists": "partly",
+     "supplier": "Owner",
+     "fallback": "Shoot five with the phone guide"
+    },
+    {
+     "item": "Opening hours",
+     "exists": "yes",
+     "supplier": "Owner",
+     "fallback": "-"
+    }
+   ],
+   "rivals": [
+    {
+     "name": "Rival one",
+     "seen": "screenshot",
+     "look": "Navy, stock photos",
+     "action": "Quote form",
+     "we": "Leave the navy",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "name": "Rival two",
+     "seen": "screenshot",
+     "look": "Dark, video",
+     "action": "Call",
+     "we": "Show hands, not boats",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "name": "Rival three",
+     "seen": "text",
+     "look": "White, icons",
+     "action": "Mail",
+     "we": "Real words",
+     "basis": [
+      "r1"
+     ]
+    }
+   ],
+   "proof": [
+    {
+     "name": "Opening",
+     "file": "proof/opening.html",
+     "shows": "The loud section",
+     "widths": [
+      390,
+      1280
+     ],
+     "height": 780
+    },
+    {
+     "name": "Work",
+     "file": "proof/work.html",
+     "shows": "A quiet section with real text",
+     "widths": [
+      390,
+      1280
+     ],
+     "height": 780
+    },
+    {
+     "name": "Contact",
+     "file": "proof/contact.html",
+     "shows": "The action, with its error state if there is a form",
+     "widths": [
+      390
+     ],
+     "height": 780
+    }
+   ]
+  }
+ ],
+ "references": [
+  {
+   "id": "r1",
+   "title": "EXAMPLE maker explains the choice",
+   "creator": "Name",
+   "year": "2020",
+   "url": "https://example.org/one",
+   "read": "page",
+   "subject": "Light",
+   "takeaway": "What we take from it",
+   "ignore": "What we leave"
+  },
+  {
+   "id": "r2",
+   "title": "EXAMPLE critic of the style",
+   "creator": "Name",
+   "url": "https://example.org/two",
+   "read": "page",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  },
+  {
+   "id": "r3",
+   "title": "EXAMPLE from another field",
+   "creator": "Name",
+   "url": "https://example.org/three",
+   "read": "excerpt",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  }
+ ]
+}

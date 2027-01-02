@@ -1,0 +1,439 @@
+{
+ "title": "EXAMPLE, replace everything",
+ "lang": "en",
+ "brief": {
+  "request": "The user's own words",
+  "purpose": "game",
+  "stage": "develop",
+  "audience": "Who reads and uses this",
+  "assumptions": [
+   "What you filled in yourself"
+  ],
+  "open_questions": [
+   "What you would still ask"
+  ]
+ },
+ "prior_written": "before",
+ "prior": [
+  {
+   "guess": "First thing I expected",
+   "verdict": "changed",
+   "now": "What it became, through which finding",
+   "basis": [
+    "r1"
+   ],
+   "decisive": true
+  },
+  {
+   "guess": "Second",
+   "verdict": "confirmed",
+   "now": "Why it stays",
+   "basis": [
+    "r2"
+   ]
+  },
+  {
+   "guess": "Third",
+   "verdict": "not found",
+   "now": "No source says anything about it"
+  }
+ ],
+ "directions": [
+  {
+   "name": "Direction name",
+   "idea": "The thought behind it in one or two sentences.",
+   "mood": [
+    "three",
+    "to",
+    "six words"
+   ],
+   "anti_mood": [
+    "what it must never become"
+   ],
+   "do": [
+    "..."
+   ],
+   "dont": [
+    "..."
+   ],
+   "pillars": [
+    {
+     "name": "The ice is the sky",
+     "means": "Every view has frozen water overhead",
+     "not": "An ordinary night level"
+    },
+    {
+     "name": "Calm after noise",
+     "means": "No threat in the first two minutes",
+     "not": "An empty corridor"
+    },
+    {
+     "name": "Water did this",
+     "means": "All damage has a waterline",
+     "not": "Random dirt"
+    }
+   ],
+   "signature": [
+    {
+     "sign": "Strongest sign",
+     "shown": "Where it is visible",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "sign": "Second sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "r2"
+     ]
+    },
+    {
+     "sign": "Third sign",
+     "shown": "Where",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "sign": "Fourth sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "sign": "Fifth sign",
+     "shown": "Where",
+     "basis": [
+      "r3"
+     ]
+    }
+   ],
+   "palette": [
+    {
+     "name": "Ice grey",
+     "hex": "#8FA3A6",
+     "role": "Ceiling of ice",
+     "share": 45,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Wet brick",
+     "hex": "#5A4038",
+     "role": "Walls",
+     "share": 35,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Silt",
+     "hex": "#3A362E",
+     "role": "Floor",
+     "share": 15,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Lamp",
+     "hex": "#E0A24A",
+     "role": "Route",
+     "share": 5,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "studies": [
+    {
+     "image": "img/key.jpg",
+     "kind": "key",
+     "caption": "What this image proves",
+     "license": "Own work"
+    },
+    {
+     "image": "img/plan.jpg",
+     "kind": "plan",
+     "caption": "What this image proves",
+     "license": "Own work"
+    },
+    {
+     "image": "img/section.jpg",
+     "kind": "section",
+     "caption": "What this image proves",
+     "license": "Own work"
+    },
+    {
+     "image": "img/callout.jpg",
+     "kind": "callout",
+     "caption": "What this image proves",
+     "license": "Own work"
+    }
+   ],
+   "zones": [
+    {
+     "name": "Gate",
+     "role": "Ends the fight",
+     "feel": "Relief",
+     "landmark": "Closed bridge door",
+     "look": "Narrow, dark",
+     "sound": "Muffled"
+    },
+    {
+     "name": "Canal",
+     "role": "Shows the area",
+     "feel": "Awe",
+     "landmark": "Tower through the ice",
+     "look": "Wide, pale",
+     "sound": "Ice creaks"
+    },
+    {
+     "name": "Square",
+     "role": "Choice of route",
+     "feel": "Curiosity",
+     "landmark": "Frozen well",
+     "look": "Open, lamp-lit",
+     "sound": "Drips"
+    }
+   ],
+   "lighting": [
+    {
+     "state": "Arrival",
+     "key": "Pale light from above",
+     "contrast": "Low",
+     "exposure": "Open half a stop",
+     "atmosphere": "Thin mist",
+     "guides": "The tower"
+    },
+    {
+     "state": "After the bell",
+     "key": "Lamps only",
+     "contrast": "High",
+     "exposure": "Closed one stop",
+     "atmosphere": "Clear",
+     "guides": "The next lamp"
+    }
+   ],
+   "readability": [
+    {
+     "element": "Route",
+     "treatment": "Lightest floor",
+     "test": "Grey thumbnail"
+    },
+    {
+     "element": "Danger",
+     "treatment": "Diagonal shapes and sound",
+     "test": "Mute and colour-blind filter"
+    },
+    {
+     "element": "Climbable",
+     "treatment": "Worn light edge",
+     "test": "New player finds it in 5 s"
+    },
+    {
+     "element": "Pick-up",
+     "treatment": "Only warm small light",
+     "test": "Visible at 20 m"
+    }
+   ],
+   "kit": [
+    {
+     "piece": "Wall bay",
+     "size": "400 x 300 cm",
+     "snap": "100 cm",
+     "pivot": "Bottom left back",
+     "collision": "Box",
+     "texture": "Tileable brick + trim",
+     "variations": "3",
+     "notes": "Vertex paint for waterline"
+    },
+    {
+     "piece": "Corner",
+     "size": "100 x 300 cm",
+     "snap": "100 cm",
+     "pivot": "Bottom corner",
+     "collision": "Box",
+     "texture": "Trim",
+     "variations": "2",
+     "notes": "Hides seams"
+    },
+    {
+     "piece": "Bridge",
+     "size": "800 x 400 cm",
+     "snap": "100 cm",
+     "pivot": "Bottom centre",
+     "collision": "Simple convex",
+     "texture": "Trim",
+     "variations": "1",
+     "notes": "Landmark"
+    },
+    {
+     "piece": "Ice sheet",
+     "size": "1000 x 1000 cm",
+     "snap": "500 cm",
+     "pivot": "Centre",
+     "collision": "Plane",
+     "texture": "Unique mask",
+     "variations": "4",
+     "notes": "Rotate per 90 degrees"
+    }
+   ],
+   "tech": [
+    {
+     "item": "Character height",
+     "value": "180 cm",
+     "status": "known",
+     "owner": "Project"
+    },
+    {
+     "item": "Texel density",
+     "value": "Use the project's value",
+     "status": "open",
+     "owner": "Technical artist"
+    }
+   ],
+   "acceptance": [
+    {
+     "check": "Kit",
+     "pass": "Two bays join without a visible seam at 2 m"
+    },
+    {
+     "check": "Beauty corner",
+     "pass": "Looks final from the gameplay camera, runs at target frame time"
+    }
+   ],
+   "models": [
+    {
+     "name": "Bridge door",
+     "why": "Landmark at the start",
+     "status": "analogue",
+     "state": "Closed, rusted, waterline at 120 cm",
+     "size": "400 x 300 cm, M",
+     "distance": "1 m",
+     "must_show": "Riveted plates, one wheel lock",
+     "materials": "Wet brick, rusted iron",
+     "moves": "Opens once, sliding left",
+     "avoid": "Science-fiction panels",
+     "parts": [
+      "Door leaf: pivot bottom left, slides along x, 0-260 cm",
+      "Wheel lock: pivot centre, turns around y, 0-270 degrees"
+     ],
+     "states": "Closed, opening, jammed half open",
+     "light": "Pale top light on the rivets, no light of its own",
+     "budget": "open: ask the technical artist",
+     "deliver": "open: format, units, collision",
+     "signs": [
+      "Waterline at 120 cm"
+     ],
+     "uses": [
+      "Wet brick",
+      "Arrival",
+      "Character height"
+     ],
+     "basis": [
+      "r1"
+     ]
+    }
+   ],
+   "materials": [
+    {
+     "name": "Wet brick",
+     "hex": "#5A4038",
+     "roughness": 0.45,
+     "metallic": 0,
+     "wear": "Darker and smoother below the waterline",
+     "tiling": "200 cm",
+     "extra": "Wetness mask",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "principles": [
+    {
+     "aspect": "Shape",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Scale",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "aspect": "Story",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "aspect": "Light",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Sound",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    }
+   ]
+  }
+ ],
+ "references": [
+  {
+   "id": "r1",
+   "title": "EXAMPLE maker explains the choice",
+   "creator": "Name",
+   "year": "2020",
+   "url": "https://example.org/one",
+   "read": "page",
+   "subject": "Light",
+   "takeaway": "What we take from it",
+   "ignore": "What we leave"
+  },
+  {
+   "id": "r2",
+   "title": "EXAMPLE critic of the style",
+   "creator": "Name",
+   "url": "https://example.org/two",
+   "read": "page",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  },
+  {
+   "id": "r3",
+   "title": "EXAMPLE from another field",
+   "creator": "Name",
+   "url": "https://example.org/three",
+   "read": "excerpt",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  }
+ ]
+}

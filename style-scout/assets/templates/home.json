@@ -1,0 +1,492 @@
+{
+ "title": "EXAMPLE, replace everything",
+ "lang": "en",
+ "brief": {
+  "request": "The user's own words",
+  "purpose": "home",
+  "stage": "develop",
+  "audience": "Who reads and uses this",
+  "assumptions": [
+   "What you filled in yourself"
+  ],
+  "open_questions": [
+   "What you would still ask"
+  ],
+  "budget": 2500,
+  "currency": "€"
+ },
+ "prior_written": "before",
+ "prior": [
+  {
+   "guess": "First thing I expected",
+   "verdict": "changed",
+   "now": "What it became, through which finding",
+   "basis": [
+    "r1"
+   ],
+   "decisive": true
+  },
+  {
+   "guess": "Second",
+   "verdict": "confirmed",
+   "now": "Why it stays",
+   "basis": [
+    "r2"
+   ]
+  },
+  {
+   "guess": "Third",
+   "verdict": "not found",
+   "now": "No source says anything about it"
+  }
+ ],
+ "directions": [
+  {
+   "name": "Direction name",
+   "idea": "The thought behind it in one or two sentences.",
+   "mood": [
+    "three",
+    "to",
+    "six words"
+   ],
+   "anti_mood": [
+    "what it must never become"
+   ],
+   "do": [
+    "..."
+   ],
+   "dont": [
+    "..."
+   ],
+   "signature": [
+    {
+     "sign": "Strongest sign",
+     "shown": "Where it is visible",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "sign": "Second sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "r2"
+     ]
+    },
+    {
+     "sign": "Third sign",
+     "shown": "Where",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "sign": "Fourth sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "sign": "Fifth sign",
+     "shown": "Where",
+     "basis": [
+      "r3"
+     ]
+    }
+   ],
+   "palette": [
+    {
+     "name": "Warm white",
+     "hex": "#EFE8DA",
+     "role": "Three walls and ceiling",
+     "share": 60,
+     "basis": [
+      "r1",
+      "inferred"
+     ],
+     "finish": "Matt, washable"
+    },
+    {
+     "name": "Ochre brown",
+     "hex": "#8A6A3E",
+     "role": "Long wall",
+     "share": 25,
+     "basis": [
+      "r1",
+      "inferred"
+     ],
+     "finish": "Matt, washable"
+    },
+    {
+     "name": "Wool red",
+     "hex": "#7E3A30",
+     "role": "Cushions, one chair",
+     "share": 10,
+     "basis": [
+      "r1",
+      "inferred"
+     ],
+     "finish": "Matt, washable"
+    },
+    {
+     "name": "Brass",
+     "hex": "#B98E4A",
+     "role": "Lamps, frames",
+     "share": 5,
+     "basis": [
+      "r1",
+      "inferred"
+     ],
+     "finish": "Matt, washable"
+    }
+   ],
+   "room": [
+    {
+     "item": "Size",
+     "value": "420 x 560 cm, 260 high",
+     "status": "measured"
+    },
+    {
+     "item": "Window",
+     "value": "Faces north",
+     "status": "measured"
+    },
+    {
+     "item": "Sockets",
+     "value": "Two on the left wall",
+     "status": "assumed"
+    }
+   ],
+   "plan": {
+    "width": 420,
+    "depth": 560,
+    "openings": [
+     {
+      "kind": "door",
+      "wall": "bottom",
+      "at": 20,
+      "size": 85
+     },
+     {
+      "kind": "window",
+      "wall": "top",
+      "at": 90,
+      "size": 240,
+      "sill": 75
+     },
+     {
+      "kind": "radiator",
+      "wall": "top",
+      "at": 110,
+      "size": 180
+     }
+    ],
+    "items": [
+     {
+      "name": "Sofa",
+      "x": 0,
+      "y": 170,
+      "w": 90,
+      "d": 210,
+      "h": 82,
+      "clear": {
+       "right": 40
+      }
+     },
+     {
+      "name": "Coffee table",
+      "x": 135,
+      "y": 230,
+      "w": 60,
+      "d": 90,
+      "h": 42
+     },
+     {
+      "name": "Cupboard",
+      "x": 375,
+      "y": 180,
+      "w": 45,
+      "d": 180,
+      "h": 200,
+      "clear": {
+       "left": 80
+      }
+     },
+     {
+      "name": "Rug",
+      "x": 40,
+      "y": 150,
+      "w": 230,
+      "d": 260,
+      "flat": true
+     }
+    ],
+    "points": [
+     {
+      "kind": "socket",
+      "x": 5,
+      "y": 150
+     },
+     {
+      "kind": "ceiling",
+      "x": 210,
+      "y": 280
+     },
+     {
+      "kind": "lamp",
+      "n": 1,
+      "x": 45,
+      "y": 145
+     },
+     {
+      "kind": "lamp",
+      "n": 2,
+      "x": 210,
+      "y": 280
+     }
+    ]
+   },
+   "walls": [
+    {
+     "name": "Long wall with cupboard",
+     "side": "right",
+     "width": 560,
+     "height": 260,
+     "hex": "#8A6A3E",
+     "items": [
+      {
+       "name": "Cupboard",
+       "x": 200,
+       "y": 0,
+       "w": 180,
+       "h": 200,
+       "hex": "#6B4A2C",
+       "have": true
+      },
+      {
+       "name": "Lamp",
+       "x": 60,
+       "y": 140,
+       "w": 30,
+       "h": 35,
+       "hex": "#E6C27A",
+       "buy": "Floor lamp"
+      }
+     ],
+     "note": "Only this wall is full."
+    }
+   ],
+   "lights": [
+    {
+     "name": "Reading lamp",
+     "layer": "To read by",
+     "place": "Beside the sofa",
+     "spec": "2700 K, 800 lumen, dimmable",
+     "power": "Left wall socket, cable behind the sofa"
+    },
+    {
+     "name": "Pendant",
+     "layer": "General light",
+     "place": "Middle of the room",
+     "spec": "2700 K, 1000 lumen, dimmable",
+     "power": "Existing ceiling point"
+    }
+   ],
+   "shopping": [
+    {
+     "item": "Paint, ochre brown",
+     "spec": "Washable matt",
+     "number": 1,
+     "low": 45,
+     "high": 60,
+     "priority": 1,
+     "price": "found",
+     "shop": "Shop name",
+     "url": "https://example.org/paint",
+     "calculation": "560 x 260 cm = 14.6 m2, two coats, 12 m2 per litre: 2.5 litre",
+     "alternative": "Colour-matched own brand",
+     "delivery": "In the shop, 1 day"
+    },
+    {
+     "item": "Floor lamp",
+     "spec": "E27, fabric shade",
+     "low": 40,
+     "high": 90,
+     "priority": 1,
+     "price": "second-hand",
+     "search": "floor lamp 1970 fabric shade"
+    },
+    {
+     "item": "Sofa",
+     "spec": "210 cm, removable cover",
+     "low": 300,
+     "high": 600,
+     "priority": 1,
+     "price": "estimate",
+     "if_missing": true
+    },
+    {
+     "item": "Reserve 10%",
+     "low": 50,
+     "high": 80,
+     "priority": 1,
+     "price": "estimate"
+    },
+    {
+     "item": "Cupboard",
+     "have": true
+    }
+   ],
+   "other_plans": [
+    {
+     "name": "Evening with guests",
+     "items": [
+      {
+       "name": "Sofa",
+       "x": 0,
+       "y": 170,
+       "w": 90,
+       "d": 210,
+       "h": 82
+      },
+      {
+       "name": "Cupboard",
+       "x": 375,
+       "y": 180,
+       "w": 45,
+       "d": 180,
+       "h": 200
+      },
+      {
+       "name": "Folding table",
+       "x": 150,
+       "y": 380,
+       "w": 120,
+       "d": 80,
+       "h": 75
+      }
+     ]
+    }
+   ],
+   "changeover": [
+    {
+     "move": "Coffee table",
+     "to": "Against the window wall",
+     "minutes": 2
+    },
+    {
+     "move": "Folding table",
+     "to": "From the cupboard to the middle",
+     "minutes": 5
+    }
+   ],
+   "steps": [
+    {
+     "step": "This weekend",
+     "do": "Move the lamps, clear one wall",
+     "effort": "2 hours, free",
+     "notes": "Most effect per euro"
+    },
+    {
+     "step": "Paint",
+     "do": "One wall, two coats",
+     "effort": "One day",
+     "notes": "Test A3 first"
+    }
+   ],
+   "seasons": [
+    {
+     "when": "All year",
+     "change": "Wall, lamps, cupboard",
+     "store": "-"
+    },
+    {
+     "when": "December",
+     "change": "Greenery, red cushions",
+     "store": "One box"
+    }
+   ],
+   "materials": [
+    {
+     "name": "Wool",
+     "hex": "#7E3A30",
+     "finish": "Soft, hides cat hair",
+     "wear": "Brush, air outside",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "principles": [
+    {
+     "aspect": "Light",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Sound",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "aspect": "Storage",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "aspect": "Maintenance",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    }
+   ]
+  }
+ ],
+ "references": [
+  {
+   "id": "r1",
+   "title": "EXAMPLE maker explains the choice",
+   "creator": "Name",
+   "year": "2020",
+   "url": "https://example.org/one",
+   "read": "page",
+   "subject": "Light",
+   "takeaway": "What we take from it",
+   "ignore": "What we leave"
+  },
+  {
+   "id": "r2",
+   "title": "EXAMPLE critic of the style",
+   "creator": "Name",
+   "url": "https://example.org/two",
+   "read": "page",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  },
+  {
+   "id": "r3",
+   "title": "EXAMPLE from another field",
+   "creator": "Name",
+   "url": "https://example.org/three",
+   "read": "excerpt",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  }
+ ]
+}

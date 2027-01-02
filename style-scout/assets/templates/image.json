@@ -1,0 +1,215 @@
+{
+ "title": "EXAMPLE, replace everything",
+ "lang": "en",
+ "brief": {
+  "request": "The user's own words",
+  "purpose": "image",
+  "stage": "develop",
+  "audience": "Who reads and uses this",
+  "assumptions": [
+   "What you filled in yourself"
+  ],
+  "open_questions": [
+   "What you would still ask"
+  ]
+ },
+ "prior_written": "before",
+ "prior": [
+  {
+   "guess": "First thing I expected",
+   "verdict": "changed",
+   "now": "What it became, through which finding",
+   "basis": [
+    "r1"
+   ],
+   "decisive": true
+  },
+  {
+   "guess": "Second",
+   "verdict": "confirmed",
+   "now": "Why it stays",
+   "basis": [
+    "r2"
+   ]
+  },
+  {
+   "guess": "Third",
+   "verdict": "not found",
+   "now": "No source says anything about it"
+  }
+ ],
+ "directions": [
+  {
+   "name": "Direction name",
+   "idea": "The thought behind it in one or two sentences.",
+   "mood": [
+    "three",
+    "to",
+    "six words"
+   ],
+   "anti_mood": [
+    "what it must never become"
+   ],
+   "do": [
+    "..."
+   ],
+   "dont": [
+    "..."
+   ],
+   "pillars": [
+    {
+     "name": "The ice is the sky",
+     "means": "Every view has frozen water overhead",
+     "not": "An ordinary night level"
+    },
+    {
+     "name": "Calm after noise",
+     "means": "No threat in the first two minutes",
+     "not": "An empty corridor"
+    },
+    {
+     "name": "Water did this",
+     "means": "All damage has a waterline",
+     "not": "Random dirt"
+    }
+   ],
+   "signature": [
+    {
+     "sign": "Strongest sign",
+     "shown": "Where it is visible",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "sign": "Second sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "r2"
+     ]
+    },
+    {
+     "sign": "Third sign",
+     "shown": "Where",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "sign": "Fourth sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "sign": "Fifth sign",
+     "shown": "Where",
+     "basis": [
+      "r3"
+     ]
+    }
+   ],
+   "palette": [
+    {
+     "name": "Paper",
+     "hex": "#E8DFC9",
+     "role": "Ground",
+     "share": 60,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Ink",
+     "hex": "#2B241C",
+     "role": "Line",
+     "share": 30,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Glow",
+     "hex": "#E9B04F",
+     "role": "Windows",
+     "share": 10,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "studies": [
+    {
+     "image": "img/key.jpg",
+     "kind": "key",
+     "caption": "What this image proves",
+     "license": "Own work"
+    }
+   ],
+   "principles": [
+    {
+     "aspect": "Composition",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Light",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "aspect": "People",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ]
+  }
+ ],
+ "references": [
+  {
+   "id": "r1",
+   "title": "EXAMPLE maker explains the choice",
+   "creator": "Name",
+   "year": "2020",
+   "url": "https://example.org/one",
+   "read": "page",
+   "subject": "Light",
+   "takeaway": "What we take from it",
+   "ignore": "What we leave"
+  },
+  {
+   "id": "r2",
+   "title": "EXAMPLE critic of the style",
+   "creator": "Name",
+   "url": "https://example.org/two",
+   "read": "page",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  },
+  {
+   "id": "r3",
+   "title": "EXAMPLE from another field",
+   "creator": "Name",
+   "url": "https://example.org/three",
+   "read": "excerpt",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  }
+ ]
+}

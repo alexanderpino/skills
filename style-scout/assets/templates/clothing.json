@@ -1,0 +1,391 @@
+{
+ "title": "EXAMPLE, replace everything",
+ "lang": "en",
+ "brief": {
+  "request": "The user's own words",
+  "purpose": "clothing",
+  "stage": "develop",
+  "audience": "Who reads and uses this",
+  "assumptions": [
+   "What you filled in yourself"
+  ],
+  "open_questions": [
+   "What you would still ask"
+  ],
+  "people": [
+   "Policeman",
+   "Girl"
+  ],
+  "use": "wear",
+  "budget": 200,
+  "currency": "€"
+ },
+ "prior_written": "before",
+ "prior": [
+  {
+   "guess": "First thing I expected",
+   "verdict": "changed",
+   "now": "What it became, through which finding",
+   "basis": [
+    "r1"
+   ],
+   "decisive": true
+  },
+  {
+   "guess": "Second",
+   "verdict": "confirmed",
+   "now": "Why it stays",
+   "basis": [
+    "r2"
+   ]
+  },
+  {
+   "guess": "Third",
+   "verdict": "not found",
+   "now": "No source says anything about it"
+  }
+ ],
+ "directions": [
+  {
+   "name": "Direction name",
+   "idea": "The thought behind it in one or two sentences.",
+   "mood": [
+    "three",
+    "to",
+    "six words"
+   ],
+   "anti_mood": [
+    "what it must never become"
+   ],
+   "do": [
+    "..."
+   ],
+   "dont": [
+    "..."
+   ],
+   "pillars": [
+    {
+     "name": "The ice is the sky",
+     "means": "Every view has frozen water overhead",
+     "not": "An ordinary night level"
+    },
+    {
+     "name": "Calm after noise",
+     "means": "No threat in the first two minutes",
+     "not": "An empty corridor"
+    },
+    {
+     "name": "Water did this",
+     "means": "All damage has a waterline",
+     "not": "Random dirt"
+    }
+   ],
+   "signature": [
+    {
+     "sign": "Strongest sign",
+     "shown": "Where it is visible",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "sign": "Second sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "r2"
+     ]
+    },
+    {
+     "sign": "Third sign",
+     "shown": "Where",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "sign": "Fourth sign",
+     "shown": "Where",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "sign": "Fifth sign",
+     "shown": "Where",
+     "basis": [
+      "r3"
+     ]
+    }
+   ],
+   "palette": [
+    {
+     "name": "Night blue",
+     "hex": "#232C3D",
+     "role": "Uniform, coats",
+     "share": 45,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Smoke grey",
+     "hex": "#77756E",
+     "role": "Working clothes",
+     "share": 30,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Unbleached linen",
+     "hex": "#D8CDB4",
+     "role": "Shirts, aprons",
+     "share": 18,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "name": "Madder red",
+     "hex": "#8C3B30",
+     "role": "Shawls, one per group",
+     "share": 7,
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "clothing": [
+    {
+     "who": "Policeman",
+     "role": "Night constable, walks a fixed round",
+     "when": "Winter night, 1843",
+     "silhouette": "Tall narrow column with a high hat",
+     "garments": [
+      "Top hat",
+      "Dark blue tailcoat to the throat",
+      "Leather belt with lantern",
+      "Dark trousers"
+     ],
+     "fabric": "Heavy wool",
+     "colour": "Dark blue, white numbers on the collar",
+     "head": "Short hair, whiskers",
+     "shoes": "Heavy boots",
+     "carries": "Lantern, rattle",
+     "wear": "Shiny elbows, wet hem",
+     "difference": "High hat and lantern on the belt",
+     "avoid": "The helmet, that came later",
+     "outer": "Oilskin cape",
+     "practical": "Lantern gives a moving light source",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "who": "Girl",
+     "role": "Daughter of a shopkeeper, eight years old",
+     "silhouette": "Small bell with a shawl crossed over the chest",
+     "garments": [
+      "Knitted shawl",
+      "Wool dress to the calf",
+      "Apron",
+      "Stockings"
+     ],
+     "fabric": "Wool and cotton",
+     "colour": "Faded red under grey",
+     "outer": "Second shawl over the head",
+     "difference": "Calf-length dress; grown women wear it to the ground",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "studies": [
+    {
+     "image": "img/figure.jpg",
+     "kind": "figure",
+     "caption": "What this image proves",
+     "license": "Own work"
+    },
+    {
+     "image": "img/silhouette.jpg",
+     "kind": "silhouette",
+     "caption": "What this image proves",
+     "license": "Own work"
+    },
+    {
+     "image": "img/back.jpg",
+     "kind": "back",
+     "caption": "What this image proves",
+     "license": "Own work"
+    }
+   ],
+   "breakdown": [
+    {
+     "who": "Policeman",
+     "garment": "Tailcoat",
+     "certainty": "documented",
+     "fabric": "Heavy wool, 3 m at 150 cm",
+     "number": 1,
+     "fastening": "Hooks under false buttons",
+     "washing": "Brush and air",
+     "low": 45,
+     "high": 70,
+     "price": "estimate",
+     "from": "hire",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "who": "Policeman",
+     "garment": "Top hat",
+     "certainty": "documented",
+     "fabric": "Felt",
+     "number": 1,
+     "low": 20,
+     "high": 35,
+     "price": "estimate",
+     "from": "hire",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "who": "Girl",
+     "garment": "Shawl",
+     "certainty": "plausible",
+     "fabric": "Knitted wool",
+     "number": 1,
+     "washing": "By hand",
+     "from": "own",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "shopping": [
+    {
+     "item": "Hire tailcoat and hat",
+     "low": 65,
+     "high": 105,
+     "priority": 1,
+     "price": "estimate"
+    },
+    {
+     "item": "Wool for a shawl",
+     "low": 15,
+     "high": 25,
+     "priority": 1,
+     "price": "found",
+     "url": "https://example.org/wool",
+     "alternative": "Second-hand blanket"
+    },
+    {
+     "item": "Reserve 10%",
+     "low": 8,
+     "high": 13,
+     "priority": 1,
+     "price": "estimate"
+    }
+   ],
+   "materials": [
+    {
+     "name": "Heavy wool",
+     "hex": "#232C3D",
+     "wear": "Shiny at elbows, mud at the hem",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    }
+   ],
+   "steps": [
+    {
+     "step": "Base layer",
+     "do": "Shirts and trousers for everyone",
+     "effort": "Buy or hire"
+    },
+    {
+     "step": "Role pieces",
+     "do": "Hat, belt, apron per role",
+     "effort": "Make"
+    }
+   ],
+   "principles": [
+    {
+     "aspect": "Silhouette",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    },
+    {
+     "aspect": "Rank",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r2"
+     ]
+    },
+    {
+     "aspect": "Material",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1",
+      "inferred"
+     ]
+    },
+    {
+     "aspect": "Comfort",
+     "rule": "A rule you can obey or break",
+     "why": "The reason",
+     "basis": [
+      "r1"
+     ]
+    }
+   ]
+  }
+ ],
+ "references": [
+  {
+   "id": "r1",
+   "title": "EXAMPLE maker explains the choice",
+   "creator": "Name",
+   "year": "2020",
+   "url": "https://example.org/one",
+   "read": "page",
+   "subject": "Light",
+   "takeaway": "What we take from it",
+   "ignore": "What we leave"
+  },
+  {
+   "id": "r2",
+   "title": "EXAMPLE critic of the style",
+   "creator": "Name",
+   "url": "https://example.org/two",
+   "read": "page",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  },
+  {
+   "id": "r3",
+   "title": "EXAMPLE from another field",
+   "creator": "Name",
+   "url": "https://example.org/three",
+   "read": "excerpt",
+   "subject": "Material",
+   "takeaway": "What we take from it"
+  }
+ ]
+}
