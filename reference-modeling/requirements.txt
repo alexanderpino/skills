@@ -1,0 +1,15 @@
+# Python 3.11 or newer. Blender (5.0 is what it was tried with; 4.5 or newer for the quick Boolean) or the package bpy, which wants the Python it was built for
+numpy
+scipy
+opencv-python-headless
+pillow
+pyyaml
+
+# Only for some work; the script that needs one says so
+# bpy             everything that opens a .blend, without Blender installed
+# pillow-heif     photos of an iPhone (heic)
+# pymupdf         pdf drawings, when pdftocairo is not there
+# cairosvg        svg drawings, when rsvg-convert is not there
+# shapely         outlines cut from each other
+# laspy, rasterio point clouds and height maps
+# Programs, on the path: blender; pdftotext and pdftocairo (poppler); rsvg-convert or inkscape; ps2pdf (ghostscript) for eps
